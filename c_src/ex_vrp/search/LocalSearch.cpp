@@ -177,17 +177,31 @@ void LocalSearch::search(CostEvaluator const &costEvaluator)
 
     markMissingAsPromising();
 
-    // Safety limit on search steps. The DS-based cost evaluation is
-    // inexact for routes with forbidden windows, so moves can appear
-    // improving but actually oscillate. Normal convergence happens
-    // in < 10 steps; 50 provides ample headroom.
+    // The DS-based cost evaluation is inexact for routes with forbidden
+    // windows, so moves can appear improving while the solution oscillates.
+    // The first steps run freely, which is all a search from a local optimum
+    // needs. A descent from scratch can need far more on large instances (at
+    // 10,000 clients, 15 steps stop it 2.5% short), so it continues for as
+    // long as each step still lowers the penalised cost, which an oscillation
+    // does not.
+    static constexpr int FREE_STEPS = 15;
+    auto previousCost = std::numeric_limits<Cost>::max();
     searchCompleted_ = false;
-    for (int step = 0; !searchCompleted_ && step < 15; ++step)
+    for (int step = 0; !searchCompleted_; ++step)
     {
         // Check timeout
         if (has_timeout_
             && std::chrono::steady_clock::now() >= timeout_deadline_)
             return;
+
+        if (step >= FREE_STEPS)
+        {
+            auto const cost = penalisedCost(costEvaluator);
+            if (cost >= previousCost)
+                return;
+
+            previousCost = cost;
+        }
 
         searchCompleted_ = true;
 
