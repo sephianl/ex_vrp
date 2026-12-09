@@ -2,7 +2,8 @@
 # Runs every (instance, variant, seed) solve, each on a physical core no other solve holds,
 # then validates the results. Finished solves are skipped, so a run resumes. See README.md.
 # ExVrp solves run the checkout in the working directory, so running this from another
-# worktree measures that worktree's solver. VARIANTS limits the variants run.
+# worktree measures that worktree's solver. VARIANTS limits the variants run, and CORES (CPU
+# ids, space-separated) the cores they may use, to share the machine with another run.
 #
 #   [VARIANTS="exvrp-default exvrp-no-restart"] dev/delivery_scale/run.sh <out_dir> <budget_s> <workers> <seeds...>
 set -euo pipefail
@@ -12,7 +13,7 @@ shift 3
 seeds=("$@")
 here="$(cd "$(dirname "$0")" && pwd)"
 python="$here/.venv/bin/python"
-physical_cores=$(lscpu -p=CORE,CPU | grep -v '^#' | sort -t, -k1,1n -u | cut -d, -f2 | tr '\n' ' ')
+physical_cores=${CORES:-$(lscpu -p=CORE,CPU | grep -v '^#' | sort -t, -k1,1n -u | cut -d, -f2 | tr '\n' ' ')}
 mkdir -p "$out"
 
 variants=(${VARIANTS:-exvrp-default exvrp-no-restart pyvrp})
