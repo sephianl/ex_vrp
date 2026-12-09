@@ -126,4 +126,7 @@ defmodule DeliveryScale.ExVrp do
   end
 end
 
-DeliveryScale.ExVrp.run(System.argv())
+# In a process of its own, as ExVrp before 9c079c8 did not run a single start in one: called
+# from a process with a large heap it grew to 9 GB at 10,000 clients, and baselines got
+# OOM-killed.
+fn -> DeliveryScale.ExVrp.run(System.argv()) end |> Task.async() |> Task.await(:infinity)
