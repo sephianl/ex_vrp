@@ -94,7 +94,7 @@ defmodule ExVrp.MixProject do
     %{"FINE_INCLUDE_DIR" => fine_dir}
   end
 
-  defp elixirc_paths(:test), do: ["lib", "dev", "credo"]
+  defp elixirc_paths(:test), do: ["lib", "dev", "credo", "test/support"]
   defp elixirc_paths(:dev), do: ["lib", "dev"]
   defp elixirc_paths(_), do: ["lib"]
 
