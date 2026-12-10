@@ -252,6 +252,8 @@ defmodule ExVrp.Native do
     drive_clock_fold_nif: 3,
     drive_clock_fold_split_nif: 4,
     drive_clock_brute_nif: 3,
+    # DutySegment (test-only)
+    duty_segment_cost_nif: 4,
     duration_segment_start_early_nif: 1,
     duration_segment_start_late_nif: 1,
     duration_segment_end_early_nif: 1,
@@ -1519,6 +1521,22 @@ defmodule ExVrp.Native do
   @doc "Walks a token route by the break rule directly (test-only)."
   @spec drive_clock_brute_nif([clock_token()], pos_integer(), pos_integer()) :: clocks_answer()
   def drive_clock_brute_nif(_tokens, _drive_limit, _work_limit), do: :erlang.nif_error(:nif_not_loaded)
+
+  @typedoc "A visit or a break with its duration segment's fields, or a rest."
+  @type duty_token ::
+          {:visit | :pause, {integer(), integer(), integer(), integer(), integer()}} | :rest
+
+  @doc """
+  Merges `DutySegment`s of a token route as the binary tree `splits` describes, travelling
+  `travel` between consecutive visits, and returns their `{excess, missing}` (test-only).
+  """
+  @spec duty_segment_cost_nif(
+          [duty_token()],
+          [non_neg_integer()],
+          [non_neg_integer()],
+          {integer(), integer(), integer(), integer(), integer()}
+        ) :: {integer(), integer()}
+  def duty_segment_cost_nif(_tokens, _travel, _splits, _limits), do: :erlang.nif_error(:nif_not_loaded)
 
   @doc "Gets the time warp of a segment, optionally with max_duration constraint."
   @spec duration_segment_time_warp_nif(reference(), integer()) :: integer()
