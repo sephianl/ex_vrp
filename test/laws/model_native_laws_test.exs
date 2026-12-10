@@ -67,6 +67,19 @@ defmodule ExVrp.ModelNativeLawsTest do
       exact locks_step structured (locks_listed listed) locked
       """
     )
+
+    law(shipments_within_clients(model),
+      requires: Model.validate(model) == :ok,
+      ensures: shipments_within?(model),
+      proof: ~LEAN"""
+      obtain ⟨bound, requires⟩ := requires
+      have h := requires (bound + 1) (by omega)
+      simp only [Lynx.apply_eq, «shipments_within_clients:requires/1»] at h
+      obtain ⟨v, hv, heq⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 h
+      obtain ⟨structured, listed, _, _, _, _, _, _, _, _, _, _, shipped, _, _, _⟩ := validate_tail hv heq
+      exact shipments_step structured listed shipped
+      """
+    )
   end
 
   property "the laws hold for generated models validate/1 accepts" do
@@ -108,6 +121,20 @@ defmodule ExVrp.ModelNativeLawsTest do
   end
 
   defp index(count), do: one_of([integer(-1..count), constant(1.0), constant(:location)])
+
+  defp shipments_within?(%Model{shipments: []}), do: true
+
+  defp shipments_within?(%Model{shipments: shipments, depots: depots} = model),
+    do: all_shipments_within?(shipments, length(depots), Model.num_locations(model))
+
+  defp all_shipments_within?([], _first, _stop), do: true
+
+  defp all_shipments_within?([%{pickup: pickup, delivery: delivery} | rest], first, stop),
+    do:
+      index_within?(pickup, first, stop) and index_within?(delivery, first, stop) and
+        all_shipments_within?(rest, first, stop)
+
+  defp all_shipments_within?(_other, _first, _stop), do: false
 
   defp locks_within?(%Model{vehicle_locks: []}), do: true
 
