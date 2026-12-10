@@ -1220,9 +1220,9 @@ defmodule ExVrp.Model do
     client_at = &client_at_location(clients_tuple, &1, num_depots)
     client? = &index?(&1, num_depots, num_depots + tuple_size(clients_tuple))
 
-    groups
-    |> Enum.with_index()
-    |> Enum.reduce(errors, fn {group, idx}, acc ->
+    indexed_groups = Enum.with_index(groups)
+
+    Enum.reduce(indexed_groups, errors, fn {group, idx}, acc ->
       cond do
         group.clients == [] ->
           ["Group #{idx} is empty" | acc]
@@ -1272,9 +1272,9 @@ defmodule ExVrp.Model do
     num_clients = length(clients)
     num_depots = length(depots)
 
-    groups
-    |> Enum.with_index()
-    |> Enum.reduce(errors, fn {group, idx}, acc ->
+    indexed_groups = Enum.with_index(groups)
+
+    Enum.reduce(indexed_groups, errors, fn {group, idx}, acc ->
       cond do
         group.clients == [] ->
           ["Same-vehicle group #{idx} is empty" | acc]
