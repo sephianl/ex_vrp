@@ -1242,15 +1242,23 @@ defmodule ExVrp.Model do
   @spec to_problem_data(t()) :: {:ok, reference()} | {:error, term()}
   def to_problem_data(%__MODULE__{} = model) do
     case validate(model) do
-      :ok ->
-        model
-        |> with_groups_merged_through_required_clients()
-        |> Breaks.append_pool()
-        |> ExVrp.Native.create_problem_data()
-
-      {:error, _reason} = error ->
-        error
+      :ok -> model |> to_native_model() |> ExVrp.Native.create_problem_data()
+      {:error, _reason} = error -> error
     end
+  end
+
+  @doc """
+  The model as `to_problem_data/1` hands it to the solver: its same-vehicle groups merged
+  through their required clients (`ExVrp.SameVehicleGroup.merge_through/2`), then the pool of
+  break and rest clients appended (`ExVrp.Breaks.append_pool/1`).
+
+  The solver trusts every index in it, so only pass a model `validate/1` accepts.
+  """
+  @spec to_native_model(t()) :: t()
+  def to_native_model(%__MODULE__{} = model) do
+    model
+    |> with_groups_merged_through_required_clients()
+    |> Breaks.append_pool()
   end
 
   defp with_groups_merged_through_required_clients(%__MODULE__{same_vehicle_groups: groups} = model),
