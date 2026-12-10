@@ -1217,7 +1217,7 @@ defmodule ExVrp.Model do
   defp validate_client_groups(errors, %{client_groups: groups, clients: clients, depots: depots}) do
     num_depots = length(depots)
     clients_tuple = List.to_tuple(clients)
-    client_at = &elem(clients_tuple, &1 - num_depots)
+    client_at = &client_at_location(clients_tuple, &1, num_depots)
     client? = &index?(&1, num_depots, num_depots + tuple_size(clients_tuple))
 
     groups
@@ -1241,6 +1241,8 @@ defmodule ExVrp.Model do
       end
     end)
   end
+
+  defp client_at_location(clients, location, num_depots), do: elem(clients, location - num_depots)
 
   defp validate_client_group_membership(errors, %{clients: clients, depots: depots, client_groups: groups}) do
     groups_tuple = List.to_tuple(groups)
