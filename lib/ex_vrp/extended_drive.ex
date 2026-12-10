@@ -57,15 +57,19 @@ defmodule ExVrp.ExtendedDrive do
     )
   end
 
-  defp invalid?(%VehicleType{extended_drive: nil}), do: false
+  @doc "Whether `:extended_drive` is neither `nil` nor an extended drive with a non-negative integer start and unit cost."
+  @spec invalid?(VehicleType.t()) :: boolean()
+  def invalid?(%VehicleType{extended_drive: nil}), do: false
 
-  defp invalid?(%VehicleType{extended_drive: %__MODULE__{start: start, unit_cost: unit_cost}}),
+  def invalid?(%VehicleType{extended_drive: %__MODULE__{start: start, unit_cost: unit_cost}}),
     do: not (non_negative_integer?(start) and non_negative_integer?(unit_cost))
 
-  defp invalid?(%VehicleType{}), do: true
+  def invalid?(%VehicleType{}), do: true
 
-  defp starts_at_or_past_max_drive?(%VehicleType{extended_drive: %__MODULE__{start: start}, max_drive: max_drive})
-       when is_integer(start) and is_integer(max_drive), do: start >= max_drive
+  @doc "Whether the extended drive starts at or past the vehicle type's finite integer `:max_drive`."
+  @spec starts_at_or_past_max_drive?(VehicleType.t()) :: boolean()
+  def starts_at_or_past_max_drive?(%VehicleType{extended_drive: %__MODULE__{start: start}, max_drive: max_drive})
+      when is_integer(start) and is_integer(max_drive), do: start >= max_drive
 
-  defp starts_at_or_past_max_drive?(%VehicleType{}), do: false
+  def starts_at_or_past_max_drive?(%VehicleType{}), do: false
 end

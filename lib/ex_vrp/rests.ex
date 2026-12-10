@@ -29,10 +29,10 @@ defmodule ExVrp.Rests do
   def validate(errors, %Model{vehicle_types: vehicle_types}) do
     errors
     |> add_invalid(vehicle_types, &not_a_duty_rule?/1, not_a_duty_rule_message())
-    |> add_invalid(vehicle_types, with_rule(&non_positive_limit?/1), non_positive_limit_message())
-    |> add_invalid(vehicle_types, with_rule(&non_integer_duration?/1), non_integer_duration_message())
-    |> add_invalid(vehicle_types, with_rule(&half_configured?/1), half_configured_message())
-    |> add_invalid(vehicle_types, with_rule(&carry_overruns?/1), carry_overruns_message())
+    |> add_invalid(vehicle_types, &non_positive_limit?/1, non_positive_limit_message())
+    |> add_invalid(vehicle_types, &non_integer_duration?/1, non_integer_duration_message())
+    |> add_invalid(vehicle_types, &half_configured?/1, half_configured_message())
+    |> add_invalid(vehicle_types, &carry_overruns?/1, carry_overruns_message())
   end
 
   @doc "How many rest clients the pool holds for one vehicle of this type."
@@ -45,8 +45,6 @@ defmodule ExVrp.Rests do
   defp rests_for(true, _shift, %DutyRule{rest_duration: rest}) when rest <= 0, do: @max_rests_per_vehicle
 
   defp rests_for(true, shift, %DutyRule{rest_duration: rest}), do: min(div(shift, rest) + 1, @max_rests_per_vehicle)
-
-  defp with_rule(invalid?), do: &(match?(%VehicleType{duty_rule: %DutyRule{}}, &1) and invalid?.(&1))
 
   defp not_a_duty_rule_message, do: "Vehicle type duty_rule must be nil or an ExVrp.DutyRule"
 
@@ -65,25 +63,43 @@ defmodule ExVrp.Rests do
   defp carry_overruns_message,
     do: "Vehicle type duty_rule duty_carry_in, drive_carry_in or duty_after_end exceeds its limit"
 
-  defp not_a_duty_rule?(%VehicleType{duty_rule: nil}), do: false
-  defp not_a_duty_rule?(%VehicleType{duty_rule: rule}), do: not is_struct(rule, DutyRule)
+  @doc "Whether `:duty_rule` is neither `nil` nor an `ExVrp.DutyRule`."
+  @spec not_a_duty_rule?(VehicleType.t()) :: boolean()
+  def not_a_duty_rule?(%VehicleType{duty_rule: nil}), do: false
+  def not_a_duty_rule?(%VehicleType{duty_rule: rule}), do: not is_struct(rule, DutyRule)
 
-  defp non_positive_limit?(%VehicleType{duty_rule: %DutyRule{max_duty: duty, max_drive: drive}}),
+  @doc "Whether the duty rule's `:max_duty` or `:max_drive` is neither a positive integer nor `:infinity`."
+  @spec non_positive_limit?(VehicleType.t()) :: boolean()
+  def non_positive_limit?(%VehicleType{duty_rule: %DutyRule{max_duty: duty, max_drive: drive}}),
     do: not positive_or_infinity?(duty) or not positive_or_infinity?(drive)
 
-  defp non_integer_duration?(%VehicleType{duty_rule: %DutyRule{} = rule}) do
+  def non_positive_limit?(_vehicle_type), do: false
+
+  @doc "Whether the duty rule's rest duration or a carry is not a non-negative integer."
+  @spec non_integer_duration?(VehicleType.t()) :: boolean()
+  def non_integer_duration?(%VehicleType{duty_rule: %DutyRule{} = rule}) do
     not Enum.all?(
       [rule.rest_duration, rule.duty_carry_in, rule.drive_carry_in, rule.duty_after_end],
       &non_negative_integer?/1
     )
   end
 
-  defp half_configured?(%VehicleType{duty_rule: %DutyRule{rest_duration: rest} = rule} = vehicle_type),
+  def non_integer_duration?(_vehicle_type), do: false
+
+  @doc "Whether the duty rule has a limit but no positive rest duration or no limit between breaks."
+  @spec half_configured?(VehicleType.t()) :: boolean()
+  def half_configured?(%VehicleType{duty_rule: %DutyRule{rest_duration: rest} = rule} = vehicle_type),
     do: DutyRule.limits?(rule) and not (rest > 0 and VehicleType.break_limits?(vehicle_type))
 
-  defp carry_overruns?(%VehicleType{duty_rule: %DutyRule{} = rule}) do
+  def half_configured?(_vehicle_type), do: false
+
+  @doc "Whether a carry of the duty rule alone overruns its finite limit."
+  @spec carry_overruns?(VehicleType.t()) :: boolean()
+  def carry_overruns?(%VehicleType{duty_rule: %DutyRule{} = rule}) do
     exceeds?(rule.duty_carry_in, rule.max_duty) or
       exceeds?(rule.duty_after_end, rule.max_duty) or
       exceeds?(rule.drive_carry_in, rule.max_drive)
   end
+
+  def carry_overruns?(_vehicle_type), do: false
 end
