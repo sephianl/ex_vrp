@@ -1225,7 +1225,7 @@ defmodule ExVrp.Model do
         group.clients == [] ->
           ["Group #{idx} is empty" | acc]
 
-        not Enum.all?(group.clients, client?) ->
+        not is_list(group.clients) or not Enum.all?(group.clients, client?) ->
           ["Group #{idx} has invalid client index" | acc]
 
         Enum.any?(group.clients, &(client_at.(&1).group != idx)) ->

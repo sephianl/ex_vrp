@@ -51,6 +51,10 @@ defmodule ExVrp.ModelIndexValidationTest do
       assert_error(%{model | client_groups: [%ClientGroup{clients: []}]}, "Group 0 is empty")
     end
 
+    test "members given as a map", %{model: model} do
+      assert_error(%{model | client_groups: [%ClientGroup{clients: %{}}]}, "Group 0 has invalid client index")
+    end
+
     test "a fractional member", %{model: model, clients: [first, second]} do
       model = %{
         model
