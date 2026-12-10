@@ -23,6 +23,8 @@ defmodule ExVrp.ModelNativeLawsTest do
   alias ExVrp.Client
   alias ExVrp.Depot
   alias ExVrp.Model
+  alias ExVrp.SameVehicleGroup
+  alias ExVrp.Shipment
   alias ExVrp.VehicleType
 
   laws "validated indices" do
@@ -80,6 +82,19 @@ defmodule ExVrp.ModelNativeLawsTest do
       exact shipments_step structured listed shipped
       """
     )
+
+    law(same_vehicle_groups_within_clients(model),
+      requires: Model.validate(model) == :ok,
+      ensures: same_vehicle_groups_within?(model),
+      proof: ~LEAN"""
+      obtain ⟨bound, requires⟩ := requires
+      have h := requires (bound + 1) (by omega)
+      simp only [Lynx.apply_eq, «same_vehicle_groups_within_clients:requires/1»] at h
+      obtain ⟨v, hv, heq⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 h
+      obtain ⟨structured, listed, _, _, _, _, _, _, _, _, _, same_vehicle, _, _, _, _⟩ := validate_tail hv heq
+      exact same_vehicle_step structured listed same_vehicle
+      """
+    )
   end
 
   property "the laws hold for generated models validate/1 accepts" do
@@ -87,6 +102,8 @@ defmodule ExVrp.ModelNativeLawsTest do
       if Model.validate(model) == :ok do
         assert forbidden_within_clients(model)
         assert vehicle_locks_within_range(model)
+        assert shipments_within_clients(model)
+        assert same_vehicle_groups_within_clients(model)
       end
     end
   end
@@ -98,7 +115,9 @@ defmodule ExVrp.ModelNativeLawsTest do
           num_types <- integer(1..2),
           num_locations = num_depots + num_clients,
           locks <- list_of(lock(num_locations, num_types), max_length: 2),
-          forbidden <- one_of([constant([]), list_of(list_of(index(num_locations), max_length: 2), length: 1)])
+          forbidden <- one_of([constant([]), list_of(list_of(index(num_locations), max_length: 2), length: 1)]),
+          shipments <- list_of(tuple({index(num_locations), index(num_locations)}), max_length: 2),
+          groups <- list_of(list_of(index(num_locations), max_length: 3), max_length: 2)
         ) do
       matrix = for from <- 1..num_locations, do: for(to <- 1..num_locations, do: abs(from - to))
 
@@ -109,7 +128,9 @@ defmodule ExVrp.ModelNativeLawsTest do
         distance_matrices: [matrix],
         duration_matrices: [matrix],
         vehicle_locks: locks,
-        forbidden: forbidden
+        forbidden: forbidden,
+        shipments: for({pickup, delivery} <- shipments, do: %Shipment{pickup: pickup, delivery: delivery, amount: [0]}),
+        same_vehicle_groups: for(clients <- groups, do: %SameVehicleGroup{clients: clients})
       }
     end
   end
@@ -121,6 +142,18 @@ defmodule ExVrp.ModelNativeLawsTest do
   end
 
   defp index(count), do: one_of([integer(-1..count), constant(1.0), constant(:location)])
+
+  defp same_vehicle_groups_within?(%Model{same_vehicle_groups: []}), do: true
+
+  defp same_vehicle_groups_within?(%Model{same_vehicle_groups: groups, depots: depots} = model),
+    do: groups_within?(groups, length(depots), Model.num_locations(model))
+
+  defp groups_within?([], _first, _stop), do: true
+
+  defp groups_within?([%{clients: [_ | _] = clients} | rest], first, stop),
+    do: within?(clients, first, stop) and groups_within?(rest, first, stop)
+
+  defp groups_within?(_other, _first, _stop), do: false
 
   defp shipments_within?(%Model{shipments: []}), do: true
 
