@@ -10,7 +10,10 @@ defmodule ExVrp.ABBenchmark.Loader do
   capture because they follow its cost scale: Zelo models are priced in micro-euros,
   where the default ceiling of 100 000 per unit of time warp makes a vehicle's fixed
   cost worth hours of lateness, so solving such a model under the defaults measures
-  a regime production never runs in. A bare model is solved under the defaults. A capture of
+  a regime production never runs in. Only the bounds are taken from it: Zelo sets
+  nothing else, so the rest of a capture's params are the defaults of the release that
+  captured it, and the A/B has to measure this release's. A bare model is solved under
+  the defaults. A capture of
   Zelo adding orders to a planned day also holds the routes it started from
   (`:initial_routes`), since that solve only ever starts from them.
 
@@ -94,7 +97,10 @@ defmodule ExVrp.ABBenchmark.Loader do
   defp to_instance(%{model: model, penalty_params: %{__struct__: PenaltyManager.Params} = penalty_params} = capture) do
     %Instance{
       model: migrate_model(model),
-      penalty_params: restruct(penalty_params),
+      penalty_params: %PenaltyManager.Params{
+        min_penalty: penalty_params.min_penalty,
+        max_penalty: penalty_params.max_penalty
+      },
       initial_routes: Map.get(capture, :initial_routes)
     }
   end

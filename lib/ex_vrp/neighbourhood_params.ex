@@ -25,7 +25,7 @@ defmodule ExVrp.NeighbourhoodParams do
       iex> params.weight_wait_time
       0.2
       iex> params.num_neighbours
-      60
+      50
 
       iex> params = ExVrp.NeighbourhoodParams.new(num_neighbours: 40)
       iex> params.num_neighbours
@@ -43,7 +43,7 @@ defmodule ExVrp.NeighbourhoodParams do
 
   defstruct weight_wait_time: 0.2,
             weight_time_warp: 1.0,
-            num_neighbours: 60,
+            num_neighbours: 50,
             symmetric_proximity: true,
             symmetric_neighbours: false
 
@@ -54,7 +54,7 @@ defmodule ExVrp.NeighbourhoodParams do
 
   - `:weight_wait_time` - Penalty weight for wait time (default: 0.2)
   - `:weight_time_warp` - Penalty weight for time warp (default: 1.0)
-  - `:num_neighbours` - Number of neighbours per client (default: 60)
+  - `:num_neighbours` - Number of neighbours per client (default: 50)
   - `:symmetric_proximity` - Symmetrize proximity matrix (default: true)
   - `:symmetric_neighbours` - Symmetrize neighbourhood structure (default: false)
 
@@ -68,7 +68,7 @@ defmodule ExVrp.NeighbourhoodParams do
       %ExVrp.NeighbourhoodParams{
         weight_wait_time: 0.2,
         weight_time_warp: 1.0,
-        num_neighbours: 60,
+        num_neighbours: 50,
         symmetric_proximity: true,
         symmetric_neighbours: false
       }
