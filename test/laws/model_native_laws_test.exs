@@ -4,12 +4,22 @@ defmodule ExVrp.ModelNativeLawsTest do
   look up. The C++ trusts every index `ExVrp.Model.to_native_model/1` passes it, so one out of
   range is undefined behaviour, not an error.
 
-    * every forbidden location is a client location: at least the number of depots, below the
-      number of locations, and an integer;
-    * every vehicle lock locks a client location to an existing vehicle type.
+  A client location is an integer at least the number of depots and below the number of
+  locations.
 
-  `to_native_model/1` leaves both lists as they are and only appends clients, so what holds for
-  the validated model holds for the native one.
+    * every forbidden location is a client location;
+    * every vehicle lock locks a client location to an existing vehicle type;
+    * every shipment picks up and delivers at client locations;
+    * every same-vehicle group and every client group is a non-empty list of client locations;
+    * every vehicle type starts, ends and reloads at depots: integers from zero below the number
+      of depots;
+    * every vehicle type's profile is an integer from zero below the number of routing profiles
+      (the profiles, or else one per distance matrix), for a model with distance matrices, which
+      `validate/1` requires.
+
+  `to_native_model/1` leaves these lists as they are, merges same-vehicle groups into unions of
+  their clients, and only appends clients, so what holds for the validated model holds for the
+  native one; `ExVrp.MatrixLawsTest` proves the padding keeps the matrices square.
 
   The cutoffs are error formatting, which `validate/1` reaches only to report an error, and
   `Enumerable` for enumerables other than lists, maps, streams and ranges. The checks that
@@ -108,6 +118,32 @@ defmodule ExVrp.ModelNativeLawsTest do
       exact client_groups_step structured listed grouped
       """
     )
+
+    law(vehicle_type_depots_within_range(model),
+      requires: Model.validate(model) == :ok,
+      ensures: vehicle_type_depots_within?(model),
+      proof: ~LEAN"""
+      obtain ⟨bound, requires⟩ := requires
+      have h := requires (bound + 1) (by omega)
+      simp only [Lynx.apply_eq, «vehicle_type_depots_within_range:requires/1»] at h
+      obtain ⟨v, hv, -⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 h
+      obtain ⟨structured, listed, _, _, _, _, depots, reloads, _⟩ := validate_vehicle_types hv
+      exact vehicle_depots_step structured listed depots reloads
+      """
+    )
+
+    law(vehicle_type_profiles_within_range(model),
+      requires: Model.validate(model) == :ok,
+      ensures: vehicle_type_profiles_within?(model),
+      proof: ~LEAN"""
+      obtain ⟨bound, requires⟩ := requires
+      have h := requires (bound + 1) (by omega)
+      simp only [Lynx.apply_eq, «vehicle_type_profiles_within_range:requires/1»] at h
+      obtain ⟨v, hv, -⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 h
+      obtain ⟨structured, listed, _, _, _, _, _, _, profiled⟩ := validate_vehicle_types hv
+      exact vehicle_profiles_step structured listed profiled
+      """
+    )
   end
 
   property "the laws hold for generated models validate/1 accepts" do
@@ -118,6 +154,8 @@ defmodule ExVrp.ModelNativeLawsTest do
         assert shipments_within_clients(model)
         assert same_vehicle_groups_within_clients(model)
         assert client_groups_within_clients(model)
+        assert vehicle_type_depots_within_range(model)
+        assert vehicle_type_profiles_within_range(model)
       end
     end
   end
@@ -161,6 +199,33 @@ defmodule ExVrp.ModelNativeLawsTest do
 
   defp same_vehicle_groups_within?(%Model{same_vehicle_groups: groups, depots: depots} = model),
     do: groups_within?(groups, length(depots), Model.num_locations(model))
+
+  defp vehicle_type_profiles_within?(%Model{distance_matrices: []}), do: true
+
+  defp vehicle_type_profiles_within?(%Model{vehicle_types: types} = model),
+    do: type_profiles_within?(types, profile_count(model))
+
+  defp profile_count(%Model{profiles: [_ | _] = profiles}), do: length(profiles)
+  defp profile_count(%Model{distance_matrices: matrices}), do: length(matrices)
+
+  defp type_profiles_within?([], _count), do: true
+
+  defp type_profiles_within?([%{profile: profile} | rest], count),
+    do: index_within?(profile, 0, count) and type_profiles_within?(rest, count)
+
+  defp type_profiles_within?(_other, _count), do: false
+
+  defp vehicle_type_depots_within?(%Model{vehicle_types: types, depots: depots}),
+    do: type_depots_within?(types, length(depots))
+
+  defp type_depots_within?([], _count), do: true
+
+  defp type_depots_within?([%{start_depot: start, end_depot: stop, reload_depots: reloads} | rest], count),
+    do:
+      index_within?(start, 0, count) and index_within?(stop, 0, count) and within?(reloads, 0, count) and
+        type_depots_within?(rest, count)
+
+  defp type_depots_within?(_other, _count), do: false
 
   defp client_groups_within?(%Model{client_groups: []}), do: true
 

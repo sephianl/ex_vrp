@@ -56,6 +56,34 @@ theorem validate_tail {d : Dispatcher} {model v : Term}
       simp [Elixir.Kernel.«inspect/1», Lynx.Except.cutoff] at inspected
   · simp at validated
 
+/-- What `validate/1` accepting a model says about its vehicle type index checks: each returned. -/
+theorem validate_vehicle_types {d : Dispatcher} {model v : Term}
+    (validated : Elixir.ExVrp.Model.«validate/1» d model = .ok v) :
+    Term.getMapKeys [.atom "__struct__"] model = [.atom "Elixir.ExVrp.Model"] ∧
+      Elixir.ExVrp.Model.«non_list_fields/1» d model = .ok .nil ∧
+      ∃ e12 e13 e14 e15,
+        Elixir.ExVrp.Model.«validate_vehicle_depot_indices/2» d e12 model = .ok e13 ∧
+        Elixir.ExVrp.Model.«validate_vehicle_reload_depots/2» d e13 model = .ok e14 ∧
+        Elixir.ExVrp.Model.«validate_vehicle_profiles/2» d e14 model = .ok e15 := by
+  unfold Elixir.ExVrp.Model.«validate/1» at validated
+  simp only [] at validated
+  split at validated
+  · rename_i structured
+    obtain ⟨fields, listed, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+    unfold Elixir.ExVrp.Model.«validate_fields/2» at validated
+    split at validated
+    · refine ⟨structured, listed, ?_⟩
+      obtain ⟨errors, contents, finished⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+      unfold Elixir.ExVrp.Model.«content_errors/1» at contents
+      iterate 12 (obtain ⟨_, -, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents)
+      obtain ⟨e13, depots, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+      obtain ⟨e14, reloads, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+      obtain ⟨e15, profiles, _⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+      exact ⟨_, _, _, _, depots, reloads, profiles⟩
+    · obtain ⟨_, inspected, _⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+      simp [Elixir.Kernel.«inspect/1», Lynx.Except.cutoff] at inspected
+  · simp at validated
+
 theorem per_profile_count_keeps {d : Dispatcher} {errors list model name result : Term}
     (counted : Elixir.ExVrp.Model.«validate_per_profile_count/4» d errors list model name = .ok result)
     (empty : result = .nil) : errors = .nil := by
