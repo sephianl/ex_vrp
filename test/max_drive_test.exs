@@ -116,6 +116,7 @@ defmodule ExVrp.MaxDriveTest do
   end
 
   test "a negative cap is rejected" do
-    assert_raise ArgumentError, ~r/max_drive/, fn -> best(max_drive: -1) end
+    assert {:error, [message]} = Model.validate(model(max_drive: -1))
+    assert message =~ "max_drive"
   end
 end

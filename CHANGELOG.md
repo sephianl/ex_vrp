@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **`Model.validate/1` rejects every index the solver cannot look up.** It accepted a vehicle
+  type's `profile` beyond the routing profiles, negative or fractional depot and reload depot
+  indices, a client naming a group that does not list it (or does not exist), a group listing a
+  client that names another group, an empty client group, and fractional group members. The NIF
+  then raised an untyped exception, silently used depot 0, or read an uninitialised index. It
+  also raised, instead of returning an error, on a list field given as a map, and accepted
+  `vehicle_locks: %{}`. The NIF now raises `ArgumentError` on an index that is not a
+  non-negative integer, and `Matrix.pad/2` and `Matrix.to_lists/1` return for an empty binary
+  matrix instead of looping forever.
+- **Break durations, carries and horizons must be naturals.** A negative or fractional
+  `shift_duration` under a break rule crashed `Breaks.append_pool/1` on an accepted model, a
+  fractional `max_drive` skipped the extended drive check, and an atom `break_duration` or a
+  negative or fractional carry passed by term order. `validate/1` now rejects each.
+
 ## 0.23.0
 
 ### Changed

@@ -25,10 +25,7 @@ defmodule ExVrp.Matrix do
   @spec to_lists(t()) :: [[integer()]]
   def to_lists(matrix) when is_list(matrix), do: matrix
 
-  def to_lists(matrix) when is_binary(matrix) do
-    row_bytes = side(matrix) * @cell_bytes
-    for <<row::binary-size(^row_bytes) <- matrix>>, do: row_to_list(row)
-  end
+  def to_lists(matrix) when is_binary(matrix), do: matrix |> binary_rows() |> Enum.map(&row_to_list/1)
 
   @doc "The row as a list."
   @spec row_to_list(row()) :: [integer()]
@@ -68,13 +65,11 @@ defmodule ExVrp.Matrix do
   @doc "The matrix with `count` zero columns and then `count` zero rows appended, in its own form."
   @spec pad(t(), non_neg_integer()) :: t()
   def pad(matrix, count) when is_binary(matrix) do
-    size = side(matrix)
-    row_bytes = size * @cell_bytes
-    zero_row = zeros(size + count)
+    zero_row = zeros(side(matrix) + count)
     padding = zeros(count)
 
     IO.iodata_to_binary([
-      for(<<row::binary-size(^row_bytes) <- matrix>>, do: [row, padding]),
+      Enum.map(binary_rows(matrix), &[&1, padding]),
       List.duplicate(zero_row, count)
     ])
   end
@@ -92,6 +87,13 @@ defmodule ExVrp.Matrix do
   defp zeros(count), do: <<0::size(count * @cell_bytes * 8)>>
 
   defp side(matrix), do: matrix |> byte_size() |> div(@cell_bytes) |> :math.sqrt() |> round()
+
+  defp binary_rows(matrix) when byte_size(matrix) < @cell_bytes, do: []
+
+  defp binary_rows(matrix) do
+    row_bytes = side(matrix) * @cell_bytes
+    for <<row::binary-size(^row_bytes) <- matrix>>, do: row
+  end
 
   defp binary_cell(binary, index) do
     <<value::signed-little-64>> = binary_part(binary, index * @cell_bytes, @cell_bytes)
