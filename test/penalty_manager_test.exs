@@ -164,8 +164,8 @@ defmodule ExVrp.PenaltyManagerTest do
       params = %PenaltyManager.Params{}
 
       assert params.solutions_between_updates == 100
-      assert params.penalty_increase == 1.25
-      assert params.penalty_decrease == 0.85
+      assert params.penalty_increase == 1.5
+      assert params.penalty_decrease == 0.95
       assert params.target_feasible == 0.65
       assert params.feas_tolerance == 0.05
       assert params.min_penalty == 0.1

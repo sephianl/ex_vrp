@@ -104,7 +104,7 @@ defmodule ExVrp.IteratedLocalSearchTest do
       # two-minute solve runs ~10_000, so a threshold in that range never fires
       # and a stalled chain burns its remaining budget instead of restarting.
       assert params.max_no_improvement == 800
-      assert params.history_size == 500
+      assert params.history_size == 300
       assert params.exhaustive_on_best == true
     end
   end

@@ -256,13 +256,15 @@ Two traps:
 | Thing                        | ex_vrp      | PyVRP @ fork   | PyVRP today      | Notes                                                                                                                |
 | ---------------------------- | ----------- | -------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------- |
 | Driver                       | Elixir      | Python         | Python           | Faithful; upstream's `cpp/` never had an ILS driver either                                                           |
-| `num_neighbours`             | **60**      | 50             | 50               | Our bump (`neighbourhood_params.ex`)                                                                                 |
+| `num_neighbours`             | 50          | 50             | 50               | Faithful since 0.23.0 (was 60): 25–35% more iterations at 10k stops, production neutral                              |
 | `weight_time_warp`           | 1.0         | 1.0            | removed          | Inherited                                                                                                            |
 | `weight_wait_time`           | 0.2         | 0.2            | 0.2              | Faithful                                                                                                             |
 | SwapStar                     | **removed** | off by default | operator removed | Ours: 21 instances × 4 seeds, no gain beyond noise, throughput −13% (−33–90% on large)                               |
 | Restart `max_no_improvement` | **800**     | 150_000        | 150_000          | Ours (`c169cd0`): upstream's assumes millions of iterations; 153-order instance: 3–6 restarts/start, +29% iterations |
 | `exhaustive_on_best`         | on          | post-fork #988 | present          | Ported; short-budget A/B slightly negative — validate at prod budgets                                                |
-| LAHC history                 | 500         | 300            | 300              | Minor                                                                                                                |
+| LAHC history                 | 300         | 300            | 300              | Faithful since 0.23.0 (was 500)                                                                                      |
+| Penalty increase / decrease  | 1.5 / 0.95  | 1.5 / 0.95     | 1.5 / 0.95       | Faithful since 0.23.0 (was 1.25 / 0.85)                                                                              |
+| LAHC threshold while filling | **best**    | initial        | initial          | Ours: with restart 800, the initial solution's cost accepts nearly everything after every restart; production −3.3% |
 | Prize in neighbour proximity | **dropped** | subtracted     | subtracted       | Ours (0.19.2): a prize gap far above edge costs put every high-prize client in every list; −2.7–5.7% on mixed days   |
 
 Local feature patches in the vendored core (not upstream lag): same-vehicle groups, forbidden

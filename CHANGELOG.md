@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.23.0
+
+### Changed
+
+- **The search uses the defaults PyVRP #989 tuned: 50 neighbours, a late-acceptance history of
+  300, and penalties that rise by 1.5 and fall by 0.95.** ExVrp forked just before that PR and kept
+  0.13's 60 neighbours, history of 500 and penalty factors of 1.25 and 0.85. The neighbourhood is
+  the solver's (`NeighbourhoodParams` follows it); `IteratedLocalSearch.Params` and
+  `PenaltyManager.Params` carry the other two, so a caller who passes either keeps what it passes.
+  Fewer neighbours make an iteration 25–35% cheaper on SolverForge's 10,000-stop delivery
+  instance. There the mean of four 300-second seeds drops from 677,936 to 670,836; at 2,000 stops
+  it stays within noise. The production corpus (three seeds) is neutral: the only changes beyond
+  their seeds' spread are `rc208` (+1.29%), `mtr_C201R0.5` (+0.65%) and `prod_clients_125`
+  (+0.17%); the largest moves, `prodbrk_clients_629` −9.6% and `prodbrk_clients_085` −3.0%, are
+  within theirs.
+  #989 also measured the acceptance threshold against the initial solution until the history
+  fills, instead of against the best. That part is left out: with ExVrp's restart after 800
+  iterations without improvement, it accepts nearly everything for 300 iterations after every
+  restart, and the production corpus lost 3.3% in aggregate (up to 33% on one instance).
+
 ## 0.22.1
 
 ### Fixed

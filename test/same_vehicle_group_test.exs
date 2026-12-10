@@ -305,7 +305,9 @@ defmodule ExVrp.SameVehicleGroupTest do
     after its pickup, joined a route without its own group being asked. Every candidate then
     stayed infeasible and the run never left the warm start's 68 clients. Each seed below needs
     both halves of the fix: seed 5 the merge through required clients, seeds 2 and 7 the checks
-    in `LocalSearch`.
+    in `LocalSearch` (found with 60 neighbours). A working search leaves the warm start within
+    30 to 400 iterations depending on the seed, about as often with 50 neighbours as with 60; a
+    broken one never does, so the budget is generous.
     """
     for seed <- [2, 5, 7] do
       test "gets past the warm start on seed #{seed}" do
@@ -314,7 +316,7 @@ defmodule ExVrp.SameVehicleGroupTest do
 
         {:ok, result} =
           ExVrp.Solver.solve(model,
-            max_iterations: 30,
+            max_iterations: 400,
             num_starts: 1,
             seed: unquote(seed),
             penalty_params: penalty_params,
