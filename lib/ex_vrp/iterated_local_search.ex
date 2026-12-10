@@ -41,7 +41,7 @@ defmodule ExVrp.IteratedLocalSearch do
       does not perturb it first (default: `true`, as PyVRP #988 does).
     """
     defstruct max_no_improvement: 800,
-              history_size: 500,
+              history_size: 300,
               exhaustive_on_best: true
 
     @type t :: %__MODULE__{
@@ -197,6 +197,7 @@ defmodule ExVrp.IteratedLocalSearch do
       best_penalised_cost: initial_penalised_cost,
       current: initial_solution,
       current_cost: initial_penalised_cost,
+      init: initial_solution,
       # Ring buffer matching PyVRP's implementation exactly
       history: RingBuffer.new(params.history_size),
       iteration: 0,
@@ -370,7 +371,7 @@ defmodule ExVrp.IteratedLocalSearch do
       update_best(state, candidate_obj_cost)
 
     late = RingBuffer.peek(history)
-    late_cost = compute_late_cost(late, new_best, state.cost_eval)
+    late_cost = compute_late_cost(late, state.init, state.cost_eval)
 
     {new_current, new_curr_cost} =
       accept_candidate(candidate, cand_cost, current, curr_cost, state.best_cost, candidate_obj_cost, late_cost)

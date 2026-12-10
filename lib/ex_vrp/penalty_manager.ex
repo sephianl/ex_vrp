@@ -32,8 +32,8 @@ defmodule ExVrp.PenaltyManager do
       (defaults: `0.1` and `100_000.0`)
     """
     defstruct solutions_between_updates: 100,
-              penalty_increase: 1.25,
-              penalty_decrease: 0.85,
+              penalty_increase: 1.5,
+              penalty_decrease: 0.95,
               target_feasible: 0.65,
               feas_tolerance: 0.05,
               min_penalty: 0.1,
