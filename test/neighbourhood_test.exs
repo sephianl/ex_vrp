@@ -49,7 +49,7 @@ defmodule ExVrp.NeighbourhoodTest do
       params = NeighbourhoodParams.new()
       assert params.weight_wait_time == 0.2
       assert params.weight_time_warp == 1.0
-      assert params.num_neighbours == 60
+      assert params.num_neighbours == 50
       assert params.symmetric_proximity == true
       assert params.symmetric_neighbours == false
     end
@@ -166,8 +166,8 @@ defmodule ExVrp.NeighbourhoodTest do
       elixir = Neighbourhood.compute_neighbours(problem_data, %NeighbourhoodParams{})
       solver = ExVrp.Native.build_neighbours_nif(problem_data)
 
-      assert first_client_neighbours.(elixir) == Enum.to_list(2..61)
-      assert Enum.sort(first_client_neighbours.(solver)) == Enum.to_list(2..61)
+      assert first_client_neighbours.(elixir) == Enum.to_list(2..51)
+      assert Enum.sort(first_client_neighbours.(solver)) == Enum.to_list(2..51)
       refute Enum.any?(elixir, &(far in &1))
       refute Enum.any?(solver, &(far in &1))
     end
@@ -253,7 +253,7 @@ defmodule ExVrp.NeighbourhoodTest do
 
   defp create_far_prize_problem do
     # 70 clients one apart on a line and one far away with a prize far above any edge cost:
-    # more clients than the 60 neighbours the solver keeps, so its lists have to choose.
+    # more clients than the 50 neighbours the solver keeps, so its lists have to choose.
     near =
       Enum.reduce(1..70, Model.add_depot(Model.new(), []), fn _client, model ->
         Model.add_client(model, delivery: [1], prize: 1)

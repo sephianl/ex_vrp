@@ -26,14 +26,14 @@ defmodule ExVrp.PenaltyManager do
     - `feas_tolerance` - How far the share may stray from the target before the
       penalty moves (default: `0.05`)
     - `penalty_increase` - Factor applied when too few were feasible
-      (default: `1.25`)
-    - `penalty_decrease` - Factor applied when too many were (default: `0.85`)
+      (default: `1.5`)
+    - `penalty_decrease` - Factor applied when too many were (default: `0.95`)
     - `min_penalty`, `max_penalty` - The range every penalty is clamped to
       (defaults: `0.1` and `100_000.0`)
     """
     defstruct solutions_between_updates: 100,
-              penalty_increase: 1.25,
-              penalty_decrease: 0.85,
+              penalty_increase: 1.5,
+              penalty_decrease: 0.95,
               target_feasible: 0.65,
               feas_tolerance: 0.05,
               min_penalty: 0.1,

@@ -4143,7 +4143,7 @@ FINE_NIF(problem_data_groups_nif, 0);
  */
 ex_vrp::search::SearchSpace::Neighbours
 build_neighbours(ProblemData const &data,
-                 size_t numNeighbours = 60,
+                 size_t numNeighbours = 50,
                  double weightWaitTime = 0.2,
                  double weightTimeWarp = 1.0,
                  bool symmetricProximity = true)

@@ -17,6 +17,32 @@
   `shift_duration` under a break rule crashed `Breaks.append_pool/1` on an accepted model, a
   fractional `max_drive` skipped the extended drive check, and an atom `break_duration` or a
   negative or fractional carry passed by term order. `validate/1` now rejects each.
+- **`DurationSegment` merges are associative near `INT64_MAX`.** Where shifting a segment's
+  latest start back by a negative arrival would pass `INT64_MAX`, merging kept the unshifted
+  latest start instead of saturating, so the merged segment depended on how a chain of merges
+  was grouped. It now saturates at `INT64_MAX`. Segments built from data never reach it: it
+  takes a segment that warps back further than it lasts while its latest start stays open. The
+  behaviour is inherited from PyVRP.
+
+## 0.23.0
+
+### Changed
+
+- **The search uses the defaults PyVRP #989 tuned: 50 neighbours, a late-acceptance history of
+  300, and penalties that rise by 1.5 and fall by 0.95.** ExVrp forked just before that PR and kept
+  0.13's 60 neighbours, history of 500 and penalty factors of 1.25 and 0.85. The neighbourhood is
+  the solver's (`NeighbourhoodParams` follows it); `IteratedLocalSearch.Params` and
+  `PenaltyManager.Params` carry the other two, so a caller who passes either keeps what it passes.
+  Fewer neighbours make an iteration 25–35% cheaper on SolverForge's 10,000-stop delivery
+  instance. There the mean of four 300-second seeds drops from 677,936 to 670,836; at 2,000 stops
+  it stays within noise. The production corpus (three seeds) is neutral: the only changes beyond
+  their seeds' spread are `rc208` (+1.29%), `mtr_C201R0.5` (+0.65%) and `prod_clients_125`
+  (+0.17%); the largest moves, `prodbrk_clients_629` −9.6% and `prodbrk_clients_085` −3.0%, are
+  within theirs.
+  #989 also measured the acceptance threshold against the initial solution until the history
+  fills, instead of against the best. That part is left out: with ExVrp's restart after 800
+  iterations without improvement, it accepts nearly everything for 300 iterations after every
+  restart, and the production corpus lost 3.3% in aggregate (up to 33% on one instance).
 
 ## 0.22.1
 
