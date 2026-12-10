@@ -45,7 +45,7 @@ defmodule ExVrp.Shipment do
     times_shipped = shipments |> Enum.flat_map(&[&1.pickup, &1.delivery]) |> Enum.frequencies()
 
     shipments
-    |> Stream.with_index()
+    |> Enum.with_index()
     |> Enum.flat_map(fn {shipment, idx} -> shipment_errors(shipment, idx, model, times_shipped) end)
     |> Enum.concat(errors)
   end
@@ -71,14 +71,17 @@ defmodule ExVrp.Shipment do
 
   defp clients(%__MODULE__{pickup: pickup, delivery: delivery}, %{depots: depots, clients: clients}) do
     num_depots = length(depots)
-    client_range = num_depots..(num_depots + length(clients) - 1)//1
+    num_locations = num_depots + length(clients)
 
-    if pickup in client_range and delivery in client_range do
+    if client_location?(pickup, num_depots, num_locations) and client_location?(delivery, num_depots, num_locations) do
       {:ok, Enum.at(clients, pickup - num_depots), Enum.at(clients, delivery - num_depots)}
     else
       :error
     end
   end
+
+  defp client_location?(location, num_depots, num_locations),
+    do: is_integer(location) and location >= num_depots and location < num_locations
 
   defp distinct_errors(%__MODULE__{pickup: same, delivery: same}, idx),
     do: ["Shipment #{idx} picks up and delivers at the same client #{inspect(same)}"]

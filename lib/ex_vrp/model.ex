@@ -1219,7 +1219,7 @@ defmodule ExVrp.Model do
     client? = &index?(&1, num_depots, num_depots + tuple_size(clients_tuple))
 
     groups
-    |> Stream.with_index()
+    |> Enum.with_index()
     |> Enum.reduce(errors, fn {group, idx}, acc ->
       cond do
         group.clients == [] ->
@@ -1269,7 +1269,7 @@ defmodule ExVrp.Model do
     num_depots = length(depots)
 
     groups
-    |> Stream.with_index()
+    |> Enum.with_index()
     |> Enum.reduce(errors, fn {group, idx}, acc ->
       cond do
         group.clients == [] ->
