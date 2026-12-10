@@ -27,17 +27,18 @@ defmodule ExVrp.BreakPoolLawsTest do
   alias ExVrp.Rests
 
   laws "break pool" do
-    cutoff_impls(Enumerable, except: [List])
-    cutoff(&String.Chars.to_string/1)
-    cutoff(&Kernel.inspect/1)
-    cutoff(&Enum.EmptyError.exception/1)
-    cutoff(&ArgumentError.exception/1)
-    cutoff(Range)
-    termination_suffix(&List.duplicate/3, ~LEAN"partial_fixpoint")
+    cutoff_impls Enumerable, except: [List]
+    cutoff &String.Chars.to_string/1
+    cutoff &Kernel.inspect/1
+    cutoff &Enum.EmptyError.exception/1
+    cutoff &ArgumentError.exception/1
+    cutoff Range
+    termination_suffix &List.duplicate/3, ~LEAN"partial_fixpoint"
 
-    postlude("break_pool_laws")
+    postlude "break_pool_laws"
 
-    law(the_pool_appends_each_vehicles_breaks_then_its_rests(clients, vehicle_types),
+    law the_pool_appends_each_vehicles_breaks_then_its_rests(clients, vehicle_types),
+      # credo:disable-for-next-line Credo.Check.Warning.ExpensiveEmptyEnumCheck
       requires: length(clients) >= 0 and counted?(vehicle_types),
       ensures:
         appended?(
@@ -119,7 +120,6 @@ defmodule ExVrp.BreakPoolLawsTest do
             · simp [«pause?/2», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms, Lynx.Except.guard,
                 Lynx.Except.tryWith]
       """
-    )
   end
 
   def pool_model(clients, vehicle_types), do: %Model{clients: clients, vehicle_types: vehicle_types}

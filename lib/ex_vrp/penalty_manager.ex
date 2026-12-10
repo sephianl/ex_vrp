@@ -208,14 +208,14 @@ defmodule ExVrp.PenaltyManager do
       pm.load_penalties
       |> Enum.zip(pm.load_feas)
       |> Enum.map(fn {penalty, feas_list} ->
-        compute_new_penalty(penalty, feas_list, params)
+        updated_penalty(penalty, feas_list, params)
       end)
 
     # Update time window penalty
-    new_tw_penalty = compute_new_penalty(pm.tw_penalty, pm.tw_feas, params)
+    new_tw_penalty = updated_penalty(pm.tw_penalty, pm.tw_feas, params)
 
     # Update distance penalty
-    new_dist_penalty = compute_new_penalty(pm.dist_penalty, pm.dist_feas, params)
+    new_dist_penalty = updated_penalty(pm.dist_penalty, pm.dist_feas, params)
 
     # Reset feasibility tracking
     %{
@@ -237,7 +237,18 @@ defmodule ExVrp.PenaltyManager do
   # window caught up.
   @steps_when_none_feasible 4
 
-  defp compute_new_penalty(current_penalty, feas_list, params) do
+  @doc """
+  The penalty one update moves `current_penalty` to, from the feasibility of the
+  solutions registered since the last update (`feas_list`, newest first).
+
+  Unchanged when nothing was registered. Otherwise the penalty is multiplied by
+  `:penalty_increase` when the feasible share is below `:target_feasible` less
+  `:feas_tolerance` (by its fourth power when none was feasible), by
+  `:penalty_decrease` when the share is above the target plus the tolerance, left
+  alone in between, and clipped to `:min_penalty` and `:max_penalty`.
+  """
+  @spec updated_penalty(number(), [boolean()], Params.t()) :: number()
+  def updated_penalty(current_penalty, feas_list, params) do
     if Enum.empty?(feas_list) do
       current_penalty
     else
