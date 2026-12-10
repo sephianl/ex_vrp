@@ -91,7 +91,7 @@ defmodule ExVrp.Breaks do
 
   defp append_pauses(model, num_breaks, num_rests) do
     zeros = List.duplicate(0, length(hd(model.vehicle_types).capacity))
-    break = Client.new(delivery: zeros, pickup: zeros, required: false, is_break: true)
+    break = %Client{delivery: zeros, pickup: zeros, required: false, is_break: true}
     rest = %{break | is_rest: true}
     pool_size = num_breaks + num_rests
 
@@ -123,8 +123,11 @@ defmodule ExVrp.Breaks do
     |> Enum.map(fn {limit, horizon, period} ->
       breaks_within_horizon(horizon, limit, num_periods * breaks_per_period(period, limit))
     end)
-    |> Enum.max(fn -> 0 end)
+    |> max_or_zero()
   end
+
+  defp max_or_zero([]), do: 0
+  defp max_or_zero(counts), do: :lists.max(counts)
 
   defp drive_horizon(%VehicleType{max_drive: :infinity, shift_duration: shift}), do: shift
   defp drive_horizon(%VehicleType{max_drive: max_drive}), do: max_drive
