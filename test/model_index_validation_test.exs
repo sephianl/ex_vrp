@@ -38,6 +38,32 @@ defmodule ExVrp.ModelIndexValidationTest do
     end
   end
 
+  describe "vehicle type durations the break pool counts with" do
+    test "a negative or fractional shift under a break rule", %{model: model, vehicle_type: vt} do
+      rule = %{vt | max_drive_between_breaks: 100, break_duration: 10}
+
+      for shift <- [-100, 100.5] do
+        assert_error(%{model | vehicle_types: [%{rule | shift_duration: shift}]}, "shift_duration and max_drive")
+      end
+    end
+
+    test "a fractional max_drive, which skipped the extended drive check", %{model: model, vehicle_type: vt} do
+      vt = %{vt | max_drive: 100.5, extended_drive: %ExVrp.ExtendedDrive{start: 200, unit_cost: 1}}
+      assert_error(%{model | vehicle_types: [vt]}, "shift_duration and max_drive")
+    end
+
+    test "a break duration that is not an integer", %{model: model, vehicle_type: vt} do
+      vt = %{vt | max_drive_between_breaks: 100, break_duration: :soon}
+      assert_error(%{model | vehicle_types: [vt]}, "break_duration, drive_carry_in")
+    end
+
+    test "a negative or fractional carry", %{model: model, vehicle_type: vt} do
+      for carry <- [:drive_carry_in, :work_carry_in, :work_after_end], value <- [-1, 1.5] do
+        assert_error(%{model | vehicle_types: [Map.put(vt, carry, value)]}, "break_duration, drive_carry_in")
+      end
+    end
+  end
+
   describe "client groups" do
     test "a client naming a group that does not exist", %{model: model, clients: [first, second]} do
       assert_error(%{model | clients: [%{first | group: 5}, second]}, "name a group that does not list them")

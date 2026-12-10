@@ -17,7 +17,14 @@ defmodule ExVrp.Breaks do
   per period. Rest clients (`ExVrp.Rests`) follow the breaks.
   """
 
-  import ExVrp.VehicleTypeCheck, only: [add_invalid: 4, positive_or_infinity?: 1, exceeds?: 2]
+  import ExVrp.VehicleTypeCheck,
+    only: [
+      add_invalid: 4,
+      positive_or_infinity?: 1,
+      non_negative_or_infinity?: 1,
+      non_negative_integer?: 1,
+      exceeds?: 2
+    ]
 
   alias ExVrp.Client
   alias ExVrp.DutyRule
@@ -30,13 +37,17 @@ defmodule ExVrp.Breaks do
 
   @doc """
   Adds an error for each vehicle type whose break fields cannot work: a limit
-  that is not positive, a break duration without a limit or a limit without
-  one, or a carry that alone overruns its limit, which no break can fix.
+  that is not positive, a duration or carry that is not a non-negative integer,
+  a horizon (`:shift_duration`, `:max_drive`) that is neither that nor
+  `:infinity`, a break duration without a limit or a limit without one, or a
+  carry that alone overruns its limit, which no break can fix.
   """
   @spec validate([String.t()], Model.t()) :: [String.t()]
   def validate(errors, %Model{vehicle_types: vehicle_types}) do
     errors
     |> add_invalid(vehicle_types, &non_positive_limit?/1, non_positive_limit_message())
+    |> add_invalid(vehicle_types, &non_integer_duration?/1, non_integer_duration_message())
+    |> add_invalid(vehicle_types, &non_natural_horizon?/1, non_natural_horizon_message())
     |> add_invalid(vehicle_types, &mismatched_duration?/1, mismatched_duration_message())
     |> add_invalid(vehicle_types, &carry_overruns?/1, carry_overruns_message())
   end
@@ -65,6 +76,29 @@ defmodule ExVrp.Breaks do
   defp non_positive_limit_message do
     "Vehicle type max_drive_between_breaks and max_work_between_breaks must be positive or :infinity"
   end
+
+  defp non_integer_duration_message do
+    "Vehicle type break_duration, drive_carry_in, work_carry_in and work_after_end must be " <>
+      "non-negative integers"
+  end
+
+  defp non_natural_horizon_message,
+    do: "Vehicle type shift_duration and max_drive must be non-negative integers or :infinity"
+
+  defp non_integer_duration?(%VehicleType{} = vehicle_type) do
+    not Enum.all?(
+      [
+        vehicle_type.break_duration,
+        vehicle_type.drive_carry_in,
+        vehicle_type.work_carry_in,
+        vehicle_type.work_after_end
+      ],
+      &non_negative_integer?/1
+    )
+  end
+
+  defp non_natural_horizon?(%VehicleType{shift_duration: shift, max_drive: max_drive}),
+    do: not (non_negative_or_infinity?(shift) and non_negative_or_infinity?(max_drive))
 
   @doc "Whether a limit between breaks is neither a positive integer nor `:infinity`."
   @spec non_positive_limit?(VehicleType.t()) :: boolean()
