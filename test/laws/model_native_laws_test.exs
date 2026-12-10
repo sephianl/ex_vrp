@@ -95,6 +95,19 @@ defmodule ExVrp.ModelNativeLawsTest do
       exact same_vehicle_step structured listed same_vehicle
       """
     )
+
+    law(client_groups_within_clients(model),
+      requires: Model.validate(model) == :ok,
+      ensures: client_groups_within?(model),
+      proof: ~LEAN"""
+      obtain ⟨bound, requires⟩ := requires
+      have h := requires (bound + 1) (by omega)
+      simp only [Lynx.apply_eq, «client_groups_within_clients:requires/1»] at h
+      obtain ⟨v, hv, heq⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 h
+      obtain ⟨structured, listed, _, _, _, _, _, _, _, grouped, _, _, _, _, _, _⟩ := validate_tail hv heq
+      exact client_groups_step structured listed grouped
+      """
+    )
   end
 
   property "the laws hold for generated models validate/1 accepts" do
@@ -104,6 +117,7 @@ defmodule ExVrp.ModelNativeLawsTest do
         assert vehicle_locks_within_range(model)
         assert shipments_within_clients(model)
         assert same_vehicle_groups_within_clients(model)
+        assert client_groups_within_clients(model)
       end
     end
   end
@@ -146,6 +160,11 @@ defmodule ExVrp.ModelNativeLawsTest do
   defp same_vehicle_groups_within?(%Model{same_vehicle_groups: []}), do: true
 
   defp same_vehicle_groups_within?(%Model{same_vehicle_groups: groups, depots: depots} = model),
+    do: groups_within?(groups, length(depots), Model.num_locations(model))
+
+  defp client_groups_within?(%Model{client_groups: []}), do: true
+
+  defp client_groups_within?(%Model{client_groups: groups, depots: depots} = model),
     do: groups_within?(groups, length(depots), Model.num_locations(model))
 
   defp groups_within?([], _first, _stop), do: true
