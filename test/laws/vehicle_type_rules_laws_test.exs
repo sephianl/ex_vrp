@@ -278,16 +278,23 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
       have limit := fun errors message => add_invalid_none d errors
         (.function false "Elixir.ExVrp.Breaks" "non_positive_limit?" 1 #[]) message xs
         (fun x mem => by simp [(each x mem).1])
+      have integer := fun errors message => add_invalid_none d errors
+        (.function false "Elixir.ExVrp.Breaks" "non_integer_duration?" 1 #[]) message xs
+        (fun x mem => by simp [(each x mem).2.1])
+      have horizon := fun errors message => add_invalid_none d errors
+        (.function false "Elixir.ExVrp.Breaks" "non_natural_horizon?" 1 #[]) message xs
+        (fun x mem => by simp [(each x mem).2.2.1])
       have duration := fun errors message => add_invalid_none d errors
         (.function false "Elixir.ExVrp.Breaks" "mismatched_duration?" 1 #[]) message xs
-        (fun x mem => by simp [(each x mem).2.1])
+        (fun x mem => by simp [(each x mem).2.2.2.1])
       have carry := fun errors message => add_invalid_none d errors
         (.function false "Elixir.ExVrp.Breaks" "carry_overruns?" 1 #[]) message xs
-        (fun x mem => by simp [(each x mem).2.2])
+        (fun x mem => by simp [(each x mem).2.2.2.2])
       simp [«breaks_add_no_error_when_every_vehicle_type_keeps_the_rules:ensures/2», Elixir.ExVrp.Breaks.«validate/2»,
         Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms, Elixir.ExVrp.Breaks.«non_positive_limit_message/0»,
+        Elixir.ExVrp.Breaks.«non_integer_duration_message/0», Elixir.ExVrp.Breaks.«non_natural_horizon_message/0»,
         Elixir.ExVrp.Breaks.«mismatched_duration_message/0», Elixir.ExVrp.Breaks.«carry_overruns_message/0»,
-        limit, duration, carry]
+        limit, integer, horizon, duration, carry]
       """
     )
 
@@ -417,9 +424,10 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
   def keep_extended_drive_rules?(_other), do: false
 
   def keep_break_rules?([vehicle_type | rest]) do
-    case {Breaks.non_positive_limit?(vehicle_type), Breaks.mismatched_duration?(vehicle_type),
+    case {Breaks.non_positive_limit?(vehicle_type), Breaks.non_integer_duration?(vehicle_type),
+          Breaks.non_natural_horizon?(vehicle_type), Breaks.mismatched_duration?(vehicle_type),
           Breaks.carry_overruns?(vehicle_type)} do
-      {false, false, false} -> keep_break_rules?(rest)
+      {false, false, false, false, false} -> keep_break_rules?(rest)
       _broken -> false
     end
   end

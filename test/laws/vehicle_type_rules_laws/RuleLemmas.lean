@@ -137,22 +137,26 @@ theorem add_invalid_none (d : Nat) (errors f message : Term) (xs : List Term)
 theorem keep_break_rules_list (vts : Term) (valid : «keep_break_rules?/1» vts = .ok (.atom "true")) :
     ∃ xs : List Term, vts = Term.list xs ∧ ∀ x ∈ xs,
       Elixir.ExVrp.Breaks.«non_positive_limit?/1» x = .ok (.atom "false") ∧
+      Elixir.ExVrp.Breaks.«non_integer_duration?/1» x = .ok (.atom "false") ∧
+      Elixir.ExVrp.Breaks.«non_natural_horizon?/1» x = .ok (.atom "false") ∧
       Elixir.ExVrp.Breaks.«mismatched_duration?/1» x = .ok (.atom "false") ∧
       Elixir.ExVrp.Breaks.«carry_overruns?/1» x = .ok (.atom "false") := by
   induction vts using «keep_break_rules?/1».induct with
   | case1 x rest ih =>
     unfold «keep_break_rules?/1» at valid
     cases h1 : Elixir.ExVrp.Breaks.«non_positive_limit?/1» x <;>
+      cases h4 : Elixir.ExVrp.Breaks.«non_integer_duration?/1» x <;>
+      cases h5 : Elixir.ExVrp.Breaks.«non_natural_horizon?/1» x <;>
       cases h2 : Elixir.ExVrp.Breaks.«mismatched_duration?/1» x <;>
       cases h3 : Elixir.ExVrp.Breaks.«carry_overruns?/1» x <;>
-      simp [h1, h2, h3] at valid
+      simp [h1, h2, h3, h4, h5] at valid
     split at valid
     · obtain ⟨xs, rfl, each⟩ := ih valid
       refine ⟨x :: xs, rfl, ?_⟩
       intro y mem
       simp at mem
       rcases mem with rfl | mem
-      · exact ⟨h1, h2, h3⟩
+      · exact ⟨h1, h4, h5, h2, h3⟩
       · exact each y mem
     · simp at valid
   | case2 => exact ⟨[], rfl, by simp⟩

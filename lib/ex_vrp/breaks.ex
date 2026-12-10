@@ -85,12 +85,16 @@ defmodule ExVrp.Breaks do
   defp non_natural_horizon_message,
     do: "Vehicle type shift_duration and max_drive must be non-negative integers or :infinity"
 
-  defp non_integer_duration?(%VehicleType{} = vehicle_type) do
+  @doc "Whether the break duration, a carry or the work after the route ends is not a non-negative integer."
+  @spec non_integer_duration?(VehicleType.t()) :: boolean()
+  def non_integer_duration?(%VehicleType{} = vehicle_type) do
     not (non_negative_integer?(vehicle_type.break_duration) and non_negative_integer?(vehicle_type.drive_carry_in) and
            non_negative_integer?(vehicle_type.work_carry_in) and non_negative_integer?(vehicle_type.work_after_end))
   end
 
-  defp non_natural_horizon?(%VehicleType{shift_duration: shift, max_drive: max_drive}),
+  @doc "Whether `:shift_duration` or `:max_drive` is neither a non-negative integer nor `:infinity`."
+  @spec non_natural_horizon?(VehicleType.t()) :: boolean()
+  def non_natural_horizon?(%VehicleType{shift_duration: shift, max_drive: max_drive}),
     do: not (non_negative_or_infinity?(shift) and non_negative_or_infinity?(max_drive))
 
   @doc "Whether a limit between breaks is neither a positive integer nor `:infinity`."
