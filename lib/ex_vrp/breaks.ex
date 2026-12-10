@@ -47,7 +47,7 @@ defmodule ExVrp.Breaks do
   """
   @spec append_pool(Model.t()) :: Model.t()
   def append_pool(%Model{vehicle_types: vehicle_types} = model) do
-    num_breaks = Enum.sum_by(vehicle_types, &(&1.num_available * breaks_per_vehicle(&1)))
+    num_breaks = Enum.sum_by(vehicle_types, &(&1.num_available * per_vehicle(&1)))
     num_rests = Enum.sum_by(vehicle_types, &(&1.num_available * Rests.per_vehicle(&1)))
 
     append_pauses(model, num_breaks, num_rests)
@@ -66,16 +66,22 @@ defmodule ExVrp.Breaks do
     "Vehicle type max_drive_between_breaks and max_work_between_breaks must be positive or :infinity"
   end
 
-  defp non_positive_limit?(%VehicleType{} = vehicle_type) do
+  @doc "Whether a limit between breaks is neither a positive integer nor `:infinity`."
+  @spec non_positive_limit?(VehicleType.t()) :: boolean()
+  def non_positive_limit?(%VehicleType{} = vehicle_type) do
     not positive_or_infinity?(vehicle_type.max_drive_between_breaks) or
       not positive_or_infinity?(vehicle_type.max_work_between_breaks)
   end
 
-  defp mismatched_duration?(%VehicleType{break_duration: duration} = vehicle_type) do
+  @doc "Whether `:break_duration` is positive while no limit between breaks is set, or the other way around."
+  @spec mismatched_duration?(VehicleType.t()) :: boolean()
+  def mismatched_duration?(%VehicleType{break_duration: duration} = vehicle_type) do
     VehicleType.break_limits?(vehicle_type) != duration > 0
   end
 
-  defp carry_overruns?(%VehicleType{} = vehicle_type) do
+  @doc "Whether a carry, or the work after the route ends, alone overruns its finite limit between breaks."
+  @spec carry_overruns?(VehicleType.t()) :: boolean()
+  def carry_overruns?(%VehicleType{} = vehicle_type) do
     exceeds?(vehicle_type.drive_carry_in, vehicle_type.max_drive_between_breaks) or
       exceeds?(vehicle_type.work_carry_in, vehicle_type.max_work_between_breaks) or
       exceeds?(vehicle_type.work_after_end, vehicle_type.max_work_between_breaks)
@@ -104,7 +110,9 @@ defmodule ExVrp.Breaks do
 
   defp pad_override_row(profile, _pool_size), do: profile
 
-  defp breaks_per_vehicle(%VehicleType{duty_rule: rule} = vehicle_type) do
+  @doc "How many break clients the pool holds for one vehicle of this type."
+  @spec per_vehicle(VehicleType.t()) :: non_neg_integer()
+  def per_vehicle(%VehicleType{duty_rule: rule} = vehicle_type) do
     num_periods = Rests.per_vehicle(vehicle_type) + 1
 
     [
