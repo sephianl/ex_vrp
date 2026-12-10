@@ -28,23 +28,23 @@ defmodule ExVrp.ModelNativeLawsTest do
   alias ExVrp.VehicleType
 
   laws "validated indices" do
-    cutoff_impls Enumerable, except: [List, Map, Stream, Range]
-    cutoff &String.Chars.to_string/1
-    cutoff &Kernel.inspect/1
-    cutoff &Kernel.inspect/2
-    cutoff &Enum.EmptyError.exception/1
-    cutoff &ArgumentError.exception/1
-    cutoff &IO.warn/1
-    termination_suffix &:lists.seq_loop/4, ~LEAN"partial_fixpoint"
-    termination_suffix &Enum.take_every_list/3, ~LEAN"partial_fixpoint"
-    termination_suffix &Range.size/1, ~LEAN"partial_fixpoint"
-    termination_suffix &Enumerable.Range.member?/2, ~LEAN"partial_fixpoint"
-    termination_suffix &Enumerable.Range.slice/1, ~LEAN"partial_fixpoint"
-    termination_suffix &Enumerable.Range.slice/3, ~LEAN"partial_fixpoint"
+    cutoff_impls(Enumerable, except: [List, Map, Stream, Range])
+    cutoff(&String.Chars.to_string/1)
+    cutoff(&Kernel.inspect/1)
+    cutoff(&Kernel.inspect/2)
+    cutoff(&Enum.EmptyError.exception/1)
+    cutoff(&ArgumentError.exception/1)
+    cutoff(&IO.warn/1)
+    termination_suffix(&:lists.seq_loop/4, ~LEAN"partial_fixpoint")
+    termination_suffix(&Enum.take_every_list/3, ~LEAN"partial_fixpoint")
+    termination_suffix(&Range.size/1, ~LEAN"partial_fixpoint")
+    termination_suffix(&Enumerable.Range.member?/2, ~LEAN"partial_fixpoint")
+    termination_suffix(&Enumerable.Range.slice/1, ~LEAN"partial_fixpoint")
+    termination_suffix(&Enumerable.Range.slice/3, ~LEAN"partial_fixpoint")
 
-    postlude "model_native_laws"
+    postlude("model_native_laws")
 
-    law forbidden_within_clients(model),
+    law(forbidden_within_clients(model),
       requires: Model.validate(model) == :ok,
       ensures: forbidden_within_clients?(model),
       proof: ~LEAN"""
@@ -55,8 +55,9 @@ defmodule ExVrp.ModelNativeLawsTest do
       obtain ⟨structured, _, _, _, _, _, _, _, _, _, _, _, forbidden⟩ := validate_tail hv heq
       exact forbidden_step structured forbidden
       """
+    )
 
-    law vehicle_locks_within_range(model),
+    law(vehicle_locks_within_range(model),
       requires: Model.validate(model) == :ok and listed_locks?(model),
       ensures: locks_within?(model),
       proof: ~LEAN"""
@@ -69,10 +70,11 @@ defmodule ExVrp.ModelNativeLawsTest do
       obtain ⟨structured, _, _, _, _, _, _, _, _, _, _, locked, _⟩ := validate_tail hv heq
       exact locks_step structured listed locked
       """
+    )
   end
 
   property "the laws hold for generated models validate/1 accepts" do
-    check all model <- model(), max_runs: 2_000 do
+    check all(model <- model(), max_runs: 2_000) do
       if Model.validate(model) == :ok do
         assert forbidden_within_clients(model)
         assert vehicle_locks_within_range(model)
@@ -81,12 +83,14 @@ defmodule ExVrp.ModelNativeLawsTest do
   end
 
   defp model do
-    gen all num_depots <- integer(1..2),
-            num_clients <- integer(0..3),
-            num_types <- integer(1..2),
-            num_locations = num_depots + num_clients,
-            locks <- list_of(lock(num_locations, num_types), max_length: 2),
-            forbidden <- one_of([constant([]), list_of(list_of(index(num_locations), max_length: 2), length: 1)]) do
+    gen all(
+          num_depots <- integer(1..2),
+          num_clients <- integer(0..3),
+          num_types <- integer(1..2),
+          num_locations = num_depots + num_clients,
+          locks <- list_of(lock(num_locations, num_types), max_length: 2),
+          forbidden <- one_of([constant([]), list_of(list_of(index(num_locations), max_length: 2), length: 1)])
+        ) do
       matrix = for from <- 1..num_locations, do: for(to <- 1..num_locations, do: abs(from - to))
 
       %Model{
@@ -102,7 +106,7 @@ defmodule ExVrp.ModelNativeLawsTest do
   end
 
   defp lock(num_locations, num_types) do
-    gen all location <- index(num_locations), vehicle_type <- index(num_types) do
+    gen all(location <- index(num_locations), vehicle_type <- index(num_types)) do
       %{location: location, vehicle_type: vehicle_type, price: 0}
     end
   end
@@ -119,7 +123,9 @@ defmodule ExVrp.ModelNativeLawsTest do
   defp all_locks_within?([], _first, _stop, _types), do: true
 
   defp all_locks_within?([%{location: location, vehicle_type: type} | rest], first, stop, types),
-    do: index_within?(location, first, stop) and index_within?(type, 0, types) and all_locks_within?(rest, first, stop, types)
+    do:
+      index_within?(location, first, stop) and index_within?(type, 0, types) and
+        all_locks_within?(rest, first, stop, types)
 
   defp all_locks_within?(_other, _first, _stop, _types), do: false
 
