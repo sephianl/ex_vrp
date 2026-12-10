@@ -21,12 +21,12 @@ defmodule ExVrp.BreakPoolLawsTest do
   # credo:disable-for-next-line Credo.Check.Refactor.PassAsyncInTestCases
   use Lynx.Case
 
-  @moduletag timeout: :timer.minutes(5)
-
   alias ExVrp.Breaks
   alias ExVrp.Client
   alias ExVrp.Model
   alias ExVrp.Rests
+
+  @moduletag timeout: to_timeout(minute: 5)
 
   laws "break pool" do
     cutoff_impls Enumerable, except: [List]

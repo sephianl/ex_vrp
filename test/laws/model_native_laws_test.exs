@@ -28,9 +28,8 @@ defmodule ExVrp.ModelNativeLawsTest do
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
+  # credo:disable-for-next-line Credo.Check.Refactor.PassAsyncInTestCases
   use Lynx.Case
-
-  @moduletag timeout: :timer.minutes(5)
 
   alias ExVrp.Client
   alias ExVrp.Depot
@@ -38,6 +37,8 @@ defmodule ExVrp.ModelNativeLawsTest do
   alias ExVrp.SameVehicleGroup
   alias ExVrp.Shipment
   alias ExVrp.VehicleType
+
+  @moduletag timeout: to_timeout(minute: 5)
 
   laws "validated indices" do
     cutoff_impls(Enumerable, except: [List, Map, Stream, Range])
@@ -207,7 +208,7 @@ defmodule ExVrp.ModelNativeLawsTest do
   defp vehicle_type_profiles_within?(%Model{vehicle_types: types} = model),
     do: type_profiles_within?(types, profile_count(model))
 
-  defp profile_count(%Model{profiles: [_ | _] = profiles}), do: length(profiles)
+  defp profile_count(%Model{profiles: [_first | _rest] = profiles}), do: length(profiles)
   defp profile_count(%Model{distance_matrices: matrices}), do: length(matrices)
 
   defp type_profiles_within?([], _count), do: true
@@ -236,7 +237,7 @@ defmodule ExVrp.ModelNativeLawsTest do
 
   defp groups_within?([], _first, _stop), do: true
 
-  defp groups_within?([%{clients: [_ | _] = clients} | rest], first, stop),
+  defp groups_within?([%{clients: [_first_client | _other_clients] = clients} | rest], first, stop),
     do: within?(clients, first, stop) and groups_within?(rest, first, stop)
 
   defp groups_within?(_other, _first, _stop), do: false

@@ -19,9 +19,9 @@ defmodule ExVrp.DurationSegmentLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case, async: true
 
-  @moduletag timeout: :timer.minutes(5)
-
   alias ExVrp.Reference.DurationSegment
+
+  @moduletag timeout: to_timeout(minute: 5)
 
   @int_max 9_223_372_036_854_775_807
 

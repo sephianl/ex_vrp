@@ -18,9 +18,9 @@ defmodule ExVrp.LoadSegmentLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case, async: true
 
-  @moduletag timeout: :timer.minutes(5)
-
   alias ExVrp.Reference.LoadSegment
+
+  @moduletag timeout: to_timeout(minute: 5)
 
   laws "load segment" do
     postlude("load_segment_laws")

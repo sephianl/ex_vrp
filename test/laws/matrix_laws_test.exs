@@ -12,11 +12,12 @@ defmodule ExVrp.MatrixLawsTest do
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
+  # credo:disable-for-next-line Credo.Check.Refactor.PassAsyncInTestCases
   use Lynx.Case
 
-  @moduletag timeout: :timer.minutes(5)
-
   alias ExVrp.Matrix
+
+  @moduletag timeout: to_timeout(minute: 5)
 
   laws "padding" do
     cutoff_impls(Enumerable, except: [List])

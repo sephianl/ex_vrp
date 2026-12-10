@@ -14,9 +14,9 @@ defmodule ExVrp.CostEvaluatorLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case, async: true
 
-  @moduletag timeout: :timer.minutes(5)
-
   alias ExVrp.Reference.CostEvaluator
+
+  @moduletag timeout: to_timeout(minute: 5)
 
   laws "cost evaluator" do
     law(a_penalty_grows_with_its_violation(smaller, larger, weight),

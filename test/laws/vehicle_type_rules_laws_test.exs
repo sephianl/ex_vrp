@@ -39,14 +39,14 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
   # credo:disable-for-next-line Credo.Check.Refactor.PassAsyncInTestCases
   use Lynx.Case
 
-  @moduletag timeout: :timer.minutes(5)
-
   alias ExVrp.Breaks
   alias ExVrp.DutyRule
   alias ExVrp.ExtendedDrive
   alias ExVrp.Model
   alias ExVrp.Rests
   alias ExVrp.VehicleType
+
+  @moduletag timeout: to_timeout(minute: 5)
 
   laws "vehicle type rules" do
     cutoff_impls Enumerable, except: [List]
