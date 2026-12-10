@@ -89,6 +89,31 @@ defmodule ExVrp.DurationSegmentTest do
     end
   end
 
+  describe "a latest start shifted past INT64_MAX" do
+    test "saturates there, whichever way the merges group" do
+      a = DurationSegment.new(37, 169, 99, @int_max, 154)
+      b = DurationSegment.new(14, 0, 136, @int_max, 89)
+      c = DurationSegment.new(124, 0, 122, @int_max, 0)
+
+      left = DurationSegment.merge(28, DurationSegment.merge(12, a, b), c)
+      right = DurationSegment.merge(12, a, DurationSegment.merge(28, b, c))
+
+      assert DurationSegment.start_late(left) == @int_max
+      assert DurationSegment.start_late(right) == @int_max
+
+      for observe <- [
+            &DurationSegment.duration/1,
+            &DurationSegment.time_warp/1,
+            &DurationSegment.start_early/1,
+            &DurationSegment.end_early/1,
+            &DurationSegment.end_late/1,
+            &DurationSegment.slack/1
+          ] do
+        assert observe.(left) == observe.(right)
+      end
+    end
+  end
+
   describe "finalise_back with release time" do
     test "preserves duration and time warp" do
       segment = DurationSegment.new(5, 0, 50, 70, 75)

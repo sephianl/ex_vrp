@@ -17,6 +17,12 @@
   `shift_duration` under a break rule crashed `Breaks.append_pool/1` on an accepted model, a
   fractional `max_drive` skipped the extended drive check, and an atom `break_duration` or a
   negative or fractional carry passed by term order. `validate/1` now rejects each.
+- **`DurationSegment` merges are associative near `INT64_MAX`.** Where shifting a segment's
+  latest start back by a negative arrival would pass `INT64_MAX`, merging kept the unshifted
+  latest start instead of saturating, so the merged segment depended on how a chain of merges
+  was grouped. It now saturates at `INT64_MAX`. Segments built from data never reach it: it
+  takes a segment that warps back further than it lasts while its latest start stays open. The
+  behaviour is inherited from PyVRP.
 
 ## 0.23.0
 
