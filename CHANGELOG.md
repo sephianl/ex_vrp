@@ -11,9 +11,10 @@
   `PenaltyManager.Params` carry the other two, so a caller who passes either keeps what it passes.
   Fewer neighbours make an iteration 25–35% cheaper on SolverForge's 10,000-stop delivery
   instance. There the mean of four 300-second seeds drops from 677,936 to 670,836; at 2,000 stops
-  it stays within noise. On the production corpus (three seeds) nothing gets worse beyond noise:
-  `prodbrk_clients_629` improves 8.1% and `ins_insertion_0830_tight_free` 31.8%, while
-  `mtr_C201R0.5` loses 0.65% and `rc208` 1.29%, both at their noise threshold.
+  it stays within noise. The production corpus (three seeds) is neutral: the only changes beyond
+  their seeds' spread are `rc208` (+1.29%), `mtr_C201R0.5` (+0.65%) and `prod_clients_125`
+  (+0.17%); the largest moves, `prodbrk_clients_629` −9.6% and `prodbrk_clients_085` −3.0%, are
+  within theirs.
   #989 also measured the acceptance threshold against the initial solution until the history
   fills, instead of against the best. That part is left out: with ExVrp's restart after 800
   iterations without improvement, it accepts nearly everything for 300 iterations after every
