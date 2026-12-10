@@ -86,15 +86,8 @@ defmodule ExVrp.Breaks do
     do: "Vehicle type shift_duration and max_drive must be non-negative integers or :infinity"
 
   defp non_integer_duration?(%VehicleType{} = vehicle_type) do
-    not Enum.all?(
-      [
-        vehicle_type.break_duration,
-        vehicle_type.drive_carry_in,
-        vehicle_type.work_carry_in,
-        vehicle_type.work_after_end
-      ],
-      &non_negative_integer?/1
-    )
+    not (non_negative_integer?(vehicle_type.break_duration) and non_negative_integer?(vehicle_type.drive_carry_in) and
+           non_negative_integer?(vehicle_type.work_carry_in) and non_negative_integer?(vehicle_type.work_after_end))
   end
 
   defp non_natural_horizon?(%VehicleType{shift_duration: shift, max_drive: max_drive}),
