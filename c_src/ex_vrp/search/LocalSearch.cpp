@@ -130,7 +130,7 @@ ex_vrp::Solution LocalSearch::search(ex_vrp::Solution const &solution,
 
     insertConstrainedFirst(costEvaluator);
 
-    search(costEvaluator);
+    search(costEvaluator, Reach::UntilConverged);
 
     repairBreaks(costEvaluator);
 
@@ -170,24 +170,37 @@ ex_vrp::Solution LocalSearch::intensify(ex_vrp::Solution const &solution,
     return solution_.unload();
 }
 
-void LocalSearch::search(CostEvaluator const &costEvaluator)
+void LocalSearch::search(CostEvaluator const &costEvaluator, Reach reach)
 {
     if (nodeOps.empty())
         return;
 
     markMissingAsPromising();
 
-    // Safety limit on search steps. The DS-based cost evaluation is
-    // inexact for routes with forbidden windows, so moves can appear
-    // improving but actually oscillate. Normal convergence happens
-    // in < 10 steps; 50 provides ample headroom.
+    // The DS-based cost evaluation is inexact for routes with forbidden
+    // windows, so moves can appear improving while the solution oscillates.
+    // See Reach for how far past the fixed steps a search goes, and why.
+    static constexpr int FIXED_STEPS = 15;
+    auto previousCost = std::numeric_limits<Cost>::max();
     searchCompleted_ = false;
-    for (int step = 0; !searchCompleted_ && step < 15; ++step)
+    for (int step = 0; !searchCompleted_; ++step)
     {
         // Check timeout
         if (has_timeout_
             && std::chrono::steady_clock::now() >= timeout_deadline_)
             return;
+
+        if (step >= FIXED_STEPS && reach == Reach::FixedSteps)
+            return;
+
+        if (step >= FIXED_STEPS)
+        {
+            auto const cost = penalisedCost(costEvaluator);
+            if (cost >= previousCost)
+                return;
+
+            previousCost = cost;
+        }
 
         searchCompleted_ = true;
 

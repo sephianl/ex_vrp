@@ -392,7 +392,10 @@ defmodule ExVrp.IteratedLocalSearch do
 
   # Exhaustive-on-best (PyVRP #988): when the candidate is a new global best,
   # polish it with a non-perturbing (exhaustive) local-search pass. The polished
-  # result replaces the candidate (and thus the new best) only when feasible.
+  # result replaces the new best only when feasible, and is the candidate the
+  # acceptance criterion weighs either way, as in PyVRP. Discarding an
+  # infeasible polish instead throws its work away, and the next new best pays
+  # for the same polish again: seconds per iteration at 10,000 clients.
   defp maybe_exhaustive_on_best(
          %{params: %{exhaustive_on_best: true}, best_cost: best_cost} = state,
          candidate_obj_cost
@@ -414,12 +417,13 @@ defmodule ExVrp.IteratedLocalSearch do
     do: {state.candidate, state.candidate_cost, candidate_obj_cost, state}
 
   defp keep_polished_or_candidate(state, polished, candidate_obj_cost) do
+    penalised = Native.solution_penalised_cost(polished, state.cost_eval)
+
     if Native.solution_is_feasible(polished) do
-      penalised = Native.solution_penalised_cost(polished, state.cost_eval)
       obj = Native.solution_cost(polished, state.cost_eval)
       {polished, penalised, obj, %{state | candidate: polished, candidate_cost: penalised}}
     else
-      {state.candidate, state.candidate_cost, candidate_obj_cost, state}
+      {polished, penalised, candidate_obj_cost, state}
     end
   end
 

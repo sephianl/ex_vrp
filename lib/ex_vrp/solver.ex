@@ -157,13 +157,35 @@ defmodule ExVrp.Solver do
       Logger.info("Problem data created in #{problem_data_time}ms")
 
       if num_starts == 1 do
-        solve_single(problem_data, base_seed, opts, solve_start)
+        solve_single_in_own_process(problem_data, base_seed, opts, solve_start)
       else
         Logger.info("Starting #{num_starts} parallel solves")
         solve_parallel(problem_data, base_seed, num_starts, opts, solve_start)
       end
     end
   end
+
+  # Every iteration leaves dead solutions behind, each holding native memory the
+  # BEAM sees only as a small reference, so they are freed when the process that
+  # ran the search next collects its heap. In a caller whose heap is large, such
+  # as one holding a decoded 10,000-client instance, that is rare enough for
+  # memory to grow by gigabytes within minutes. A process of its own keeps the
+  # heap small and collected often, as each start of a parallel solve already is.
+  defp solve_single_in_own_process(problem_data, seed, opts, solve_start) do
+    fn -> capture_failure(fn -> solve_single(problem_data, seed, opts, solve_start) end) end
+    |> Task.async()
+    |> Task.await(task_timeout(opts))
+    |> return_or_fail_in_caller()
+  end
+
+  defp capture_failure(solve) do
+    {:returned, solve.()}
+  catch
+    kind, reason -> {:failed, kind, reason, __STACKTRACE__}
+  end
+
+  defp return_or_fail_in_caller({:returned, result}), do: result
+  defp return_or_fail_in_caller({:failed, kind, reason, stacktrace}), do: :erlang.raise(kind, reason, stacktrace)
 
   defp solve_single(problem_data, seed, opts, solve_start) do
     stop_fn = build_stop_fn(opts)
