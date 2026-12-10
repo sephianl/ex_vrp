@@ -68,6 +68,20 @@ nif_get_int64_or_infinity(ErlNifEnv *env, ERL_NIF_TERM term, int64_t *ip)
     nif_get_int64(env, term, ip);
 }
 
+// Reads an index into one of the problem's lists, throwing when the term is
+// not a non-negative integer, so that a bad index is an error instead of a
+// default or an unread value.
+static size_t get_index(ErlNifEnv *env, ERL_NIF_TERM term, char const *field)
+{
+    int64_t result;
+    if (!nif_get_int64(env, term, &result) || result < 0)
+        throw std::invalid_argument(std::string("Expected non-negative "
+                                                "integer index for ")
+                                    + field);
+
+    return static_cast<size_t>(result);
+}
+
 // Reads a required non-negative integer field from an Elixir map, throwing
 // when the key is missing or the value does not decode.
 static size_t get_map_uint(ErlNifEnv *env, ERL_NIF_TERM map, char const *field)
@@ -601,11 +615,7 @@ ProblemData::Client decode_client([[maybe_unused]] ErlNifEnv *env,
                 if (!enif_get_atom(env, value, buf, sizeof(buf), ERL_NIF_LATIN1)
                     || std::string(buf) != "nil")
                 {
-                    int64_t g;
-                    if (nif_get_int64(env, value, &g))
-                    {
-                        group = static_cast<size_t>(g);
-                    }
+                    group = get_index(env, value, "client group");
                 }
             }
         }
@@ -783,11 +793,13 @@ ProblemData::VehicleType decode_vehicle_type([[maybe_unused]] ErlNifEnv *env,
             }
             else if (key_str == "start_depot")
             {
-                nif_get_int64(env, value, &start_depot);
+                start_depot = static_cast<int64_t>(
+                    get_index(env, value, "start_depot"));
             }
             else if (key_str == "end_depot")
             {
-                nif_get_int64(env, value, &end_depot);
+                end_depot
+                    = static_cast<int64_t>(get_index(env, value, "end_depot"));
             }
             else if (key_str == "fixed_cost")
             {
@@ -966,7 +978,8 @@ ProblemData::VehicleType decode_vehicle_type([[maybe_unused]] ErlNifEnv *env,
             }
             else if (key_str == "profile")
             {
-                nif_get_int64(env, value, &profile);
+                profile
+                    = static_cast<int64_t>(get_index(env, value, "profile"));
             }
             else if (key_str == "max_duration")
             {
@@ -1017,9 +1030,8 @@ ProblemData::VehicleType decode_vehicle_type([[maybe_unused]] ErlNifEnv *env,
                     for (unsigned i = 0; i < len; i++)
                     {
                         enif_get_list_cell(env, tail, &head, &tail);
-                        int64_t v = 0;
-                        nif_get_int64(env, head, &v);
-                        reload_depots_vec[i] = v;
+                        reload_depots_vec[i] = static_cast<int64_t>(
+                            get_index(env, head, "reload_depots"));
                     }
                 }
             }
@@ -1353,9 +1365,7 @@ ProblemData::ClientGroup decode_client_group([[maybe_unused]] ErlNifEnv *env,
             for (unsigned i = 0; i < len; i++)
             {
                 enif_get_list_cell(env, tail, &head, &tail);
-                unsigned long client_idx;
-                enif_get_ulong(env, head, &client_idx);
-                clients.push_back(static_cast<size_t>(client_idx));
+                clients.push_back(get_index(env, head, "group client"));
             }
         }
     }
@@ -1403,9 +1413,7 @@ decode_same_vehicle_group([[maybe_unused]] ErlNifEnv *env, ERL_NIF_TERM term)
             for (unsigned i = 0; i < len; i++)
             {
                 enif_get_list_cell(env, tail, &head, &tail);
-                unsigned long client_idx;
-                enif_get_ulong(env, head, &client_idx);
-                clients.push_back(static_cast<size_t>(client_idx));
+                clients.push_back(get_index(env, head, "group client"));
             }
         }
     }
