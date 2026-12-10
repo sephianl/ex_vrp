@@ -76,6 +76,7 @@ defmodule ExVrp.LoadSegmentDifferentialTest do
     end
   end
 
+  @tag :int64_overflow
   test "a load past INT64_MAX wraps around in the NIF" do
     full = {@int_max, 0, @int_max}
     more = {1, 0, 1}

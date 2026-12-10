@@ -226,6 +226,7 @@ defmodule ExVrp.DurationSegmentDifferentialTest do
   end
 
   describe "where the C++ departs from exact arithmetic" do
+    @tag :int64_overflow
     test "a time warp past INT64_MAX wraps around in the NIF" do
       late_client = {20, 0, @int_max - 10, @int_max - 10, 0}
       closed_client = {0, 0, 0, 0, 0}

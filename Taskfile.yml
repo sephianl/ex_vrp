@@ -46,7 +46,10 @@ tasks:
       # the multi-seed regression tests outgrow ExUnit's default 60s timeout:
       # the SwapTails one takes 50s alone on an idle machine, and fails the
       # pre-push hook whenever the full suite runs on a busy one.
-      - LD_PRELOAD={{.ASAN_RUNTIME}} mix test --no-compile --timeout 600000 {{.CLI_ARGS}}
+      #
+      # The int64_overflow tests pin what the release NIF does past INT64_MAX,
+      # which is signed overflow or an out-of-range cast: UBSan aborts on them.
+      - LD_PRELOAD={{.ASAN_RUNTIME}} mix test --no-compile --timeout 600000 --exclude int64_overflow {{.CLI_ARGS}}
 
   # ---------------------------------------------------------------------------
   # C++ Quality

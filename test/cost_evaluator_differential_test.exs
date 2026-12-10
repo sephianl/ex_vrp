@@ -67,6 +67,7 @@ defmodule ExVrp.CostEvaluatorDifferentialTest do
     end
   end
 
+  @tag :int64_overflow
   test "a load penalty past INT64_MAX wraps around to the cheapest cost there is" do
     excess = 100_000_000_000_000
 
