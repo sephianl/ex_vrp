@@ -9,8 +9,8 @@ defmodule ExVrp.DurationSegmentDifferentialTest do
   multi-trip route folded forwards through `finalise_back/1` (as `durBefore` is) must cost what
   it costs folded backwards through `finalise_front/1` (as `durAfter` and proposals are).
 
-  Times stay below 2^40, where the C++'s `int64_t` sums cannot overflow. The last tests pin the
-  two places where the C++ departs from exact arithmetic.
+  Times stay below 2^40, where the C++'s `int64_t` sums cannot overflow, but for latest starts
+  left open at `INT64_MAX`. The last test pins how the C++ wraps around past it.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -181,22 +181,51 @@ defmodule ExVrp.DurationSegmentDifferentialTest do
     end
   end
 
-  describe "where the C++ departs from exact arithmetic" do
-    test "a latest start that would shift past INT64_MAX keeps its unshifted value, so merging is not associative" do
-      first = {37, 169, 99, @int_max, 154}
-      second = {14, 0, 136, @int_max, 89}
-      third = {124, 0, 122, @int_max, 0}
+  defp raw_segment do
+    gen all(
+          duration <- integer(0..@horizon),
+          time_warp <- integer(0..@horizon),
+          start_early <- integer(0..@horizon),
+          start_late <- one_of([constant(@int_max), integer(0..@horizon)]),
+          release_time <- integer(0..@horizon)
+        ) do
+      {:raw, {duration, time_warp, start_early, start_late, release_time}}
+    end
+  end
 
+  property "merging is associative even for segments that warp back further than they last" do
+    check all(
+            stops <- list_of(raw_segment(), length: 3),
+            first_edge <- integer(0..@horizon),
+            second_edge <- integer(0..@horizon)
+          ) do
       for module <- [DurationSegment, Reference.DurationSegment] do
-        [a, b, c] = Enum.map([first, second, third], &build(module, {:raw, &1}))
-        left = module.merge(28, module.merge(12, a, b), c)
-        right = module.merge(12, a, module.merge(28, b, c))
+        [a, b, c] = Enum.map(stops, &build(module, &1))
+        left = module.merge(second_edge, module.merge(first_edge, a, b), c)
+        right = module.merge(first_edge, a, module.merge(second_edge, b, c))
 
-        assert module.start_late(left) == @int_max
-        assert module.start_late(right) == @int_max - 42
+        assert observe(module, left) == observe(module, right)
       end
     end
+  end
 
+  test "a latest start that would shift past INT64_MAX saturates there, whichever way merges group" do
+    first = {37, 169, 99, @int_max, 154}
+    second = {14, 0, 136, @int_max, 89}
+    third = {124, 0, 122, @int_max, 0}
+
+    for module <- [DurationSegment, Reference.DurationSegment] do
+      [a, b, c] = Enum.map([first, second, third], &build(module, {:raw, &1}))
+      left = module.merge(28, module.merge(12, a, b), c)
+      right = module.merge(12, a, module.merge(28, b, c))
+
+      assert module.start_late(left) == @int_max
+      assert module.start_late(right) == @int_max
+      assert observe(module, left) == observe(module, right)
+    end
+  end
+
+  describe "where the C++ departs from exact arithmetic" do
     test "a time warp past INT64_MAX wraps around in the NIF" do
       late_client = {20, 0, @int_max - 10, @int_max - 10, 0}
       closed_client = {0, 0, 0, 0, 0}

@@ -5,11 +5,9 @@ defmodule ExVrp.DurationSegmentLawsTest do
 
   The local search scores a move by merging cached segments in whatever grouping the move
   leaves them, so merging must be associative for a move's score to be the cost of the route it
-  makes. It is wherever `merge` shifts the second segment's latest start exactly
-  (`shifts_exactly?/3`). Where that shift would pass `INT64_MAX` the C++ keeps the unshifted
-  latest start rather than `INT64_MAX`, and merging is then not associative; the differential
-  test pins a counterexample. Reaching it takes a segment that warps back in time while its own
-  latest start stays open, which no segment built from clients, depots and vehicles does.
+  makes. It is for every segment whose earliest and latest start fit in `int64_t`
+  (`bounded?/1`), as every C++ segment's do, because `merge` saturates the second segment's
+  shifted latest start at `INT64_MAX`.
 
   Time warp is never negative while its fields are not, a longer maximum duration never adds
   time warp, and a merge adds up the drive of its parts and its edge while never lowering their
@@ -31,18 +29,13 @@ defmodule ExVrp.DurationSegmentLawsTest do
     law(merge_is_associative(first_edge, second_edge, first, second, third),
       requires:
         is_integer(first_edge) and is_integer(second_edge) and segment?(first) and segment?(second) and
-          segment?(third) and shifts_exactly?(first_edge, first, second) and
-          shifts_exactly?(second_edge, second, third) and
-          shifts_exactly?(second_edge, DurationSegment.merge(first_edge, first, second), third) and
-          shifts_exactly?(first_edge, first, DurationSegment.merge(second_edge, second, third)),
+          segment?(third) and bounded?(first) and bounded?(second),
       ensures:
         DurationSegment.merge(second_edge, DurationSegment.merge(first_edge, first, second), third) ==
           DurationSegment.merge(first_edge, first, DurationSegment.merge(second_edge, second, third)),
       proof: ~LEAN"""
-      obtain ⟨rest, right_exact⟩ := andAlso_ok_true requires
-      obtain ⟨rest, left_exact⟩ := andAlso_ok_true rest
-      obtain ⟨rest, second_exact⟩ := andAlso_ok_true rest
-      obtain ⟨rest, first_exact⟩ := andAlso_ok_true rest
+      obtain ⟨rest, second_bounded⟩ := andAlso_ok_true requires
+      obtain ⟨rest, first_bounded⟩ := andAlso_ok_true rest
       obtain ⟨rest, third_valid⟩ := andAlso_ok_true rest
       obtain ⟨rest, second_valid⟩ := andAlso_ok_true rest
       obtain ⟨edges, first_valid⟩ := andAlso_ok_true rest
@@ -52,10 +45,10 @@ defmodule ExVrp.DurationSegmentLawsTest do
       obtain ⟨a, rfl⟩ := segment_shape first first_valid
       obtain ⟨b, rfl⟩ := segment_shape second second_valid
       obtain ⟨c, rfl⟩ := segment_shape third third_valid
-      simp only [merge_term, shifts_exactly_term, bind, Except.bind] at first_exact second_exact left_exact right_exact
-      simp [«merge_is_associative:ensures/5», merge_term,
-        merge_assoc first_edge second_edge a b c (holds first_exact) (holds second_exact) (holds left_exact)
-          (holds right_exact)]
+      rw [bounded_term] at first_bounded second_bounded
+      obtain ⟨early, late⟩ := holds first_bounded
+      obtain ⟨_, next_late⟩ := holds second_bounded
+      simp [«merge_is_associative:ensures/5», merge_term, merge_assoc first_edge second_edge a b c early late next_late]
       """
     )
 
@@ -134,11 +127,8 @@ defmodule ExVrp.DurationSegmentLawsTest do
       merged_time_warp >= time_warp + next_time_warp
   end
 
-  def shifts_exactly?(
-        edge,
-        {duration, time_warp, _start_early, _start_late, _release_time, _cum_duration, _cum_time_warp, _prev_end_late,
-         _drive},
-        {_next_duration, _next_time_warp, _next_start_early, next_start_late, _next_release_time, _next_cum_duration,
-         _next_cum_time_warp, _next_prev_end_late, _next_drive}
-      ), do: duration - time_warp + edge > next_start_late - @int_max
+  def bounded?(
+        {_duration, _time_warp, start_early, start_late, _release_time, _cum_duration, _cum_time_warp, _prev_end_late,
+         _drive}
+      ), do: start_early <= @int_max and start_late <= @int_max
 end

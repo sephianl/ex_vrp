@@ -5,9 +5,9 @@ defmodule ExVrp.Reference.DurationSegment do
   it.
 
   A segment is the tuple of the nine C++ fields, `{duration, time_warp, start_early,
-  start_late, release_time, cum_duration, cum_time_warp, prev_end_late, drive}`. The C++ guards
-  two computations against `int64_t` overflow, the second segment's latest start in `merge/3`
-  and `end_late/1`, and the model keeps both guards as written. Everywhere else the C++ wraps
+  start_late, release_time, cum_duration, cum_time_warp, prev_end_late, drive}`. The C++
+  saturates two computations at `INT64_MAX`, the second segment's latest start in `merge/3` and
+  `end_late/1`, and the model saturates them the same way. Everywhere else the C++ wraps
   around past `INT64_MAX`, where Elixir integers keep counting, so the model agrees with the NIF
   only on segments whose other sums stay within 64 bits.
   """
@@ -144,7 +144,7 @@ defmodule ExVrp.Reference.DurationSegment do
   defp excess(_value, _limit), do: 0
 
   defp shifted_start_late(start_late, at) when at > start_late - @int_max, do: start_late - at
-  defp shifted_start_late(start_late, _at), do: start_late
+  defp shifted_start_late(_start_late, _at), do: @int_max
 
   defp saturated_end_late(start_late, net_duration) when net_duration > @int_max - start_late, do: @int_max
   defp saturated_end_late(start_late, net_duration), do: start_late + net_duration

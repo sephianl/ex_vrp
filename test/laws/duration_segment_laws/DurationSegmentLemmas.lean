@@ -36,7 +36,7 @@ def Dur.merge (edge : Int) (a b : Dur) : Dur :=
   let arrival := a.arrival edge
   let addedTimeWarp := if a.startEarly + arrival > b.startLate then a.startEarly + arrival - b.startLate else 0
   let addedWait := if b.startEarly - arrival > a.startLate then b.startEarly - arrival - a.startLate else 0
-  let secondLate := if arrival > b.startLate - intMax then b.startLate - arrival else b.startLate
+  let secondLate := if arrival > b.startLate - intMax then b.startLate - arrival else intMax
   ⟨a.duration + b.duration + edge + addedWait, a.timeWarp + b.timeWarp + addedTimeWarp,
     max a.startEarly (b.startEarly - arrival) - addedWait, min a.startLate secondLate + addedTimeWarp,
     max a.releaseTime b.releaseTime, a.cumDuration + b.cumDuration, a.cumTimeWarp + b.cumTimeWarp,
@@ -61,7 +61,7 @@ theorem excess_integers (x y : Int) :
 
 theorem shifted_integers (late arrival : Int) :
     Elixir.ExVrp.Reference.DurationSegment.«shifted_start_late/2» (.integer late) (.integer arrival) =
-      .ok (.integer (if arrival > late - intMax then late - arrival else late)) := by
+      .ok (.integer (if arrival > late - intMax then late - arrival else intMax)) := by
   unfold intMax
   by_cases exact : late - 9223372036854775807 < arrival <;>
     simp [Elixir.ExVrp.Reference.DurationSegment.«shifted_start_late/2», exact]
@@ -131,19 +131,20 @@ theorem warps_forward_term (s : Dur) :
       (.ok (if 0 ≤ s.cumTimeWarp then .atom "true" else .atom "false")) true := by
   simp [Dur.term, «warps_forward?/1»]
 
-theorem shifts_exactly_term (edge : Int) (a b : Dur) :
-    «shifts_exactly?/3» (.integer edge) a.term b.term =
-      .ok (if b.startLate - intMax < a.arrival edge then .atom "true" else .atom "false") := by
-  unfold intMax Dur.arrival
-  by_cases exact : b.startLate - 9223372036854775807 < a.duration - a.timeWarp + edge <;>
-    simp [Dur.term, «shifts_exactly?/3», exact]
+theorem bounded_term (s : Dur) :
+    «bounded?/1» s.term =
+      .ok (if s.startEarly ≤ intMax ∧ s.startLate ≤ intMax then .atom "true" else .atom "false") := by
+  unfold intMax
+  by_cases early : s.startEarly ≤ 9223372036854775807 <;>
+    by_cases late : s.startLate ≤ 9223372036854775807 <;>
+    simp [Dur.term, «bounded?/1», early, late]
 
 theorem excess_eq (p q : Int) : (if p > q then p - q else 0) = max (p - q) 0 := by
   split <;> omega
 
-/-- Where the latest start of the second segment shifts without saturating, `merge` is Vidal's
-    concatenation, written with `max` and `min` only. -/
-theorem merge_exact (edge : Int) (a b : Dur) (exact : b.startLate - intMax < a.arrival edge) :
+/-- Below `INT64_MAX`, `merge` is Vidal's concatenation, written with `max` and `min` only: the
+    latest start it saturates at `INT64_MAX` is then never the smaller one. -/
+theorem merge_exact (edge : Int) (a b : Dur) (bounded : a.startLate ≤ intMax) :
     Dur.merge edge a b =
       ⟨a.duration + b.duration + edge + max (b.startEarly - a.arrival edge - a.startLate) 0,
         a.timeWarp + b.timeWarp + max (a.startEarly + a.arrival edge - b.startLate) 0,
@@ -151,16 +152,26 @@ theorem merge_exact (edge : Int) (a b : Dur) (exact : b.startLate - intMax < a.a
         min a.startLate (b.startLate - a.arrival edge) + max (a.startEarly + a.arrival edge - b.startLate) 0,
         max a.releaseTime b.releaseTime, a.cumDuration + b.cumDuration, a.cumTimeWarp + b.cumTimeWarp,
         a.prevEndLate, a.drive + b.drive + edge⟩ := by
-  simp only [Dur.merge, excess_eq, gt_iff_lt, exact, ite_true]
+  unfold Dur.merge
+  simp only [excess_eq]
+  congr 1
+  unfold intMax at *
+  split <;> omega
+
+theorem merge_start_late_bounded (edge : Int) (a b : Dur) (early : a.startEarly ≤ intMax)
+    (late : a.startLate ≤ intMax) : (Dur.merge edge a b).startLate ≤ intMax := by
+  rw [merge_exact _ _ _ late]
+  simp only [Dur.arrival]
+  unfold intMax at *
+  omega
 
 set_option maxHeartbeats 0 in
 theorem merge_assoc (firstEdge secondEdge : Int) (a b c : Dur)
-    (first : b.startLate - intMax < a.arrival firstEdge)
-    (second : c.startLate - intMax < b.arrival secondEdge)
-    (left : c.startLate - intMax < (Dur.merge firstEdge a b).arrival secondEdge)
-    (right : (Dur.merge secondEdge b c).startLate - intMax < a.arrival firstEdge) :
+    (early : a.startEarly ≤ intMax) (late : a.startLate ≤ intMax) (next_late : b.startLate ≤ intMax) :
     Dur.merge secondEdge (Dur.merge firstEdge a b) c = Dur.merge firstEdge a (Dur.merge secondEdge b c) := by
-  rw [merge_exact _ _ _ left, merge_exact _ _ _ right, merge_exact _ _ _ first, merge_exact _ _ _ second]
+  rw [merge_exact firstEdge a (Dur.merge secondEdge b c) late,
+    merge_exact secondEdge (Dur.merge firstEdge a b) c (merge_start_late_bounded firstEdge a b early late),
+    merge_exact firstEdge a b late, merge_exact secondEdge b c next_late]
   obtain ⟨ad, atw, ase, asl, ar, acd, actw, apel, adr⟩ := a
   obtain ⟨bd, btw, bse, bsl, br, bcd, bctw, bpel, bdr⟩ := b
   obtain ⟨cd, ctw, cse, csl, cr, ccd, cctw, cpel, cdr⟩ := c
