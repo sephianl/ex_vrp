@@ -1,0 +1,140 @@
+defmodule ExVrp.ModelNativeLawsTest do
+  @moduledoc """
+  Lean proofs that a model `ExVrp.Model.validate/1` accepts hands the solver only indices it can
+  look up. The C++ trusts every index `ExVrp.Model.to_native_model/1` passes it, so one out of
+  range is undefined behaviour, not an error.
+
+    * every forbidden location is a client location: at least the number of depots, below the
+      number of locations, and an integer;
+    * every vehicle lock locks a client location to an existing vehicle type, for a model whose
+      `vehicle_locks` is a list. `validate/1` also accepts an empty map there, which the solver
+      then rejects.
+
+  `to_native_model/1` leaves both lists as they are and only appends clients, so what holds for
+  the validated model holds for the native one.
+
+  The cutoffs are error formatting, which `validate/1` reaches only to report an error, and
+  `Enumerable` for enumerables other than lists, maps, streams and ranges. The checks that
+  report an error interpolate the offending value, so on an input the laws cover every check
+  returns without one. The lemmas are in `model_native_laws/`.
+  """
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+  use Lynx.Case
+
+  alias ExVrp.Client
+  alias ExVrp.Depot
+  alias ExVrp.Model
+  alias ExVrp.VehicleType
+
+  laws "validated indices" do
+    cutoff_impls Enumerable, except: [List, Map, Stream, Range]
+    cutoff &String.Chars.to_string/1
+    cutoff &Kernel.inspect/1
+    cutoff &Kernel.inspect/2
+    cutoff &Enum.EmptyError.exception/1
+    cutoff &ArgumentError.exception/1
+    cutoff &IO.warn/1
+    termination_suffix &:lists.seq_loop/4, ~LEAN"partial_fixpoint"
+    termination_suffix &Enum.take_every_list/3, ~LEAN"partial_fixpoint"
+    termination_suffix &Range.size/1, ~LEAN"partial_fixpoint"
+    termination_suffix &Enumerable.Range.member?/2, ~LEAN"partial_fixpoint"
+    termination_suffix &Enumerable.Range.slice/1, ~LEAN"partial_fixpoint"
+    termination_suffix &Enumerable.Range.slice/3, ~LEAN"partial_fixpoint"
+
+    postlude "model_native_laws"
+
+    law forbidden_within_clients(model),
+      requires: Model.validate(model) == :ok,
+      ensures: forbidden_within_clients?(model),
+      proof: ~LEAN"""
+      obtain ⟨bound, requires⟩ := requires
+      have h := requires (bound + 1) (by omega)
+      simp only [Lynx.apply_eq, «forbidden_within_clients:requires/1»] at h
+      obtain ⟨v, hv, heq⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 h
+      obtain ⟨structured, _, _, _, _, _, _, _, _, _, _, _, forbidden⟩ := validate_tail hv heq
+      exact forbidden_step structured forbidden
+      """
+
+    law vehicle_locks_within_range(model),
+      requires: Model.validate(model) == :ok and listed_locks?(model),
+      ensures: locks_within?(model),
+      proof: ~LEAN"""
+      obtain ⟨bound, requires⟩ := requires
+      have h := requires (bound + 1) (by omega)
+      simp only [Lynx.apply_eq, «vehicle_locks_within_range:requires/1»] at h
+      obtain ⟨v, hv, both⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 h
+      simp only [Lynx.Term.true, Lynx.Except.andAlso_eq_true] at both
+      obtain ⟨heq, listed⟩ := both
+      obtain ⟨structured, _, _, _, _, _, _, _, _, _, _, locked, _⟩ := validate_tail hv heq
+      exact locks_step structured listed locked
+      """
+  end
+
+  property "the laws hold for generated models validate/1 accepts" do
+    check all model <- model(), max_runs: 2_000 do
+      if Model.validate(model) == :ok do
+        assert forbidden_within_clients(model)
+        assert vehicle_locks_within_range(model)
+      end
+    end
+  end
+
+  defp model do
+    gen all num_depots <- integer(1..2),
+            num_clients <- integer(0..3),
+            num_types <- integer(1..2),
+            num_locations = num_depots + num_clients,
+            locks <- list_of(lock(num_locations, num_types), max_length: 2),
+            forbidden <- one_of([constant([]), list_of(list_of(index(num_locations), max_length: 2), length: 1)]) do
+      matrix = for from <- 1..num_locations, do: for(to <- 1..num_locations, do: abs(from - to))
+
+      %Model{
+        depots: List.duplicate(%Depot{}, num_depots),
+        clients: List.duplicate(%Client{delivery: [0], pickup: [0]}, num_clients),
+        vehicle_types: List.duplicate(%VehicleType{num_available: 1, capacity: [1]}, num_types),
+        distance_matrices: [matrix],
+        duration_matrices: [matrix],
+        vehicle_locks: locks,
+        forbidden: forbidden
+      }
+    end
+  end
+
+  defp lock(num_locations, num_types) do
+    gen all location <- index(num_locations), vehicle_type <- index(num_types) do
+      %{location: location, vehicle_type: vehicle_type, price: 0}
+    end
+  end
+
+  defp index(count), do: one_of([integer(-1..count), constant(1.0), constant(:location)])
+
+  defp listed_locks?(%Model{vehicle_locks: locks}), do: is_list(locks)
+
+  defp locks_within?(%Model{vehicle_locks: []}), do: true
+
+  defp locks_within?(%Model{vehicle_locks: locks, depots: depots, vehicle_types: types} = model),
+    do: all_locks_within?(locks, length(depots), Model.num_locations(model), length(types))
+
+  defp all_locks_within?([], _first, _stop, _types), do: true
+
+  defp all_locks_within?([%{location: location, vehicle_type: type} | rest], first, stop, types),
+    do: index_within?(location, first, stop) and index_within?(type, 0, types) and all_locks_within?(rest, first, stop, types)
+
+  defp all_locks_within?(_other, _first, _stop, _types), do: false
+
+  defp forbidden_within_clients?(%Model{forbidden: []}), do: true
+
+  defp forbidden_within_clients?(%Model{forbidden: forbidden, depots: depots} = model),
+    do: rows_within?(forbidden, length(depots), Model.num_locations(model))
+
+  defp rows_within?([], _first, _stop), do: true
+  defp rows_within?([row | rows], first, stop), do: within?(row, first, stop) and rows_within?(rows, first, stop)
+  defp rows_within?(_other, _first, _stop), do: false
+
+  defp within?([], _first, _stop), do: true
+  defp within?([index | rest], first, stop), do: index_within?(index, first, stop) and within?(rest, first, stop)
+  defp within?(_other, _first, _stop), do: false
+
+  defp index_within?(index, first, stop), do: is_integer(index) and index >= first and index < stop
+end

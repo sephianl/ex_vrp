@@ -1,0 +1,239 @@
+module
+
+public import Elixir.ExVrp.ModelNativeLawsTest
+public import Erlang.program
+public import EnumLemmas
+
+@[expose] public section
+
+namespace Elixir.ExVrp.ModelNativeLawsTest
+
+open Lynx
+
+/-- What `validate/1` accepting a model says about its last checks: each returned, and the last
+one found no error. -/
+theorem validate_tail {d : Dispatcher} {model v : Term}
+    (validated : Elixir.ExVrp.Model.«validate/1» d model = .ok v)
+    (accepted : Erlang.erlang.«==/2» v (.atom "ok") = .ok Term.true) :
+    Term.getMapKeys [.atom "__struct__"] model = [.atom "Elixir.ExVrp.Model"] ∧
+      ∃ e21 e22 e23 e24 e25 e26,
+        Elixir.ExVrp.Model.«validate_client_groups/2» d e21 model = .ok e22 ∧
+        Elixir.ExVrp.Model.«validate_same_vehicle_groups/2» d e22 model = .ok e23 ∧
+        Elixir.ExVrp.Shipment.«validate/2» d e23 model = .ok e24 ∧
+        Elixir.ExVrp.Model.«validate_penalties/2» d e24 model = .ok e25 ∧
+        Elixir.ExVrp.Model.«validate_vehicle_locks/2» d e25 model = .ok e26 ∧
+        Elixir.ExVrp.Model.«validate_forbidden/2» d e26 model = .ok .nil := by
+  unfold Elixir.ExVrp.Model.«validate/1» at validated
+  simp only [] at validated
+  split at validated
+  · rename_i structured
+    refine ⟨structured, ?_⟩
+    iterate 21 (obtain ⟨_, -, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated)
+    obtain ⟨e22, grouped, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+    obtain ⟨e23, same_vehicle, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+    obtain ⟨e24, shipped, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+    obtain ⟨e25, penalised, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+    obtain ⟨e26, locked, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+    obtain ⟨errors, forbidden, finished⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+    by_cases empty : errors = .nil
+    · subst empty
+      exact ⟨_, _, _, _, _, _, grouped, same_vehicle, shipped, penalised, locked, forbidden⟩
+    · exfalso
+      split at finished
+      · exact empty rfl
+      · simp at finished
+        subst finished
+        simp [Erlang.erlang.«==/2»] at accepted
+  · simp at validated
+
+theorem per_profile_count_keeps {d : Dispatcher} {errors list model name result : Term}
+    (counted : Elixir.ExVrp.Model.«validate_per_profile_count/4» d errors list model name = .ok result)
+    (empty : result = .nil) : errors = .nil := by
+  subst empty
+  unfold Elixir.ExVrp.Model.«validate_per_profile_count/4» at counted
+  obtain ⟨_, _, counted⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 counted
+  obtain ⟨_, _, counted⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 counted
+  obtain ⟨_, _, counted⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 counted
+  split at counted
+  · iterate 3 (obtain ⟨_, _, counted⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 counted)
+    simp at counted
+  · simpa using counted
+  · simp at counted
+
+theorem forbidden_indices_keeps {d : Dispatcher} {errors model result : Term}
+    (checked : Elixir.ExVrp.Model.«validate_forbidden_indices/2» d errors model = .ok result)
+    (empty : result = .nil) : errors = .nil := by
+  subst empty
+  unfold Elixir.ExVrp.Model.«validate_forbidden_indices/2» at checked
+  simp only [pure_bind] at checked
+  iterate 6 (obtain ⟨_, _, checked⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 checked)
+  simp only [Lynx.Except.guard_ok] at checked
+  split at checked
+  · iterate 3 (obtain ⟨_, _, checked⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 checked)
+    simp at checked
+  · simpa using checked
+
+/-- `validate_forbidden/2` only adds errors: it finds none only when it was handed none. -/
+theorem forbidden_keeps {d : Dispatcher} {errors model result : Term}
+    (validated : Elixir.ExVrp.Model.«validate_forbidden/2» d errors model = .ok result)
+    (empty : result = .nil) : errors = .nil := by
+  unfold Elixir.ExVrp.Model.«validate_forbidden/2» at validated
+  simp only [] at validated
+  split at validated
+  · simp at validated
+    rw [validated]
+    exact empty
+  · obtain ⟨_, _, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+    obtain ⟨_, counted, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+    exact per_profile_count_keeps counted (forbidden_indices_keeps validated empty)
+
+theorem getMapKeys_two {entries : List (Term × Term)} {first second x y : Term}
+    (hx : Term.mapLookup entries first = some x) (hy : Term.mapLookup entries second = some y) :
+    Term.getMapKeys [first, second] (.map entries) = [x, y] := by
+  simp [Term.mapLookup] at hx hy
+  obtain ⟨_, hx⟩ := hx
+  obtain ⟨_, hy⟩ := hy
+  simp [Term.getMapKeys, hx, hy]
+
+theorem getMapKeys_three {entries : List (Term × Term)} {first second third x y z : Term}
+    (hx : Term.mapLookup entries first = some x) (hy : Term.mapLookup entries second = some y)
+    (hz : Term.mapLookup entries third = some z) :
+    Term.getMapKeys [first, second, third] (.map entries) = [x, y, z] := by
+  simp [Term.mapLookup] at hx hy hz
+  obtain ⟨_, hx⟩ := hx
+  obtain ⟨_, hy⟩ := hy
+  obtain ⟨_, hz⟩ := hz
+  simp [Term.getMapKeys, hx, hy, hz]
+
+theorem per_profile_count_list {dispatcher : Dispatcher} {errors list model name counted : Term}
+    (counted_ok : Elixir.ExVrp.Model.«validate_per_profile_count/4» dispatcher errors list model name = .ok counted) :
+    Erlang.erlang.«is_list/1» list = .ok Term.true := by
+  unfold Elixir.ExVrp.Model.«validate_per_profile_count/4» at counted_ok
+  obtain ⟨_, _, counted_ok⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 counted_ok
+  obtain ⟨_, lengthed, _⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 counted_ok
+  exact (length_ok _ _ lengthed).2
+
+theorem num_locations_integer {model stop : Term}
+    (located : Elixir.ExVrp.Model.«num_locations/1» model = .ok stop) : ∃ count : Int, stop = .integer count := by
+  unfold Elixir.ExVrp.Model.«num_locations/1» at located
+  simp only [] at located
+  split at located
+  · obtain ⟨_, depots, located⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 located
+    obtain ⟨_, clients, located⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 located
+    obtain ⟨⟨_, rfl⟩, _⟩ := length_ok _ _ depots
+    obtain ⟨⟨_, rfl⟩, _⟩ := length_ok _ _ clients
+    simp at located
+    exact ⟨_, located.symm⟩
+  · simp at located
+
+/-- An index the forbidden check accepts lies within the client range. -/
+theorem index_within_of {first last : Int} {index verdict : Term}
+    (checked : Elixir.ExVrp.Model.«-validate_forbidden_indices/2-fun-0-/3» (.integer first) (.integer last) index =
+      .ok verdict)
+    (truthy : Truthy verdict) :
+    «index_within?/3» index (.integer first) (.integer (last + 1)) = .ok Term.true := by
+  cases index <;> simp [Elixir.ExVrp.Model.«-validate_forbidden_indices/2-fun-0-/3»] at checked
+  all_goals try (subst checked; simp [Truthy] at truthy)
+  rename_i index
+  simp [«index_within?/3»]
+  by_cases low : first ≤ index <;> by_cases high : index ≤ last <;> simp_all [Truthy] <;> omega
+
+theorem within_of {depth : Nat} {first last : Int} :
+    (row : Term) →
+      AllElems (fun index => ∃ verdict, (Dispatcher.ofTable Erlang.program.fun_table depth).pure
+        (.function false "Elixir.ExVrp.Model" "-validate_forbidden_indices/2-fun-0-" 1
+          #[.integer first, .integer last]) #[index] = .ok verdict ∧ Truthy verdict) row →
+      «within?/3» row (.integer first) (.integer (last + 1)) = .ok Term.true
+  | .nil, _ => by simp [«within?/3»]
+  | .cons index rest, ⟨⟨verdict, checked, truthy⟩, others⟩ => by
+    simp only [Erlang.program.«Elixir.ExVrp.Model:-validate_forbidden_indices/2-fun-0-/1».pure] at checked
+    simp [«within?/3», index_within_of checked truthy, within_of rest others]
+  | .integer _, held | .float _, held | .atom _, held | .reference _, held
+  | .function .., held | .pid _, held | .tuple _, held | .map _, held
+  | .bitstring .., held => by simp [AllElems] at held
+
+theorem rows_within_of {depth : Nat} {first last : Int} :
+    (rows : Term) →
+      AllElems (fun row => ∃ verdict, (Dispatcher.ofTable Erlang.program.fun_table (depth + 1)).pure
+        (.function false "Elixir.ExVrp.Model" "-validate_forbidden_indices/2-fun-1-" 1
+          #[.integer first, .integer last]) #[row] = .ok verdict ∧ Truthy verdict) rows →
+      «rows_within?/3» rows (.integer first) (.integer (last + 1)) = .ok Term.true
+  | .nil, _ => by simp [«rows_within?/3»]
+  | .cons row rest, ⟨⟨verdict, checked, truthy⟩, others⟩ => by
+    simp only [Erlang.program.«Elixir.ExVrp.Model:-validate_forbidden_indices/2-fun-1-/1».pure] at checked
+    unfold Elixir.ExVrp.Model.«-validate_forbidden_indices/2-fun-1-/3» at checked
+    by_cases proper : Erlang.erlang.«is_list/1» row = .ok Term.true
+    · simp only [proper, pure_bind] at checked
+      have row_within := within_of row (all_true checked (truthy_not_member truthy) proper)
+      simp [«rows_within?/3», row_within, rows_within_of rest others]
+    · cases row <;> simp_all [Erlang.erlang.«is_list/1», Truthy]
+  | .integer _, held | .float _, held | .atom _, held | .reference _, held
+  | .function .., held | .pid _, held | .tuple _, held | .map _, held
+  | .bitstring .., held => by simp [AllElems] at held
+
+theorem forbidden_step {n : Nat} {errors model : Term}
+    (structured : Term.getMapKeys [.atom "__struct__"] model = [.atom "Elixir.ExVrp.Model"])
+    (validated : Elixir.ExVrp.Model.«validate_forbidden/2»
+      (Dispatcher.ofTable Erlang.program.fun_table (n + 1)) errors model = .ok .nil) :
+    «forbidden_within_clients?/1» model = .ok Term.true := by
+  cases model with
+  | map entries =>
+    rw [Term.getMapKeys_single] at structured
+    cases struct : Term.mapLookup entries (.atom "__struct__") with
+    | none => simp [struct] at structured
+    | some name =>
+      simp [struct] at structured
+      subst structured
+      unfold Elixir.ExVrp.Model.«validate_forbidden/2» at validated
+      simp only [Term.getMapKeys_single] at validated
+      cases found : Term.mapLookup entries (.atom "forbidden") with
+      | none =>
+        simp [found, Erlang.elixir_erl_pass.«no_parens_remote/2»] at validated
+      | some forbidden =>
+        simp only [found, Option.toList] at validated
+        split at validated
+        · rename_i empty
+          simp at empty
+          subst empty
+          unfold «forbidden_within_clients?/1»
+          simp [getMapKeys_two struct found]
+        · rename_i nonempty
+          obtain ⟨field, fielded, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+          simp at fielded
+          subst fielded
+          obtain ⟨counted, _, checked⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+          unfold Elixir.ExVrp.Model.«validate_forbidden_indices/2» at checked
+          simp only [Term.getMapKeys_single, found] at checked
+          cases depots_found : Term.mapLookup entries (.atom "depots") with
+          | none => simp [depots_found, Erlang.elixir_erl_pass.«no_parens_remote/2»] at checked
+          | some depots =>
+            simp only [depots_found, Option.toList, pure_bind] at checked
+            obtain ⟨first, lengthed, checked⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 checked
+            obtain ⟨stop, located, checked⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 checked
+            obtain ⟨last, subtracted, checked⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 checked
+            obtain ⟨valid, judged, checked⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 checked
+            simp only [Lynx.Except.guard_ok] at checked
+            split at checked
+            · obtain ⟨⟨count, rfl⟩, _⟩ := length_ok _ _ lengthed
+              simp [Elixir.String.Chars.«to_string/1», Lynx.Except.cutoff] at checked
+            · rename_i accepted
+              clear checked
+              have rows := all_true judged accepted (per_profile_count_list ‹_›)
+              obtain ⟨⟨first, rfl⟩, _⟩ := length_ok _ _ lengthed
+              obtain ⟨stop, rfl⟩ := num_locations_integer located
+              simp at subtracted
+              subst subtracted
+              unfold «forbidden_within_clients?/1»
+              simp only [getMapKeys_two struct found]
+              split
+              · rename_i nil_forbidden
+                simp at nil_forbidden
+                exact absurd (by rw [nil_forbidden]) nonempty
+              · rw [getMapKeys_three struct depots_found found]
+                simp [lengthed, located]
+                have within := rows_within_of forbidden rows
+                simp at within
+                exact within
+  | _ => simp [Term.getMapKeys] at structured
+
+end Elixir.ExVrp.ModelNativeLawsTest
