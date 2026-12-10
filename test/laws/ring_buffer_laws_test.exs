@@ -91,4 +91,18 @@ defmodule ExVrp.RingBufferLawsTest do
     is_integer(maxlen) and maxlen > 0 and length(buffer) == maxlen and is_integer(head) and head >= 0 and
       head < maxlen and is_integer(size) and size >= 0 and size <= maxlen
   end
+
+  property "the laws hold on generated buffers" do
+    check all(
+            maxlen <- integer(1..8),
+            appends <- list_of(term(), max_length: 20)
+          ) do
+      assert a_new_buffer_is_empty(maxlen)
+
+      Enum.reduce(appends, RingBuffer.new(maxlen), fn value, %RingBuffer{} = rb ->
+        assert an_append_keeps_the_buffer_within_its_capacity(rb.maxlen, rb.buffer, rb.head, rb.size, value)
+        RingBuffer.append(rb, value)
+      end)
+    end
+  end
 end
