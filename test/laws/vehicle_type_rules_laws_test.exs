@@ -47,13 +47,13 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
   alias ExVrp.VehicleType
 
   laws "vehicle type rules" do
-    cutoff_impls(Enumerable, except: [List])
-    cutoff(&String.Chars.to_string/1)
-    cutoff(&Kernel.inspect/1)
+    cutoff_impls Enumerable, except: [List]
+    cutoff &String.Chars.to_string/1
+    cutoff &Kernel.inspect/1
 
-    postlude("vehicle_type_rules_laws")
+    postlude "vehicle_type_rules_laws"
 
-    law(a_limit_between_breaks_is_positive_or_infinity(drive, work),
+    law a_limit_between_breaks_is_positive_or_infinity(drive, work),
       ensures: Breaks.non_positive_limit?(breaks(drive, work, 0, 0, 0, 0)) == not (limit?(drive) and limit?(work)),
       proof: ~LEAN"""
       simp [«a_limit_between_breaks_is_positive_or_infinity:ensures/2», «breaks/6»,
@@ -63,9 +63,8 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
       obtain ⟨w, hw⟩ := limit_bool work
       cases d <;> cases w <;> simp [hd, hw, Erlang.erlang.«not/1»]
       """
-    )
 
-    law(a_break_duration_is_positive_exactly_with_a_limit(drive, work, duration),
+    law a_break_duration_is_positive_exactly_with_a_limit(drive, work, duration),
       ensures:
         Breaks.mismatched_duration?(breaks(drive, work, duration, 0, 0, 0)) ==
           if(drive == :infinity and work == :infinity, do: duration > 0, else: not (duration > 0)),
@@ -84,9 +83,8 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
         | (cases c <;> simp [gt, le, eq_atom_ne hd, eq_atom_ne hw, Erlang.erlang.«/=/2», Erlang.erlang.«==/2»,
             Lynx.Term.equal_eq_decide, hd, hw])
       """
-    )
 
-    law(a_carry_between_breaks_stays_within_its_limit(drive, work, drive_carry, work_carry, work_after),
+    law a_carry_between_breaks_stays_within_its_limit(drive, work, drive_carry, work_carry, work_after),
       requires: limit?(drive) and limit?(work),
       ensures:
         Breaks.carry_overruns?(breaks(drive, work, 0, drive_carry, work_carry, work_after)) ==
@@ -103,9 +101,8 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
       obtain ⟨c, hc⟩ := over_bool work_after work
       cases a <;> cases b <;> cases c <;> simp [ha, hb, hc]
       """
-    )
 
-    law(a_duty_rule_is_nil_or_a_duty_rule(rule),
+    law a_duty_rule_is_nil_or_a_duty_rule(rule),
       ensures:
         Rests.not_a_duty_rule?(rests(rule, :infinity, :infinity)) == not (rule == nil or is_struct(rule, DutyRule)),
       proof: ~LEAN"""
@@ -116,9 +113,8 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
       all_goals subst_vars
       all_goals (repeat' split) <;> simp_all
       """
-    )
 
-    law(without_a_duty_rule_no_rest_rule_applies(drive, work),
+    law without_a_duty_rule_no_rest_rule_applies(drive, work),
       ensures:
         not Rests.non_positive_limit?(rests(nil, drive, work)) and
           not Rests.non_integer_duration?(rests(nil, drive, work)) and
@@ -131,9 +127,8 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
         Elixir.ExVrp.Rests.«half_configured?/1», Elixir.ExVrp.Rests.«carry_overruns?/1»,
         Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms, Erlang.erlang.«not/1»]
       """
-    )
 
-    law(a_duty_limit_is_positive_or_infinity(max_duty, max_drive),
+    law a_duty_limit_is_positive_or_infinity(max_duty, max_drive),
       ensures:
         Rests.non_positive_limit?(rests(rule(0, max_duty, max_drive, 0, 0, 0), :infinity, :infinity)) ==
           not (limit?(max_duty) and limit?(max_drive)),
@@ -145,9 +140,8 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
       obtain ⟨w, hw⟩ := limit_bool max_drive
       cases d <;> cases w <;> simp [hd, hw, Erlang.erlang.«not/1»]
       """
-    )
 
-    law(a_rest_and_its_carries_are_naturals(rest, duty_carry, drive_carry, duty_after),
+    law a_rest_and_its_carries_are_naturals(rest, duty_carry, drive_carry, duty_after),
       ensures:
         Rests.non_integer_duration?(
           rests(rule(rest, :infinity, :infinity, duty_carry, drive_carry, duty_after), :infinity, :infinity)
@@ -167,9 +161,8 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
           non_negative_integer_eq, ha, hb, hc, hd, Lynx.Term.isMember, Erlang.erlang.«not/1»,
           Erlang.erlang.«==/2», Lynx.Term.equal_eq_decide]
       """
-    )
 
-    law(a_duty_limit_needs_a_rest_and_a_break_limit(rest, max_duty, max_drive, drive, work),
+    law a_duty_limit_needs_a_rest_and_a_break_limit(rest, max_duty, max_drive, drive, work),
       requires: limit?(max_duty) and limit?(max_drive) and natural?(rest) and limit?(drive) and limit?(work),
       ensures:
         Rests.half_configured?(rests(rule(rest, max_duty, max_drive, 0, 0, 0), drive, work)) ==
@@ -191,9 +184,8 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
         Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms, Erlang.erlang.«/=/2», Erlang.erlang.«==/2»,
         Lynx.Term.equal_eq_decide, Erlang.erlang.«not/1»]
       """
-    )
 
-    law(a_duty_carry_stays_within_its_limit(max_duty, max_drive, duty_carry, drive_carry, duty_after),
+    law a_duty_carry_stays_within_its_limit(max_duty, max_drive, duty_carry, drive_carry, duty_after),
       requires: limit?(max_duty) and limit?(max_drive),
       ensures:
         Rests.carry_overruns?(
@@ -212,9 +204,8 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
       obtain ⟨c, hc⟩ := over_bool drive_carry max_drive
       cases a <;> cases b <;> cases c <;> simp [ha, hb, hc]
       """
-    )
 
-    law(an_extended_drive_has_a_natural_start_and_unit_cost(start, unit_cost),
+    law an_extended_drive_has_a_natural_start_and_unit_cost(start, unit_cost),
       ensures:
         ExtendedDrive.invalid?(extended(%ExtendedDrive{start: start, unit_cost: unit_cost}, :infinity)) ==
           not (natural?(start) and natural?(unit_cost)),
@@ -226,9 +217,8 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
       obtain ⟨b, hb⟩ := natural_bool unit_cost
       cases a <;> cases b <;> simp [ha, hb, Erlang.erlang.«not/1»]
       """
-    )
 
-    law(an_extended_drive_is_nil_or_an_extended_drive(extended_drive),
+    law an_extended_drive_is_nil_or_an_extended_drive(extended_drive),
       requires: not is_map(extended_drive),
       ensures: ExtendedDrive.invalid?(extended(extended_drive, :infinity)) == (extended_drive != nil),
       proof: ~LEAN"""
@@ -242,9 +232,8 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
           simp_all [Erlang.erlang.«is_map/1», Erlang.erlang.«not/1», Erlang.erlang.«/=/2», Lynx.Term.equal_eq_decide]
         all_goals (repeat' split) <;> simp_all
       """
-    )
 
-    law(an_extended_drive_starts_below_a_finite_max_drive(start, unit_cost, max_drive),
+    law an_extended_drive_starts_below_a_finite_max_drive(start, unit_cost, max_drive),
       requires: natural?(start) and natural?(unit_cost) and (max_drive == :infinity or natural?(max_drive)),
       ensures:
         ExtendedDrive.starts_at_or_past_max_drive?(
@@ -265,9 +254,8 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
         obtain ⟨m, rfl, -⟩ := natural_cases h_max
         by_cases le : m ≤ s <;> simp [le, Lynx.Except.tryWith, Erlang.erlang.«/=/2», Lynx.Term.equal_eq_decide]
       """
-    )
 
-    law(breaks_add_no_error_when_every_vehicle_type_keeps_the_rules(errors, vehicle_types),
+    law breaks_add_no_error_when_every_vehicle_type_keeps_the_rules(errors, vehicle_types),
       requires: keep_break_rules?(vehicle_types),
       ensures: Breaks.validate(errors, %Model{vehicle_types: vehicle_types}) == errors,
       proof: ~LEAN"""
@@ -289,9 +277,8 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
         Elixir.ExVrp.Breaks.«mismatched_duration_message/0», Elixir.ExVrp.Breaks.«carry_overruns_message/0»,
         limit, duration, carry]
       """
-    )
 
-    law(rests_add_no_error_when_every_vehicle_type_keeps_the_rules(errors, vehicle_types),
+    law rests_add_no_error_when_every_vehicle_type_keeps_the_rules(errors, vehicle_types),
       requires: keep_rest_rules?(vehicle_types),
       ensures: Rests.validate(errors, %Model{vehicle_types: vehicle_types}) == errors,
       proof: ~LEAN"""
@@ -322,9 +309,8 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
         Elixir.ExVrp.Rests.«half_configured_message/0», Elixir.ExVrp.Rests.«carry_overruns_message/0»,
         rule, limit, duration, half, carry]
       """
-    )
 
-    law(extended_drive_adds_no_error_when_every_vehicle_type_keeps_the_rules(errors, vehicle_types),
+    law extended_drive_adds_no_error_when_every_vehicle_type_keeps_the_rules(errors, vehicle_types),
       requires: keep_extended_drive_rules?(vehicle_types),
       ensures: ExtendedDrive.validate(errors, %Model{vehicle_types: vehicle_types}) == errors,
       proof: ~LEAN"""
@@ -342,7 +328,6 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
       simp [«extended_drive_adds_no_error_when_every_vehicle_type_keeps_the_rules:ensures/2»,
         Elixir.ExVrp.ExtendedDrive.«validate/2», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms, invalid, start]
       """
-    )
   end
 
   property "the laws hold on generated terms" do
