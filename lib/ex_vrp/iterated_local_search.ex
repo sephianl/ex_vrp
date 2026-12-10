@@ -371,7 +371,7 @@ defmodule ExVrp.IteratedLocalSearch do
       update_best(state, candidate_obj_cost)
 
     late = RingBuffer.peek(history)
-    late_cost = compute_late_cost(late, state.init, state.cost_eval)
+    late_cost = compute_late_cost(late, new_best, state.cost_eval)
 
     {new_current, new_curr_cost} =
       accept_candidate(candidate, cand_cost, current, curr_cost, state.best_cost, candidate_obj_cost, late_cost)
