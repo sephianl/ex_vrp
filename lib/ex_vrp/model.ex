@@ -906,7 +906,9 @@ defmodule ExVrp.Model do
     invalid =
       vehicle_types
       |> Enum.with_index()
-      |> Enum.reject(fn {vt, _idx} -> Enum.all?(vt.reload_depots, &index?(&1, 0, num_depots)) end)
+      |> Enum.reject(fn {vt, _idx} ->
+        is_list(vt.reload_depots) and Enum.all?(vt.reload_depots, &index?(&1, 0, num_depots))
+      end)
       |> Enum.map(fn {_vt, i} -> i end)
 
     case invalid do

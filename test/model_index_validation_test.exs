@@ -36,6 +36,10 @@ defmodule ExVrp.ModelIndexValidationTest do
     test "a negative reload depot", %{model: model, vehicle_type: vt} do
       assert_error(%{model | vehicle_types: [%{vt | reload_depots: [-1]}]}, "invalid reload depot index")
     end
+
+    test "reload depots given as a map", %{model: model, vehicle_type: vt} do
+      assert_error(%{model | vehicle_types: [%{vt | reload_depots: %{}}]}, "invalid reload depot index")
+    end
   end
 
   describe "vehicle type durations the break pool counts with" do
