@@ -2216,6 +2216,32 @@ defmodule ExVrp.LocalSearchTest do
       assert Native.solution_is_complete(complete)
     end
 
+    test "local_search_search_run descends until no step improves, past the 15 steps of an iteration" do
+      clients_on_a_line = 400
+      coordinates = for i <- 1..clients_on_a_line, do: {i * 10, 0}
+
+      model =
+        Enum.reduce(
+          1..clients_on_a_line,
+          Model.new()
+          |> Model.add_depot([])
+          |> Model.add_vehicle_type(num_available: 1, capacity: [clients_on_a_line]),
+          fn _client, model -> Model.add_client(model, delivery: [1]) end
+        )
+
+      {:ok, problem_data} = model |> Model.set_euclidean_matrices([{0, 0} | coordinates]) |> Model.to_problem_data()
+      {:ok, cost_evaluator} = create_cost_evaluator()
+
+      zigzag = Enum.sort_by(1..clients_on_a_line, &rem(&1 * 7, clients_on_a_line))
+      {:ok, zigzag_route} = Native.create_solution_from_routes(problem_data, [zigzag])
+
+      local_search = Native.create_local_search(problem_data, 42)
+      {:ok, descended} = Native.local_search_search_run(local_search, zigzag_route, cost_evaluator)
+
+      out_and_back = 2 * clients_on_a_line * 10
+      assert Native.solution_distance(descended) == out_and_back
+    end
+
     test "persistent LocalSearch can be reused multiple times" do
       model = build_cvrp_model(10)
       {:ok, problem_data} = Model.to_problem_data(model)

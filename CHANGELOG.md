@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.22.1
+
+### Fixed
+
+- **An infeasible polish of a new best is kept as the candidate.** `exhaustive_on_best` polishes
+  every new best with a full search. When the polish came out infeasible, the search threw it away
+  and went on from the unpolished solution, so the next slightly better solution paid for nearly
+  the same polish again. PyVRP keeps the polish as the candidate the acceptance criterion weighs,
+  and so does ExVrp now. On SolverForge's 10,000-stop delivery instance one polish takes about 5
+  seconds, and repeating them left a 300-second solve 29,000–48,000 iterations depending on the
+  seed; it now runs 47,000–54,000.
+- **A single-start solve frees the solutions it discards.** It ran in the caller's process, and
+  a solution's C++ memory is freed only when the process that dropped it collects its garbage. A
+  caller with a large heap collects rarely, so dead solutions piled up: at 10,000 stops a
+  300-second solve grew to 7–13 GB, and four could not run side by side on a 15 GB machine. It
+  now runs in a process of its own (3.2 GB flat at 10,000 stops); an exception, throw or exit in
+  it, such as from `:on_progress`, still reaches the caller as raised.
+- **A descent from scratch runs until no step improves.** A local-search iteration stops after
+  15 steps, so moves that undo each other on forbidden windows cannot cycle forever. The descent
+  that builds the initial solution stopped there too, before converging: at 10,000 stops it
+  started the search 2.5% above its own local optimum (771,898 against 753,209). That descent now
+  continues for as long as each step lowers the penalised cost. Iterations keep the 15 steps.
+
+Together, on the 10,000-stop instance (300 seconds, 4 seeds, restarts off), the mean distance
+falls from 667,890 to 664,964, lower on every seed; PyVRP 0.14.1 reaches 657,467. The production
+benchmarks do not move beyond noise.
+
 ## 0.22.0
 
 ### Added

@@ -468,6 +468,41 @@ defmodule ExVrp.SolveTest do
     end
   end
 
+  describe "single-start solving" do
+    test "searches outside the caller's process, so the caller's heap holds none of its solutions" do
+      test_pid = self()
+
+      {:ok, _result} =
+        Solver.solve(build_ok_small_model(),
+          max_iterations: 10,
+          seed: 42,
+          num_starts: 1,
+          on_progress: fn _info -> send(test_pid, {:searched_in, self()}) end
+        )
+
+      assert_received {:searched_in, search_pid}
+      refute search_pid == test_pid
+    end
+
+    test "an exception raised while searching reaches the caller unchanged" do
+      raise_in_search = fn _info -> raise ArgumentError, "raised in on_progress" end
+
+      assert_raise ArgumentError, "raised in on_progress", fn ->
+        Solver.solve(build_ok_small_model(), max_iterations: 10, seed: 42, num_starts: 1, on_progress: raise_in_search)
+      end
+    end
+
+    test "a value thrown while searching reaches the caller unchanged" do
+      throw_in_search = fn _info -> throw(:thrown_in_on_progress) end
+
+      solve = fn ->
+        Solver.solve(build_ok_small_model(), max_iterations: 10, seed: 42, num_starts: 1, on_progress: throw_in_search)
+      end
+
+      assert catch_throw(solve.()) == :thrown_in_on_progress
+    end
+  end
+
   describe "multi-trip warm start" do
     # Prizes large enough that the repair descent keeps the overload rather than give a client up,
     # so feasibility here is the trim's work.
