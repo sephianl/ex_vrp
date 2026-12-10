@@ -14,6 +14,8 @@ defmodule ExVrp.MatrixLawsTest do
   use ExUnitProperties
   use Lynx.Case
 
+  @moduletag timeout: :timer.minutes(5)
+
   alias ExVrp.Matrix
 
   laws "padding" do

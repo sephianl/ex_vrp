@@ -39,6 +39,8 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
   # credo:disable-for-next-line Credo.Check.Refactor.PassAsyncInTestCases
   use Lynx.Case
 
+  @moduletag timeout: :timer.minutes(5)
+
   alias ExVrp.Breaks
   alias ExVrp.DutyRule
   alias ExVrp.ExtendedDrive

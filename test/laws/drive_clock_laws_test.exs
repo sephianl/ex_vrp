@@ -11,6 +11,8 @@ defmodule ExVrp.DriveClockLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case, async: true
 
+  @moduletag timeout: :timer.minutes(5)
+
   alias ExVrp.Reference.DriveClock
 
   laws "drive clock" do

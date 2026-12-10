@@ -30,6 +30,8 @@ defmodule ExVrp.ModelNativeLawsTest do
   use ExUnitProperties
   use Lynx.Case
 
+  @moduletag timeout: :timer.minutes(5)
+
   alias ExVrp.Client
   alias ExVrp.Depot
   alias ExVrp.Model

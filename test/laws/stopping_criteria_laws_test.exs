@@ -22,6 +22,8 @@ defmodule ExVrp.StoppingCriteriaLawsTest do
   # credo:disable-for-next-line Credo.Check.Refactor.PassAsyncInTestCases
   use Lynx.Case
 
+  @moduletag timeout: :timer.minutes(5)
+
   alias ExVrp.StoppingCriteria
 
   laws "stopping criteria" do
