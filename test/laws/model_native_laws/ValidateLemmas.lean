@@ -16,34 +16,44 @@ theorem validate_tail {d : Dispatcher} {model v : Term}
     (validated : Elixir.ExVrp.Model.«validate/1» d model = .ok v)
     (accepted : Erlang.erlang.«==/2» v (.atom "ok") = .ok Term.true) :
     Term.getMapKeys [.atom "__struct__"] model = [.atom "Elixir.ExVrp.Model"] ∧
-      ∃ e21 e22 e23 e24 e25 e26,
-        Elixir.ExVrp.Model.«validate_client_groups/2» d e21 model = .ok e22 ∧
-        Elixir.ExVrp.Model.«validate_same_vehicle_groups/2» d e22 model = .ok e23 ∧
-        Elixir.ExVrp.Shipment.«validate/2» d e23 model = .ok e24 ∧
-        Elixir.ExVrp.Model.«validate_penalties/2» d e24 model = .ok e25 ∧
-        Elixir.ExVrp.Model.«validate_vehicle_locks/2» d e25 model = .ok e26 ∧
-        Elixir.ExVrp.Model.«validate_forbidden/2» d e26 model = .ok .nil := by
+      Elixir.ExVrp.Model.«non_list_fields/1» d model = .ok .nil ∧
+      ∃ e22 e23 e24 e25 e26 e27 e28,
+        Elixir.ExVrp.Model.«validate_client_groups/2» d e22 model = .ok e23 ∧
+        Elixir.ExVrp.Model.«validate_client_group_membership/2» d e23 model = .ok e24 ∧
+        Elixir.ExVrp.Model.«validate_same_vehicle_groups/2» d e24 model = .ok e25 ∧
+        Elixir.ExVrp.Shipment.«validate/2» d e25 model = .ok e26 ∧
+        Elixir.ExVrp.Model.«validate_penalties/2» d e26 model = .ok e27 ∧
+        Elixir.ExVrp.Model.«validate_vehicle_locks/2» d e27 model = .ok e28 ∧
+        Elixir.ExVrp.Model.«validate_forbidden/2» d e28 model = .ok .nil := by
   unfold Elixir.ExVrp.Model.«validate/1» at validated
   simp only [] at validated
   split at validated
   · rename_i structured
-    refine ⟨structured, ?_⟩
-    iterate 21 (obtain ⟨_, -, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated)
-    obtain ⟨e22, grouped, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
-    obtain ⟨e23, same_vehicle, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
-    obtain ⟨e24, shipped, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
-    obtain ⟨e25, penalised, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
-    obtain ⟨e26, locked, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
-    obtain ⟨errors, forbidden, finished⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
-    by_cases empty : errors = .nil
-    · subst empty
-      exact ⟨_, _, _, _, _, _, grouped, same_vehicle, shipped, penalised, locked, forbidden⟩
-    · exfalso
-      split at finished
-      · exact empty rfl
-      · simp at finished
-        subst finished
-        simp [Erlang.erlang.«==/2»] at accepted
+    obtain ⟨fields, listed, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+    unfold Elixir.ExVrp.Model.«validate_fields/2» at validated
+    split at validated
+    · refine ⟨structured, listed, ?_⟩
+      obtain ⟨errors, contents, finished⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+      unfold Elixir.ExVrp.Model.«content_errors/1» at contents
+      iterate 22 (obtain ⟨_, -, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents)
+      obtain ⟨e23, grouped, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+      obtain ⟨e24, members, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+      obtain ⟨e25, same_vehicle, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+      obtain ⟨e26, shipped, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+      obtain ⟨e27, penalised, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+      obtain ⟨e28, locked, forbidden⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+      by_cases empty : errors = .nil
+      · subst empty
+        exact ⟨_, _, _, _, _, _, _, grouped, members, same_vehicle, shipped, penalised, locked, forbidden⟩
+      · exfalso
+        unfold Elixir.ExVrp.Model.«validation_result/1» at finished
+        split at finished
+        · exact empty rfl
+        · simp at finished
+          subst finished
+          simp [Erlang.erlang.«==/2»] at accepted
+    · obtain ⟨_, inspected, _⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+      simp [Elixir.Kernel.«inspect/1», Lynx.Except.cutoff] at inspected
   · simp at validated
 
 theorem per_profile_count_keeps {d : Dispatcher} {errors list model name result : Term}

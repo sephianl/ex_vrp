@@ -6,9 +6,7 @@ defmodule ExVrp.ModelNativeLawsTest do
 
     * every forbidden location is a client location: at least the number of depots, below the
       number of locations, and an integer;
-    * every vehicle lock locks a client location to an existing vehicle type, for a model whose
-      `vehicle_locks` is a list. `validate/1` also accepts an empty map there, which the solver
-      then rejects.
+    * every vehicle lock locks a client location to an existing vehicle type.
 
   `to_native_model/1` leaves both lists as they are and only appends clients, so what holds for
   the validated model holds for the native one.
@@ -52,23 +50,21 @@ defmodule ExVrp.ModelNativeLawsTest do
       have h := requires (bound + 1) (by omega)
       simp only [Lynx.apply_eq, «forbidden_within_clients:requires/1»] at h
       obtain ⟨v, hv, heq⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 h
-      obtain ⟨structured, _, _, _, _, _, _, _, _, _, _, _, forbidden⟩ := validate_tail hv heq
+      obtain ⟨structured, _, _, _, _, _, _, _, _, _, _, _, _, _, _, forbidden⟩ := validate_tail hv heq
       exact forbidden_step structured forbidden
       """
     )
 
     law(vehicle_locks_within_range(model),
-      requires: Model.validate(model) == :ok and listed_locks?(model),
+      requires: Model.validate(model) == :ok,
       ensures: locks_within?(model),
       proof: ~LEAN"""
       obtain ⟨bound, requires⟩ := requires
       have h := requires (bound + 1) (by omega)
       simp only [Lynx.apply_eq, «vehicle_locks_within_range:requires/1»] at h
-      obtain ⟨v, hv, both⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 h
-      simp only [Lynx.Term.true, Lynx.Except.andAlso_eq_true] at both
-      obtain ⟨heq, listed⟩ := both
-      obtain ⟨structured, _, _, _, _, _, _, _, _, _, _, locked, _⟩ := validate_tail hv heq
-      exact locks_step structured listed locked
+      obtain ⟨v, hv, heq⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 h
+      obtain ⟨structured, listed, _, _, _, _, _, _, _, _, _, _, _, _, locked, _⟩ := validate_tail hv heq
+      exact locks_step structured (locks_listed listed) locked
       """
     )
   end
@@ -112,8 +108,6 @@ defmodule ExVrp.ModelNativeLawsTest do
   end
 
   defp index(count), do: one_of([integer(-1..count), constant(1.0), constant(:location)])
-
-  defp listed_locks?(%Model{vehicle_locks: locks}), do: is_list(locks)
 
   defp locks_within?(%Model{vehicle_locks: []}), do: true
 

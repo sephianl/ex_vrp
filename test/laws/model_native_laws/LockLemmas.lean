@@ -156,7 +156,9 @@ theorem all_locks_within_of {depth : Nat} {first stop count : Int} :
 
 theorem locks_step {n : Nat} {errors model result : Term}
     (structured : Term.getMapKeys [.atom "__struct__"] model = [.atom "Elixir.ExVrp.Model"])
-    (listed : «listed_locks?/1» model = .ok Term.true)
+    (listed : ∀ entries, model = .map entries →
+      ∃ locks, Term.mapLookup entries (.atom "vehicle_locks") = some locks ∧
+        Erlang.erlang.«is_list/1» locks = .ok Term.true)
     (validated : Elixir.ExVrp.Model.«validate_vehicle_locks/2»
       (Dispatcher.ofTable Erlang.program.fun_table (n + 1)) errors model = .ok result) :
     «locks_within?/1» model = .ok Term.true := by
@@ -170,13 +172,8 @@ theorem locks_step {n : Nat} {errors model result : Term}
       subst structured
       unfold Elixir.ExVrp.Model.«validate_vehicle_locks/2» at validated
       simp only [Term.getMapKeys_single] at validated
-      unfold «listed_locks?/1» at listed
-      simp only [getMapKeys_lookups] at listed
-      cases found : Term.mapLookup entries (.atom "vehicle_locks") with
-      | none => simp [struct, found] at listed
-      | some locks =>
-        simp [struct, found] at listed
-        simp only [found, Option.toList] at validated
+      obtain ⟨locks, found, listed⟩ := listed entries rfl
+      · simp only [found, Option.toList] at validated
         split at validated
         · rename_i empty
           simp at empty
