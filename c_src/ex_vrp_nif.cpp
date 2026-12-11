@@ -1809,6 +1809,29 @@ create_problem_data([[maybe_unused]] ErlNifEnv *env, fine::Term model_term)
 
 FINE_NIF(create_problem_data, 0);
 
+// The largest of a binary matrix's little-endian int64 cells, or 0 for an
+// empty one: what Model.validate/1 bounds a matrix by, without reading every
+// cell into Elixir terms.
+int64_t matrix_binary_max_nif(ErlNifEnv *env, fine::Term binary_term)
+{
+    ErlNifBinary bin;
+    if (!enif_inspect_binary(env, binary_term, &bin)
+        || bin.size % sizeof(int64_t) != 0)
+        throw std::invalid_argument("Expected a binary of int64 cells");
+
+    int64_t largest = 0;
+    for (size_t offset = 0; offset != bin.size; offset += sizeof(int64_t))
+    {
+        int64_t cell;
+        std::memcpy(&cell, bin.data + offset, sizeof(cell));
+        largest = std::max(largest, cell);
+    }
+
+    return largest;
+}
+
+FINE_NIF(matrix_binary_max_nif, ERL_NIF_DIRTY_JOB_CPU_BOUND);
+
 /**
  * Get solution total distance.
  */

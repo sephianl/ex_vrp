@@ -1,0 +1,66 @@
+defmodule ExVrp.MagnitudesTest do
+  @moduledoc """
+  `ExVrp.Model.validate/1` refuses numbers large enough that the solver's int64 sums or
+  products could overflow, which the release NIF would let wrap around without a word, and
+  accepts production-sized ones.
+  """
+  use ExUnit.Case, async: true
+
+  alias ExVrp.Magnitudes
+  alias ExVrp.Matrix
+  alias ExVrp.Model
+
+  @moduletag :nif_required
+
+  setup do
+    model =
+      Model.new()
+      |> Model.add_depot([])
+      |> Model.add_vehicle_type(num_available: 2, capacity: [3_000_000], unit_duration_cost: 27_778)
+      |> Model.add_client(delivery: [505_100], prize: 11_111_000_000, tw_early: 21_600, tw_late: 86_399)
+      |> Model.add_client(delivery: [1], service_duration: 600)
+      |> Model.set_distance_matrices([Matrix.from_lists([[0, 360_888, 1], [360_888, 0, 1], [1, 1, 0]])])
+      |> Model.set_duration_matrices([[[0, 14_854, 1], [14_854, 0, 1], [1, 1, 0]]])
+
+    %{model: model, vehicle_type: hd(model.vehicle_types), clients: model.clients}
+  end
+
+  test "production-sized numbers pass", %{model: model} do
+    assert Model.validate(model) == :ok
+  end
+
+  test "infinite limits are not bounded, as :infinity or INT64_MAX", %{model: model, vehicle_type: vt} do
+    vt = %{vt | shift_duration: :infinity, max_distance: :infinity, capacity: [9_223_372_036_854_775_807]}
+    assert Model.validate(%{model | vehicle_types: [vt]}) == :ok
+  end
+
+  test "PyVRP's MAX_VALUE, 2^44, passes for a forbidden arc", %{model: model} do
+    matrix = Matrix.from_lists([[0, Magnitudes.max_value(), 1], [1, 0, 1], [1, 1, 0]])
+    assert Model.validate(%{model | distance_matrices: [matrix]}) == :ok
+  end
+
+  test "a prize, load or time window past 2^44 is refused", %{model: model, clients: [first, second]} do
+    huge = Magnitudes.max_value() + 1
+
+    for client <- [%{first | prize: huge}, %{first | delivery: [huge]}, %{first | tw_late: huge}] do
+      assert_error(%{model | clients: [client, second]}, "exceed 2^44")
+    end
+  end
+
+  test "a matrix cell past 2^44 is refused, in binary form too", %{model: model} do
+    huge = Magnitudes.max_value() + 1
+    matrix = Matrix.from_lists([[0, huge, 1], [1, 0, 1], [1, 1, 0]])
+
+    assert_error(%{model | distance_matrices: [matrix]}, ":distance_matrices")
+  end
+
+  test "a unit cost that could overflow a route's cost is refused", %{model: model, vehicle_type: vt} do
+    assert_error(%{model | vehicle_types: [%{vt | unit_distance_cost: Magnitudes.max_value()}]}, "exceeds 2^60")
+    assert_error(%{model | vehicle_types: [%{vt | unit_duration_cost: Magnitudes.max_value()}]}, "exceeds 2^60")
+  end
+
+  defp assert_error(model, fragment) do
+    assert {:error, errors} = Model.validate(model)
+    assert Enum.any?(errors, &String.contains?(&1, fragment)), inspect(errors)
+  end
+end
