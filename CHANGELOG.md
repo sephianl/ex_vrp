@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **`Model.add_depot/2` keeps vehicle locks, forbidden locations and penalties on their clients.**
+  Adding a depot after the clients moves every client one location up. Client groups,
+  same-vehicle groups and shipments followed, but vehicle locks and forbidden locations kept their
+  old indices, so each pointed at the next client over, and penalty lists stayed one entry short.
+  They now shift too, and each penalty list gains the new depot's zero (ZELO-4896).
+
 ## 0.23.0
 
 ### Changed
