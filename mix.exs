@@ -94,7 +94,7 @@ defmodule ExVrp.MixProject do
     %{"FINE_INCLUDE_DIR" => fine_dir}
   end
 
-  defp elixirc_paths(:test), do: ["lib", "dev", "credo"]
+  defp elixirc_paths(:test), do: ["lib", "dev", "credo", "test/support"]
   defp elixirc_paths(:dev), do: ["lib", "dev"]
   defp elixirc_paths(_), do: ["lib"]
 
@@ -109,6 +109,7 @@ defmodule ExVrp.MixProject do
       # Testing
       {:stream_data, "~> 1.0", only: [:test, :dev]},
       {:excoveralls, "~> 0.18", only: :test},
+      {:lynx, github: "josevalim/lynx", ref: "035cfe84d5bdd35ef115420f2d1d12138efb25d2", only: :test},
 
       # Benchmarking
       {:benchee, "~> 1.3", only: [:dev, :test]},

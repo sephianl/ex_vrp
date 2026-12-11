@@ -44,6 +44,7 @@ in
 
       go-task
       p7zip # mix bench.lit.fetch unpacks CVRPLib's .7z instance sets
+      elan # Lynx checks the laws in Lean with the version lean-toolchain names
     ]
     ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
       inotify-tools

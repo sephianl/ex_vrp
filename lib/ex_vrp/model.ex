@@ -1223,9 +1223,9 @@ defmodule ExVrp.Model do
     client_at = &client_at_location(clients_tuple, &1, num_depots)
     client? = &index?(&1, num_depots, num_depots + tuple_size(clients_tuple))
 
-    groups
-    |> Stream.with_index()
-    |> Enum.reduce(errors, fn {group, idx}, acc ->
+    indexed_groups = Enum.with_index(groups)
+
+    Enum.reduce(indexed_groups, errors, fn {group, idx}, acc ->
       cond do
         group.clients == [] ->
           ["Group #{idx} is empty" | acc]
@@ -1278,9 +1278,9 @@ defmodule ExVrp.Model do
     num_clients = length(clients)
     num_depots = length(depots)
 
-    groups
-    |> Stream.with_index()
-    |> Enum.reduce(errors, fn {group, idx}, acc ->
+    indexed_groups = Enum.with_index(groups)
+
+    Enum.reduce(indexed_groups, errors, fn {group, idx}, acc ->
       cond do
         group.clients == [] ->
           ["Same-vehicle group #{idx} is empty" | acc]
@@ -1305,15 +1305,23 @@ defmodule ExVrp.Model do
   @spec to_problem_data(t()) :: {:ok, reference()} | {:error, term()}
   def to_problem_data(%__MODULE__{} = model) do
     case validate(model) do
-      :ok ->
-        model
-        |> with_groups_merged_through_required_clients()
-        |> Breaks.append_pool()
-        |> ExVrp.Native.create_problem_data()
-
-      {:error, _reason} = error ->
-        error
+      :ok -> model |> to_native_model() |> ExVrp.Native.create_problem_data()
+      {:error, _reason} = error -> error
     end
+  end
+
+  @doc """
+  The model as `to_problem_data/1` hands it to the solver: its same-vehicle groups merged
+  through their required clients (`ExVrp.SameVehicleGroup.merge_through/2`), then the pool of
+  break and rest clients appended (`ExVrp.Breaks.append_pool/1`).
+
+  The solver trusts every index in it, so only pass a model `validate/1` accepts.
+  """
+  @spec to_native_model(t()) :: t()
+  def to_native_model(%__MODULE__{} = model) do
+    model
+    |> with_groups_merged_through_required_clients()
+    |> Breaks.append_pool()
   end
 
   defp with_groups_merged_through_required_clients(%__MODULE__{same_vehicle_groups: groups} = model),

@@ -58,7 +58,7 @@ defmodule ExVrp.Breaks do
   """
   @spec append_pool(Model.t()) :: Model.t()
   def append_pool(%Model{vehicle_types: vehicle_types} = model) do
-    num_breaks = Enum.sum_by(vehicle_types, &(&1.num_available * breaks_per_vehicle(&1)))
+    num_breaks = Enum.sum_by(vehicle_types, &(&1.num_available * per_vehicle(&1)))
     num_rests = Enum.sum_by(vehicle_types, &(&1.num_available * Rests.per_vehicle(&1)))
 
     append_pauses(model, num_breaks, num_rests)
@@ -85,24 +85,34 @@ defmodule ExVrp.Breaks do
   defp non_natural_horizon_message,
     do: "Vehicle type shift_duration and max_drive must be non-negative integers or :infinity"
 
-  defp non_integer_duration?(%VehicleType{} = vehicle_type) do
+  @doc "Whether the break duration, a carry or the work after the route ends is not a non-negative integer."
+  @spec non_integer_duration?(VehicleType.t()) :: boolean()
+  def non_integer_duration?(%VehicleType{} = vehicle_type) do
     not (non_negative_integer?(vehicle_type.break_duration) and non_negative_integer?(vehicle_type.drive_carry_in) and
            non_negative_integer?(vehicle_type.work_carry_in) and non_negative_integer?(vehicle_type.work_after_end))
   end
 
-  defp non_natural_horizon?(%VehicleType{shift_duration: shift, max_drive: max_drive}),
+  @doc "Whether `:shift_duration` or `:max_drive` is neither a non-negative integer nor `:infinity`."
+  @spec non_natural_horizon?(VehicleType.t()) :: boolean()
+  def non_natural_horizon?(%VehicleType{shift_duration: shift, max_drive: max_drive}),
     do: not (non_negative_or_infinity?(shift) and non_negative_or_infinity?(max_drive))
 
-  defp non_positive_limit?(%VehicleType{} = vehicle_type) do
+  @doc "Whether a limit between breaks is neither a positive integer nor `:infinity`."
+  @spec non_positive_limit?(VehicleType.t()) :: boolean()
+  def non_positive_limit?(%VehicleType{} = vehicle_type) do
     not positive_or_infinity?(vehicle_type.max_drive_between_breaks) or
       not positive_or_infinity?(vehicle_type.max_work_between_breaks)
   end
 
-  defp mismatched_duration?(%VehicleType{break_duration: duration} = vehicle_type) do
+  @doc "Whether `:break_duration` is positive while no limit between breaks is set, or the other way around."
+  @spec mismatched_duration?(VehicleType.t()) :: boolean()
+  def mismatched_duration?(%VehicleType{break_duration: duration} = vehicle_type) do
     VehicleType.break_limits?(vehicle_type) != duration > 0
   end
 
-  defp carry_overruns?(%VehicleType{} = vehicle_type) do
+  @doc "Whether a carry, or the work after the route ends, alone overruns its finite limit between breaks."
+  @spec carry_overruns?(VehicleType.t()) :: boolean()
+  def carry_overruns?(%VehicleType{} = vehicle_type) do
     exceeds?(vehicle_type.drive_carry_in, vehicle_type.max_drive_between_breaks) or
       exceeds?(vehicle_type.work_carry_in, vehicle_type.max_work_between_breaks) or
       exceeds?(vehicle_type.work_after_end, vehicle_type.max_work_between_breaks)
@@ -112,7 +122,7 @@ defmodule ExVrp.Breaks do
 
   defp append_pauses(model, num_breaks, num_rests) do
     zeros = List.duplicate(0, length(hd(model.vehicle_types).capacity))
-    break = Client.new(delivery: zeros, pickup: zeros, required: false, is_break: true)
+    break = %Client{delivery: zeros, pickup: zeros, required: false, is_break: true}
     rest = %{break | is_rest: true}
     pool_size = num_breaks + num_rests
 
@@ -131,7 +141,9 @@ defmodule ExVrp.Breaks do
 
   defp pad_override_row(profile, _pool_size), do: profile
 
-  defp breaks_per_vehicle(%VehicleType{duty_rule: rule} = vehicle_type) do
+  @doc "How many break clients the pool holds for one vehicle of this type."
+  @spec per_vehicle(VehicleType.t()) :: non_neg_integer()
+  def per_vehicle(%VehicleType{duty_rule: rule} = vehicle_type) do
     num_periods = Rests.per_vehicle(vehicle_type) + 1
 
     [
@@ -142,8 +154,11 @@ defmodule ExVrp.Breaks do
     |> Enum.map(fn {limit, horizon, period} ->
       breaks_within_horizon(horizon, limit, num_periods * breaks_per_period(period, limit))
     end)
-    |> Enum.max(fn -> 0 end)
+    |> max_or_zero()
   end
+
+  defp max_or_zero([]), do: 0
+  defp max_or_zero(counts), do: :lists.max(counts)
 
   defp drive_horizon(%VehicleType{max_drive: :infinity, shift_duration: shift}), do: shift
   defp drive_horizon(%VehicleType{max_drive: max_drive}), do: max_drive
