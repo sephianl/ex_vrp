@@ -1,14 +1,47 @@
 # Changelog
 
-## Unreleased
+## 0.23.1
 
 ### Fixed
 
-- **`Model.add_depot/2` keeps vehicle locks, forbidden locations and penalties on their clients.**
-  Adding a depot after the clients moves every client one location up. Client groups,
-  same-vehicle groups and shipments followed, but vehicle locks and forbidden locations kept their
-  old indices, so each pointed at the next client over, and penalty lists stayed one entry short.
-  They now shift too, and each penalty list gains the new depot's zero (ZELO-4896).
+- **`Model.validate/1` rejects every index the solver cannot look up (ZELO-4895).** It accepted a vehicle
+  type's `profile` beyond the routing profiles, negative or fractional depot and reload depot
+  indices, a client naming a group that does not list it (or does not exist), a group listing a
+  client that names another group, an empty client group, and fractional group members. The NIF
+  then raised an untyped exception, silently used depot 0, or read an uninitialised index. It
+  also raised, instead of returning an error, on a list field given as a map, and accepted
+  `vehicle_locks: %{}`. The NIF now raises `ArgumentError` on an index that is not a
+  non-negative integer, and `Matrix.pad/2` and `Matrix.to_lists/1` return for an empty binary
+  matrix instead of looping forever.
+- **Break durations, carries and horizons must be naturals.** A negative or fractional
+  `shift_duration` under a break rule crashed `Breaks.append_pool/1` on an accepted model, a
+  fractional `max_drive` skipped the extended drive check, and an atom `break_duration` or a
+  negative or fractional carry passed by term order. `validate/1` now rejects each.
+- **`DurationSegment` merges are associative near `INT64_MAX`.** Where shifting a segment's
+  latest start back by a negative arrival would pass `INT64_MAX`, merging kept the unshifted
+  latest start instead of saturating, so the merged segment depended on how a chain of merges
+  was grouped. It now saturates at `INT64_MAX`. Segments built from data never reach it: it
+  takes a segment that warps back further than it lasts while its latest start stays open. The
+  behaviour is inherited from PyVRP (ZELO-4894).
+- **A huge penalty no longer wraps to the cheapest cost (ZELO-4906).** Each infeasibility penalty
+  is a violation times a `double` weight, cast back to `int64_t`; past `INT64_MAX` the cast is
+  undefined behaviour and on x86 gave `INT64_MIN`, so a wildly infeasible solution scored as the
+  cheapest there is. Each penalty term now saturates at 2^50, which dwarfs any real cost and
+  leaves room for 2^13 saturated terms before their sum could overflow. Real data stays far
+  below the cap, so solutions on it are unchanged.
+- **`Model.add_depot/2` keeps vehicle locks, forbidden locations and penalties on their clients
+  (ZELO-4896).** Adding a depot after the clients moves every client one location up. Client
+  groups, same-vehicle groups and shipments followed, but vehicle locks and forbidden locations
+  kept their old indices, so each pointed at the next client over, and penalty lists stayed one
+  entry short. They now shift too, and each penalty list gains the new depot's zero.
+
+### Internal
+
+- **Lean proofs of the model's laws, checked in CI with Lynx.** `test/laws/` proves that a model
+  `validate/1` accepts hands the NIF only indices it can look up, what the vehicle-type rules
+  accept, how the penalty manager moves a penalty, and the segment, break pool, ring buffer and
+  stopping-criterion laws, over pure-Elixir reference models of the C++ that the differential
+  tests hold the NIF to. Lynx is a test-only dependency.
 
 ## 0.23.0
 

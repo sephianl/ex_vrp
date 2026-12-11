@@ -7,6 +7,7 @@
 #include <fine.hpp>
 
 #include "ex_vrp/CostEvaluator.h"
+#include "ex_vrp/DutySegment.h"
 #include "ex_vrp/DynamicBitset.h"
 #include "ex_vrp/LoadSegment.h"
 #include "ex_vrp/ProblemData.h"
@@ -66,6 +67,20 @@ nif_get_int64_or_infinity(ErlNifEnv *env, ERL_NIF_TERM term, int64_t *ip)
     }
 
     nif_get_int64(env, term, ip);
+}
+
+// Reads an index into one of the problem's lists, throwing when the term is
+// not a non-negative integer, so that a bad index is an error instead of a
+// default or an unread value.
+static size_t get_index(ErlNifEnv *env, ERL_NIF_TERM term, char const *field)
+{
+    int64_t result;
+    if (!nif_get_int64(env, term, &result) || result < 0)
+        throw std::invalid_argument(std::string("Expected non-negative "
+                                                "integer index for ")
+                                    + field);
+
+    return static_cast<size_t>(result);
 }
 
 // Reads a required non-negative integer field from an Elixir map, throwing
@@ -601,11 +616,7 @@ ProblemData::Client decode_client([[maybe_unused]] ErlNifEnv *env,
                 if (!enif_get_atom(env, value, buf, sizeof(buf), ERL_NIF_LATIN1)
                     || std::string(buf) != "nil")
                 {
-                    int64_t g;
-                    if (nif_get_int64(env, value, &g))
-                    {
-                        group = static_cast<size_t>(g);
-                    }
+                    group = get_index(env, value, "client group");
                 }
             }
         }
@@ -783,11 +794,13 @@ ProblemData::VehicleType decode_vehicle_type([[maybe_unused]] ErlNifEnv *env,
             }
             else if (key_str == "start_depot")
             {
-                nif_get_int64(env, value, &start_depot);
+                start_depot = static_cast<int64_t>(
+                    get_index(env, value, "start_depot"));
             }
             else if (key_str == "end_depot")
             {
-                nif_get_int64(env, value, &end_depot);
+                end_depot
+                    = static_cast<int64_t>(get_index(env, value, "end_depot"));
             }
             else if (key_str == "fixed_cost")
             {
@@ -966,7 +979,8 @@ ProblemData::VehicleType decode_vehicle_type([[maybe_unused]] ErlNifEnv *env,
             }
             else if (key_str == "profile")
             {
-                nif_get_int64(env, value, &profile);
+                profile
+                    = static_cast<int64_t>(get_index(env, value, "profile"));
             }
             else if (key_str == "max_duration")
             {
@@ -1017,9 +1031,8 @@ ProblemData::VehicleType decode_vehicle_type([[maybe_unused]] ErlNifEnv *env,
                     for (unsigned i = 0; i < len; i++)
                     {
                         enif_get_list_cell(env, tail, &head, &tail);
-                        int64_t v = 0;
-                        nif_get_int64(env, head, &v);
-                        reload_depots_vec[i] = v;
+                        reload_depots_vec[i] = static_cast<int64_t>(
+                            get_index(env, head, "reload_depots"));
                     }
                 }
             }
@@ -1353,9 +1366,7 @@ ProblemData::ClientGroup decode_client_group([[maybe_unused]] ErlNifEnv *env,
             for (unsigned i = 0; i < len; i++)
             {
                 enif_get_list_cell(env, tail, &head, &tail);
-                unsigned long client_idx;
-                enif_get_ulong(env, head, &client_idx);
-                clients.push_back(static_cast<size_t>(client_idx));
+                clients.push_back(get_index(env, head, "group client"));
             }
         }
     }
@@ -1403,9 +1414,7 @@ decode_same_vehicle_group([[maybe_unused]] ErlNifEnv *env, ERL_NIF_TERM term)
             for (unsigned i = 0; i < len; i++)
             {
                 enif_get_list_cell(env, tail, &head, &tail);
-                unsigned long client_idx;
-                enif_get_ulong(env, head, &client_idx);
-                clients.push_back(static_cast<size_t>(client_idx));
+                clients.push_back(get_index(env, head, "group client"));
             }
         }
     }
@@ -2550,6 +2559,135 @@ ClocksAnswer drive_clock_brute_nif(ErlNifEnv *env,
 }
 
 FINE_NIF(drive_clock_brute_nif, 0);
+
+// Test-only duty segment NIF. A token is {:visit, ds} or {:pause, ds}, with ds
+// {duration, time_warp, start_early, start_late, release_time}, or :rest.
+// travel[k] is the edge from the k-th visit to the next. The tokens merge as
+// the binary tree `splits` describes: at depth d, a range of n > 1 tokens
+// splits after splits[d] % (n - 1) + 1 of them. Each merge travels from the
+// left part's last visit to the right part's first, or not at all when either
+// part has none, as Proposal does for segments without a location.
+namespace
+{
+using DurationFields = std::tuple<int64_t, int64_t, int64_t, int64_t, int64_t>;
+using DutyToken
+    = std::variant<std::tuple<fine::Atom, DurationFields>, fine::Atom>;
+using DutyLimitFields = std::tuple<int64_t, int64_t, int64_t, int64_t, int64_t>;
+
+struct DutyLeaf
+{
+    DutySegment segment;
+    bool located = false;
+};
+
+DutyLeaf dutyLeaf(DutyToken const &token)
+{
+    auto const *node
+        = std::get_if<std::tuple<fine::Atom, DurationFields>>(&token);
+    if (node == nullptr)
+        return {DutySegment::rest(), false};
+
+    auto const [duration, timeWarp, early, late, release] = std::get<1>(*node);
+    DurationSegment const segment = {duration, timeWarp, early, late, release};
+    if (std::get<0>(*node) == "visit")
+        return {DutySegment::visit(segment), true};
+
+    return {DutySegment::pause(segment), false};
+}
+
+struct DutyFold
+{
+    DutySegment segment;
+    std::optional<size_t> firstVisit;
+    std::optional<size_t> lastVisit;
+};
+
+struct DutyTree
+{
+    DutyTree(std::vector<DutyLeaf> const &leaves,
+             std::vector<size_t> const &visitIndex,
+             std::vector<int64_t> const &travel,
+             std::vector<int64_t> const &splits,
+             DutyLimits const &limits)
+        : leaves(leaves),
+          visitIndex(visitIndex),
+          travel(travel),
+          splits(splits),
+          limits(limits)
+    {
+    }
+
+    std::vector<DutyLeaf> const &leaves;
+    std::vector<size_t> const &visitIndex;
+    std::vector<int64_t> const &travel;
+    std::vector<int64_t> const &splits;
+    DutyLimits limits;
+
+    [[nodiscard]] DutyFold fold(size_t begin, size_t end, size_t depth) const
+    {
+        if (end - begin == 1)
+        {
+            std::optional<size_t> visit;
+            if (leaves[begin].located)
+                visit = visitIndex[begin];
+
+            return {leaves[begin].segment, visit, visit};
+        }
+
+        auto const split
+            = depth < splits.size() ? static_cast<size_t>(splits[depth]) : 0;
+        auto const mid = begin + split % (end - begin - 1) + 1;
+        auto const left = fold(begin, mid, depth + 1);
+        auto const right = fold(mid, end, depth + 1);
+        Duration const edge = left.lastVisit && right.firstVisit
+                                  ? Duration(travel[*left.lastVisit])
+                                  : Duration(0);
+
+        return {DutySegment::merge(edge, left.segment, right.segment, limits),
+                left.firstVisit ? left.firstVisit : right.firstVisit,
+                right.lastVisit ? right.lastVisit : left.lastVisit};
+    }
+};
+}  // namespace
+
+std::tuple<int64_t, int64_t> duty_segment_cost_nif(ErlNifEnv *env,
+                                                   fine::Term tokensTerm,
+                                                   fine::Term travelTerm,
+                                                   fine::Term splitsTerm,
+                                                   DutyLimitFields limitFields)
+{
+    auto const tokens = fine::decode<std::vector<DutyToken>>(env, tokensTerm);
+    auto const travel = fine::decode<std::vector<int64_t>>(env, travelTerm);
+    auto const splits = fine::decode<std::vector<int64_t>>(env, splitsTerm);
+    auto const [duty, drive, dutyCarryIn, driveCarryIn, dutyAfterEnd]
+        = limitFields;
+    DutyLimits const limits
+        = {duty, drive, dutyCarryIn, driveCarryIn, dutyAfterEnd};
+
+    if (tokens.empty())
+        throw std::invalid_argument("duty_segment_cost_nif: no tokens");
+
+    std::vector<DutyLeaf> leaves;
+    std::vector<size_t> visitIndex;
+    size_t visits = 0;
+    for (auto const &token : tokens)
+    {
+        leaves.push_back(dutyLeaf(token));
+        visitIndex.push_back(visits);
+        if (leaves.back().located)
+            visits++;
+    }
+
+    if (travel.size() + 1 < visits)
+        throw std::invalid_argument("duty_segment_cost_nif: travel too short");
+
+    DutyTree const tree = {leaves, visitIndex, travel, splits, limits};
+    auto const cost = tree.fold(0, tokens.size(), 0).segment.cost(limits);
+    return {static_cast<int64_t>(cost.excess.get()),
+            static_cast<int64_t>(cost.missing)};
+}
+
+FINE_NIF(duty_segment_cost_nif, 0);
 
 /**
  * Check if a specific route has excess load.
