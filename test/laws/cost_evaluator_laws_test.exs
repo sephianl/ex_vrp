@@ -5,7 +5,9 @@ defmodule ExVrp.CostEvaluatorLawsTest do
 
   Each infeasibility penalty grows with its violation and is never negative, for a weight that
   is not negative, so the penalised cost of a solution grows with each of its violations: the
-  other terms of the sum do not depend on them. A load within capacity costs no penalty.
+  other terms of the sum do not depend on them. Saturating each penalty at `max_penalty/0` keeps
+  both: a saturated penalty stops growing but never shrinks. A load within capacity costs no
+  penalty.
 
   The weights here are integers. The C++ weights are doubles, and Lynx keeps IEEE
   multiplication opaque to proofs, so the laws do not reach a fractional weight; the
@@ -36,10 +38,11 @@ defmodule ExVrp.CostEvaluatorLawsTest do
       simp at non_negative ordered weight_non_negative
       have grows := Int.mul_le_mul_of_nonneg_right ordered weight_non_negative
       have positive := Int.mul_nonneg non_negative weight_non_negative
+      have larger_positive := Int.mul_nonneg (show (0 : Int) ≤ larger by omega) weight_non_negative
       by_cases zero : smaller = 0 <;> by_cases empty : larger = 0 <;>
         simp [«a_penalty_grows_with_its_violation:ensures/3», Elixir.ExVrp.Reference.CostEvaluator.«penalty/2»,
-          zero, empty, Erlang.erlang.«trunc/1»] at grows positive ⊢ <;>
-        first | omega | exact Int.mul_nonneg (by omega) weight_non_negative
+          zero, empty, Erlang.erlang.«trunc/1», Erlang.erlang.«min/2», Int.isLE_compare] <;>
+        (repeat' split) <;> simp_all [Int.isLE_compare, Int.isGE_compare] <;> omega
       """
     )
 
@@ -55,10 +58,11 @@ defmodule ExVrp.CostEvaluatorLawsTest do
       obtain ⟨violation, rfl⟩ := shape violation violation_valid
       obtain ⟨weight, rfl⟩ := shape weight weight_valid
       simp at non_negative weight_non_negative
+      have positive := Int.mul_nonneg non_negative weight_non_negative
       by_cases zero : violation = 0 <;>
         simp [«a_penalty_is_never_negative:ensures/2», Elixir.ExVrp.Reference.CostEvaluator.«penalty/2», zero,
-          Erlang.erlang.«trunc/1»]
-      exact Int.mul_nonneg non_negative weight_non_negative
+          Erlang.erlang.«trunc/1», Erlang.erlang.«min/2», Int.isLE_compare] <;>
+        (repeat' split) <;> simp_all [Int.isLE_compare, Int.isGE_compare] <;> omega
       """
     )
 
