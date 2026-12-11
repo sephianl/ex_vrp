@@ -241,9 +241,13 @@ defmodule ExVrp.Model do
 
   See `ExVrp.Depot.new/1` for available options.
 
-  Note: When adding a depot after clients have been added, all client
-  group indices are recalculated to account for the new depot shifting
-  client indices.
+  Depots come before clients in location order, so adding one after clients
+  moves every client one location up. Every field that names a client by
+  location follows it: client groups, same-vehicle groups, shipments,
+  vehicle locks and forbidden locations. Each penalty list gains the new
+  depot's zero entry. Matrices and profile override rows hold one value per
+  location pair, which the new depot has none of yet: set them after the
+  last depot, as `validate/1` rejects any whose size no longer fits.
 
   ## Example
 
@@ -252,44 +256,35 @@ defmodule ExVrp.Model do
 
   """
   @spec add_depot(t(), keyword()) :: t()
-  def add_depot(
-        %__MODULE__{
-          depots: depots,
-          clients: clients,
-          client_groups: groups,
-          same_vehicle_groups: svg,
-          shipments: shipments
-        } = model,
-        opts
-      ) do
-    depot = Depot.new(opts)
-    new_depots = depots ++ [depot]
+  def add_depot(%__MODULE__{depots: depots} = model, opts) do
+    num_depots = length(depots)
+    shift = &location_after_new_depot(&1, num_depots)
 
-    # Recalculate group indices if clients exist
-    new_groups =
-      if clients == [] do
-        groups
-      else
-        recalculate_group_indices(groups, clients, length(new_depots))
-      end
-
-    # Rebuild same-vehicle groups with shifted client indices
-    new_svg =
-      Enum.map(svg, fn group ->
-        new_clients = Enum.map(group.clients, &(&1 + 1))
-        %{group | clients: new_clients}
-      end)
-
-    new_shipments = Enum.map(shipments, &%{&1 | pickup: &1.pickup + 1, delivery: &1.delivery + 1})
-
-    %{model | depots: new_depots, client_groups: new_groups, same_vehicle_groups: new_svg, shipments: new_shipments}
+    %{
+      model
+      | depots: depots ++ [Depot.new(opts)],
+        client_groups: recalculate_group_indices(model.client_groups, model.clients, num_depots + 1),
+        same_vehicle_groups: Enum.map(model.same_vehicle_groups, &%{&1 | clients: Enum.map(&1.clients, shift)}),
+        shipments: Enum.map(model.shipments, &%{&1 | pickup: shift.(&1.pickup), delivery: shift.(&1.delivery)}),
+        vehicle_locks: Enum.map(model.vehicle_locks, &lock_after_new_depot(&1, shift)),
+        forbidden: Enum.map(model.forbidden, &Enum.map(&1, shift)),
+        penalties: Enum.map(model.penalties, &List.insert_at(&1, num_depots, 0))
+    }
   end
 
+  defp location_after_new_depot(location, num_depots) when is_integer(location) and location >= num_depots,
+    do: location + 1
+
+  defp location_after_new_depot(location, _num_depots), do: location
+
+  defp lock_after_new_depot(%{location: location} = lock, shift), do: %{lock | location: shift.(location)}
+  defp lock_after_new_depot(malformed, _shift), do: malformed
+
+  defp recalculate_group_indices(groups, [], _num_depots), do: groups
+
   defp recalculate_group_indices(groups, clients, num_depots) do
-    # Clear all groups
     cleared = Enum.map(groups, &ClientGroup.clear/1)
 
-    # Re-add clients to their groups with new indices
     clients
     |> Stream.with_index()
     |> Enum.reduce(cleared, fn {client, i}, acc ->

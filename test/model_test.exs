@@ -54,6 +54,26 @@ defmodule ExVrp.ModelTest do
 
       assert length(model.depots) == 2
     end
+
+    test "a depot added after the clients keeps locks, forbidden locations and penalties on them" do
+      model =
+        Model.new()
+        |> Model.add_depot([])
+        |> Model.add_vehicle_type(num_available: 1, capacity: [10])
+        |> Model.add_client(delivery: [1])
+        |> Model.add_client(delivery: [1])
+        |> Model.set_vehicle_locks([%{location: 2, vehicle_type: 0, price: 50}])
+        |> Model.set_forbidden([[1]])
+        |> Model.set_penalties([[0, 7, 9]])
+        |> Model.add_depot([])
+
+      assert model.vehicle_locks == [%{location: 3, vehicle_type: 0, price: 50}]
+      assert model.forbidden == [[2]]
+      assert model.penalties == [[0, 0, 7, 9]]
+
+      model = Model.set_euclidean_matrices(model, [{0, 0}, {5, 5}, {1, 1}, {2, 2}])
+      assert Model.validate(model) == :ok
+    end
   end
 
   describe "add_vehicle_type/2" do
