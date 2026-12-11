@@ -82,6 +82,27 @@ concept DeltaCostEvaluatable = requires(T arg, size_t dimension) {
  * ValueError
  *     When any of the given penalty terms are negative.
  */
+/**
+ * The most any one penalty term costs. A violation times its weight is a
+ * double; past ``INT64_MAX`` casting it back is undefined behaviour, and on
+ * x86 it gives ``INT64_MIN``, so a hugely infeasible solution would score as
+ * the cheapest there is. Each term saturates here instead: 2^50 still dwarfs
+ * any real cost, and leaves room for 2^13 saturated terms before their int64
+ * sum could overflow.
+ */
+inline constexpr int64_t MAX_PENALTY = int64_t{1} << 50;
+
+/**
+ * A violation's product with its weight as a cost, saturated at
+ * ``MAX_PENALTY``.
+ */
+[[nodiscard, gnu::always_inline]] inline Cost saturatedPenalty(double product)
+{
+    return product < static_cast<double>(MAX_PENALTY)
+               ? static_cast<Cost>(product)
+               : Cost(MAX_PENALTY);
+}
+
 class CostEvaluator
 {
     std::vector<double> loadPenalties_;  // per load dimension
@@ -281,7 +302,8 @@ Cost CostEvaluator::excessLoadPenalties(
     Cost cost = 0;
     for (size_t dim = 0; dim != loadPenalties_.size(); ++dim)
         if (excessLoads[dim] != 0)  // mostly none, and 0 * penalty is 0
-            cost += loadPenalties_[dim] * excessLoads[dim].get();
+            cost += saturatedPenalty(loadPenalties_[dim]
+                                     * excessLoads[dim].get());
 
     return cost;
 }
@@ -295,7 +317,8 @@ Cost CostEvaluator::excessLoadPenalties(
     Cost cost = 0;
     for (auto const dim : dimensions)
         if (excessLoads[dim] != 0)  // mostly none, and 0 * penalty is 0
-            cost += loadPenalties_[dim] * excessLoads[dim].get();
+            cost += saturatedPenalty(loadPenalties_[dim]
+                                     * excessLoads[dim].get());
 
     return cost;
 }
@@ -312,7 +335,7 @@ Cost CostEvaluator::loadPenalty(Load load,
     if (excessLoad == 0)
         return 0;
 
-    return static_cast<Cost>(excessLoad.get() * loadPenalties_[dimension]);
+    return saturatedPenalty(excessLoad.get() * loadPenalties_[dimension]);
 }
 
 Cost CostEvaluator::twPenalty([[maybe_unused]] Duration timeWarp) const
@@ -320,7 +343,7 @@ Cost CostEvaluator::twPenalty([[maybe_unused]] Duration timeWarp) const
     if (timeWarp == 0)  // as in loadPenalty
         return 0;
 
-    return static_cast<Cost>(timeWarp.get() * twPenalty_);
+    return saturatedPenalty(timeWarp.get() * twPenalty_);
 }
 
 Cost CostEvaluator::distPenalty(Distance distance, Distance maxDistance) const
@@ -334,7 +357,7 @@ Cost CostEvaluator::excessDistPenalty(Distance excessDistance) const
     if (excessDistance == 0)  // as in loadPenalty
         return 0;
 
-    return static_cast<Cost>(excessDistance.get() * distPenalty_);
+    return saturatedPenalty(excessDistance.get() * distPenalty_);
 }
 
 template <CostEvaluatable T>

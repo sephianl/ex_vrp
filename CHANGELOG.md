@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.23.1
 
 ### Fixed
 
-- **`Model.validate/1` rejects every index the solver cannot look up.** It accepted a vehicle
+- **`Model.validate/1` rejects every index the solver cannot look up (ZELO-4895).** It accepted a vehicle
   type's `profile` beyond the routing profiles, negative or fractional depot and reload depot
   indices, a client naming a group that does not list it (or does not exist), a group listing a
   client that names another group, an empty client group, and fractional group members. The NIF
@@ -22,7 +22,26 @@
   latest start instead of saturating, so the merged segment depended on how a chain of merges
   was grouped. It now saturates at `INT64_MAX`. Segments built from data never reach it: it
   takes a segment that warps back further than it lasts while its latest start stays open. The
-  behaviour is inherited from PyVRP.
+  behaviour is inherited from PyVRP (ZELO-4894).
+- **A huge penalty no longer wraps to the cheapest cost (ZELO-4906).** Each infeasibility penalty
+  is a violation times a `double` weight, cast back to `int64_t`; past `INT64_MAX` the cast is
+  undefined behaviour and on x86 gave `INT64_MIN`, so a wildly infeasible solution scored as the
+  cheapest there is. Each penalty term now saturates at 2^50, which dwarfs any real cost and
+  leaves room for 2^13 saturated terms before their sum could overflow. Real data stays far
+  below the cap, so solutions on it are unchanged.
+- **`Model.add_depot/2` keeps vehicle locks, forbidden locations and penalties on their clients
+  (ZELO-4896).** Adding a depot after the clients moves every client one location up. Client
+  groups, same-vehicle groups and shipments followed, but vehicle locks and forbidden locations
+  kept their old indices, so each pointed at the next client over, and penalty lists stayed one
+  entry short. They now shift too, and each penalty list gains the new depot's zero.
+
+### Internal
+
+- **Lean proofs of the model's laws, checked in CI with Lynx.** `test/laws/` proves that a model
+  `validate/1` accepts hands the NIF only indices it can look up, what the vehicle-type rules
+  accept, how the penalty manager moves a penalty, and the segment, break pool, ring buffer and
+  stopping-criterion laws, over pure-Elixir reference models of the C++ that the differential
+  tests hold the NIF to. Lynx is a test-only dependency.
 
 ## 0.23.0
 

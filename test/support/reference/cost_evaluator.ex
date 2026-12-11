@@ -4,11 +4,14 @@ defmodule ExVrp.Reference.CostEvaluator do
   Lynx can prove its laws in Lean and the NIF can be fuzzed against it.
 
   A solution's statistics are the map of the terms `penalisedCost` adds up. Each infeasibility
-  penalty is its violation times a weight, truncated to an integer: the C++ multiplies an
-  `int64_t` by a `double` and casts the product back. Elixir does the same arithmetic on the
-  same IEEE doubles, but its integers do not overflow, so the model agrees with the NIF only
-  while each product and the sum stay within `int64_t`.
+  penalty is its violation times a weight, truncated to an integer and saturated at
+  `max_penalty/0`: the C++ multiplies an `int64_t` by a `double` and casts the product back,
+  capped at `MAX_PENALTY`. Elixir does the same arithmetic on the same IEEE doubles, but its
+  integers do not overflow, so the model agrees with the NIF only while the sum stays within
+  `int64_t`, which the cap keeps it for up to 2^13 saturated terms.
   """
+
+  @max_penalty Bitwise.bsl(1, 50)
 
   @same_vehicle_violation_penalty 500_000
 
@@ -26,9 +29,13 @@ defmodule ExVrp.Reference.CostEvaluator do
           same_vehicle_violations: integer()
         }
 
+  @doc "The most any one penalty term costs: `MAX_PENALTY` in `CostEvaluator.h`."
+  @spec max_penalty() :: pos_integer()
+  def max_penalty, do: @max_penalty
+
   @spec penalty(integer(), number()) :: integer()
   def penalty(0, _weight), do: 0
-  def penalty(violation, weight), do: trunc(violation * weight)
+  def penalty(violation, weight), do: min(trunc(violation * weight), @max_penalty)
 
   @spec load_penalty(integer(), integer(), number()) :: integer()
   def load_penalty(load, capacity, weight), do: penalty(max(load - capacity, 0), weight)

@@ -162,7 +162,6 @@ jobs:
         uses: actions/cache@v6
         with: *lean-cache
 
-      # The laws never reach the NIF, and the test job checks them already.
       - name: Run AddressSanitizer tests
         run: |
-          task test:asan -- --exclude laws
+          task test:asan

@@ -3,10 +3,12 @@ defmodule ExVrp.CostEvaluatorDifferentialTest do
   Holds the NIF's penalised cost to `ExVrp.Reference.CostEvaluator`. A one-client route carries
   an excess load and a time warp of the test's choosing; the penalties it adds on top of the
   same route under zero weights must be the model's, for fractional weights too, and must grow
-  with each violation.
+  with each violation. The violations reach past `CostEvaluator.max_penalty/0`, where each
+  penalty saturates.
 
-  Each penalty is a double cast back to `int64_t`, so past `INT64_MAX` the cast wraps around
-  and a hugely infeasible route scores as the cheapest there is. The last test pins that.
+  Each penalty is a double cast back to `int64_t`; before it saturated, a product past
+  `INT64_MAX` wrapped around and a hugely infeasible route scored as the cheapest there is
+  (ZELO-4906). The last test holds the cap to that case.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -42,8 +44,8 @@ defmodule ExVrp.CostEvaluatorDifferentialTest do
 
   property "the NIF adds the model's penalties for excess load and time warp" do
     check all(
-            delivery <- integer(0..1_000_000_000),
-            lateness <- integer(0..1_000_000_000),
+            delivery <- integer(0..100_000_000_000),
+            lateness <- integer(0..100_000_000_000),
             load_weight <- weight(),
             time_warp_weight <- weight()
           ) do
@@ -59,20 +61,19 @@ defmodule ExVrp.CostEvaluatorDifferentialTest do
 
   property "more excess load never costs less" do
     check all(
-            smaller <- integer(0..1_000_000_000),
-            more <- integer(0..1_000_000_000),
+            smaller <- integer(0..100_000_000_000),
+            more <- integer(0..100_000_000_000),
             load_weight <- weight()
           ) do
       assert penalised(route(smaller, 0), load_weight, 0.0) <= penalised(route(smaller + more, 0), load_weight, 0.0)
     end
   end
 
-  @tag :int64_overflow
-  test "a load penalty past INT64_MAX wraps around to the cheapest cost there is" do
+  test "a load penalty past INT64_MAX saturates instead of wrapping to the cheapest cost" do
     excess = 100_000_000_000_000
 
-    assert CostEvaluator.penalty(excess, 100_000.0) == 10_000_000_000_000_000_000
-    assert penalised(route(excess, 0), 100_000.0, 0.0) < penalised(route(1_000, 0), 100_000.0, 0.0)
-    assert penalised(route(excess, 0), 100_000.0, 0.0) < 0
+    assert CostEvaluator.penalty(excess, 100_000.0) == CostEvaluator.max_penalty()
+    assert penalised(route(excess, 0), 100_000.0, 0.0) == CostEvaluator.max_penalty()
+    assert penalised(route(excess, 0), 100_000.0, 0.0) > penalised(route(1_000, 0), 100_000.0, 0.0)
   end
 end
