@@ -1112,10 +1112,13 @@ defmodule ExVrp.Model do
   defp num_profiles(%{profiles: [_first | _rest] = profiles}), do: length(profiles)
 
   defp num_profiles(%{distance_matrices: [], vehicle_types: vehicle_types}) do
-    Enum.reduce(vehicle_types, 1, &max(&1.profile + 1, &2))
+    Enum.reduce(vehicle_types, 1, &max(profiles_named(&1.profile), &2))
   end
 
   defp num_profiles(%{distance_matrices: matrices}), do: length(matrices)
+
+  defp profiles_named(profile) when is_integer(profile) and profile >= 0, do: profile + 1
+  defp profiles_named(_not_a_profile), do: 0
 
   defp validate_matrix_dimensions(errors, %{distance_matrices: [], duration_matrices: []}) do
     errors
@@ -1262,7 +1265,10 @@ defmodule ExVrp.Model do
   defp listed_in_its_group?(nil, _location, _groups), do: true
 
   defp listed_in_its_group?(group, location, groups),
-    do: index?(group, 0, tuple_size(groups)) and location in elem(groups, group).clients
+    do: index?(group, 0, tuple_size(groups)) and member?(elem(groups, group).clients, location)
+
+  defp member?(members, location) when is_list(members), do: location in members
+  defp member?(_not_a_list, _location), do: false
 
   defp validate_same_vehicle_groups(errors, %{same_vehicle_groups: []}) do
     errors
