@@ -2608,7 +2608,7 @@ struct DutyTree
              std::vector<size_t> const &visitIndex,
              std::vector<int64_t> const &travel,
              std::vector<int64_t> const &splits,
-             DutyLimits limits)
+             DutyLimits const &limits)
         : leaves(leaves),
           visitIndex(visitIndex),
           travel(travel),
