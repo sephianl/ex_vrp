@@ -69,6 +69,24 @@ theorem natural_bool (t : Term) : ∃ b : Bool, «natural?/1» t = .ok (bool b) 
   cases t <;> simp [«natural?/1», Erlang.erlang.«is_integer/1»]
   omega
 
+/-- The law's `horizon?/1` is the code's `non_negative_or_infinity?/1`. -/
+theorem non_negative_or_infinity_eq (t : Term) :
+    Elixir.ExVrp.VehicleTypeCheck.«non_negative_or_infinity?/1» t = «horizon?/1» t := by
+  by_cases h : t = .atom "infinity"
+  · subst h
+    rfl
+  · unfold Elixir.ExVrp.VehicleTypeCheck.«non_negative_or_infinity?/1»
+    split
+    · exact absurd rfl h
+    · simp [«horizon?/1», eq_atom_ne h, non_negative_integer_eq]
+
+/-- Every term is a horizon or not: `horizon?/1` returns a boolean. -/
+theorem horizon_bool (t : Term) : ∃ b : Bool, «horizon?/1» t = .ok (bool b) := by
+  by_cases h : t = .atom "infinity"
+  · exact ⟨true, by subst h; rfl⟩
+  · obtain ⟨b, hb⟩ := natural_bool t
+    exact ⟨b, by simp [«horizon?/1», eq_atom_ne h, hb]⟩
+
 /-- `over?/2` returns a boolean. -/
 theorem over_bool (c l : Term) : ∃ b : Bool, «over?/2» c l = .ok (bool b) := by
   unfold «over?/2»

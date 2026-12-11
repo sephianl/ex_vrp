@@ -5,11 +5,12 @@ defmodule ExVrp.BreakPoolLawsTest do
   `Σ num_available × Rests.per_vehicle/1` rest clients, every one of them an optional
   `is_break` client and the rests `is_rest` too, whatever the list of clients and vehicle types.
 
-  The law asks that every count be a natural, which `per_vehicle/1` does not promise: a negative
-  `:shift_duration` with a limit between breaks makes `Breaks.per_vehicle/1` negative, and
-  `append_pool/1` then raises in `List.duplicate/2` on a model `ExVrp.Model.validate/1`
-  accepts. It covers a model without distance or duration matrices, profiles or penalties; their
-  padding (`ExVrp.Matrix.pad/2`) is not part of the proof.
+  The law asks that every count be a natural, which `per_vehicle/1` does not promise for every
+  vehicle type: a negative `:shift_duration` with a limit between breaks makes it negative.
+  `ExVrp.Model.validate/1` rejects such a horizon (`ExVrp.VehicleTypeRulesLawsTest`), so on a
+  validated model the counts are naturals, but the law states the assumption rather than
+  deriving it from `validate/1`. It covers a model without distance or duration matrices,
+  profiles or penalties; their padding (`ExVrp.Matrix.pad/2`) is not part of the proof.
 
   `List.duplicate/3` recurses on `n - 1` from any integer, so Lean cannot show it terminates and
   it is a `partial_fixpoint`; the proof unfolds it for each natural. The cutoffs are `Enum`'s paths

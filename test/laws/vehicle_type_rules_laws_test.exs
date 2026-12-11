@@ -11,6 +11,8 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
     * a vehicle type's `:break_duration` is positive exactly when it sets a limit between breaks;
     * a carry, or the work after the route ends, may not exceed its limit when that limit is
       finite; an infinite one is never overrun;
+    * a vehicle type's `:break_duration`, carries and work after the route ends are non-negative
+      integers, and its `:shift_duration` and `:max_drive` are that or `:infinity`;
     * a duty rule is `nil` or an `ExVrp.DutyRule`, and a vehicle type without one is held to no
       other rest rule;
     * a duty rule's rest duration and carries are non-negative integers;
@@ -25,10 +27,8 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
   the cutoffs below stop any proof that reaches a message. What the rules hold for is proven
   instead, on the predicates `validate/2` filters with.
 
-  The rules take every term as given, so some that look wrong are accepted: `:break_duration`
-  and the carries between breaks are compared with `>` alone, so a negative or float carry and
-  an atom break duration pass (an atom is greater than every number), and an extended drive's
-  start is compared with `:max_drive` only when both are integers.
+  An extended drive's start is compared with `:max_drive` only when both are integers; a
+  `:max_drive` that is not is rejected by the horizon rule instead.
 
   The cutoffs are `Enum`'s paths for enumerables other than lists and the formatting of the
   error messages, which no vehicle type that keeps the rules reaches. The lemmas are in
@@ -102,6 +102,32 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
       obtain ⟨b, hb⟩ := over_bool work_carry work
       obtain ⟨c, hc⟩ := over_bool work_after work
       cases a <;> cases b <;> cases c <;> simp [ha, hb, hc]
+      """
+
+    law a_break_duration_and_its_carries_are_naturals(duration, drive_carry, work_carry, work_after),
+      ensures:
+        Breaks.non_integer_duration?(breaks(:infinity, :infinity, duration, drive_carry, work_carry, work_after)) ==
+          not (natural?(duration) and natural?(drive_carry) and natural?(work_carry) and natural?(work_after)),
+      proof: ~LEAN"""
+      simp [«a_break_duration_and_its_carries_are_naturals:ensures/4», «breaks/6»,
+        Elixir.ExVrp.Breaks.«non_integer_duration?/1», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms,
+        non_negative_integer_eq]
+      obtain ⟨a, ha⟩ := natural_bool duration
+      obtain ⟨b, hb⟩ := natural_bool drive_carry
+      obtain ⟨c, hc⟩ := natural_bool work_carry
+      obtain ⟨d, hd⟩ := natural_bool work_after
+      cases a <;> cases b <;> cases c <;> cases d <;> simp [ha, hb, hc, hd, Erlang.erlang.«not/1»]
+      """
+
+    law a_horizon_is_natural_or_infinity(shift, max_drive),
+      ensures: Breaks.non_natural_horizon?(horizons(shift, max_drive)) == not (horizon?(shift) and horizon?(max_drive)),
+      proof: ~LEAN"""
+      simp [«a_horizon_is_natural_or_infinity:ensures/2», «horizons/2»,
+        Elixir.ExVrp.Breaks.«non_natural_horizon?/1», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms,
+        non_negative_or_infinity_eq]
+      obtain ⟨s, hs⟩ := horizon_bool shift
+      obtain ⟨m, hm⟩ := horizon_bool max_drive
+      cases s <;> cases m <;> simp [hs, hm, Erlang.erlang.«not/1»]
       """
 
     law a_duty_rule_is_nil_or_a_duty_rule(rule),
@@ -435,6 +461,10 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
     }
   end
 
+  def horizons(shift, max_drive) do
+    %VehicleType{num_available: 1, capacity: [], shift_duration: shift, max_drive: max_drive}
+  end
+
   def rests(rule, drive, work) do
     %VehicleType{
       num_available: 1,
@@ -463,6 +493,8 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
   def limit?(limit), do: limit == :infinity or (is_integer(limit) and limit > 0)
 
   def natural?(value), do: is_integer(value) and value >= 0
+
+  def horizon?(value), do: value == :infinity or natural?(value)
 
   def over?(_carry, :infinity), do: false
   def over?(carry, limit), do: carry > limit

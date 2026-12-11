@@ -7,8 +7,7 @@ defmodule ExVrp.MatrixLawsTest do
 
   The law covers the nested-list form. The binary form takes its side from `:math.sqrt/1` of
   the byte size, so the same law over binaries needs float reasoning; the property below
-  checks it from one location up, as `pad/2` of an empty binary never returns: its row
-  generator reads zero-byte rows forever. The lemmas are in `matrix_laws/`.
+  checks it instead, from an empty matrix up. The lemmas are in `matrix_laws/`.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -60,10 +59,7 @@ defmodule ExVrp.MatrixLawsTest do
     check all(size <- integer(0..6), count <- integer(0..4), cells <- list_of(integer(), length: size * size)) do
       matrix = Enum.chunk_every(cells, max(size, 1))
       assert padding_keeps_a_matrix_square(matrix, size, count)
-
-      if size > 0 do
-        assert Matrix.square?(Matrix.pad(Matrix.from_lists(matrix), count), size + count)
-      end
+      assert Matrix.square?(Matrix.pad(Matrix.from_lists(matrix), count), size + count)
     end
   end
 
