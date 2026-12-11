@@ -49,7 +49,10 @@ tasks:
       #
       # The int64_overflow tests pin what the release NIF does past INT64_MAX,
       # which is signed overflow or an out-of-range cast: UBSan aborts on them.
-      - LD_PRELOAD={{.ASAN_RUNTIME}} mix test --no-compile --timeout 600000 --exclude int64_overflow {{.CLI_ARGS}}
+      #
+      # The Lean laws never reach the NIF, the test job checks them already,
+      # and they need lake on PATH, which the pre-push hook's shell lacks.
+      - LD_PRELOAD={{.ASAN_RUNTIME}} mix test --no-compile --timeout 600000 --exclude int64_overflow --exclude laws {{.CLI_ARGS}}
 
   # ---------------------------------------------------------------------------
   # C++ Quality
