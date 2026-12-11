@@ -25,12 +25,6 @@ def Load.merge (a b : Load) : Load :=
 
 def Load.excessLoad (s : Load) (capacity : Int) : Int := s.excess + max (s.load - capacity) 0
 
-theorem max_integers (x y : Int) :
-    Erlang.erlang.«max/2» (.integer x) (.integer y) = .ok (.integer (max x y)) := by
-  by_cases le : y ≤ x
-  · simp [Erlang.erlang.«max/2», Int.isGE_compare, le, Int.max_eq_left le]
-  · simp [Erlang.erlang.«max/2», Int.isGE_compare, le, Int.max_eq_right (by omega : x ≤ y)]
-
 theorem andAlso_ok_true {left right : Except Exception Term} {badbool : Bool}
     (both : Lynx.Except.andAlso left right badbool = .ok (.atom "true")) :
     left = .ok (.atom "true") ∧ right = .ok (.atom "true") := by
@@ -82,12 +76,12 @@ theorem non_negative_shape (x : Term) (valid : «non_negative?/1» x = .ok (.ato
 
 theorem merge_term (a b : Load) :
     Elixir.ExVrp.Reference.LoadSegment.«merge/2» a.term b.term = .ok (a.merge b).term := by
-  simp [Load.term, Load.merge, Elixir.ExVrp.Reference.LoadSegment.«merge/2», max_integers]
+  simp [Load.term, Load.merge, Elixir.ExVrp.Reference.LoadSegment.«merge/2»]
 
 theorem excess_load_term (s : Load) (capacity : Int) :
     Elixir.ExVrp.Reference.LoadSegment.«excess_load/2» s.term (.integer capacity) =
       .ok (.integer (s.excessLoad capacity)) := by
-  simp [Load.term, Load.excessLoad, Elixir.ExVrp.Reference.LoadSegment.«excess_load/2», max_integers]
+  simp [Load.term, Load.excessLoad, Elixir.ExVrp.Reference.LoadSegment.«excess_load/2»]
 
 theorem merge_assoc (a b c : Load) : (a.merge b).merge c = a.merge (b.merge c) := by
   simp only [Load.merge, Load.mk.injEq]

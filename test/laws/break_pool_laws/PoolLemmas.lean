@@ -79,19 +79,9 @@ theorem append_list (xs : List Term) (tail : Term) :
   induction xs <;> simp_all [Erlang.erlang.«++/2», prepend]
 
 /-- A term whose length returns is a proper list of that length. -/
-theorem length_list : ∀ (t v : Term), Erlang.erlang.«length/1» t = .ok v →
-    ∃ xs : List Term, t = Term.list xs ∧ v = .integer xs.length
-  | .nil, v, h => ⟨[], rfl, by simp_all [Erlang.erlang.«length/1»]⟩
-  | .cons x tail, v, h => by
-    cases hl : Erlang.erlang.«length/1» tail with
-    | error e => simp [Erlang.erlang.«length/1», hl] at h
-    | ok w =>
-      obtain ⟨xs, rfl, rfl⟩ := length_list tail w hl
-      simp [Erlang.erlang.«length/1», hl] at h
-      exact ⟨x :: xs, rfl, by simp [← h]⟩
-  | .integer _, v, h | .float _, v, h | .atom _, v, h | .reference _, v, h
-  | .function .., v, h | .pid _, v, h | .tuple _, v, h | .map _, v, h
-  | .bitstring .., v, h => by simp [Erlang.erlang.«length/1»] at h
+theorem length_list (t v : Term) (h : Erlang.erlang.«length/1» t = .ok v) :
+    ∃ xs : List Term, t = Term.list xs ∧ v = .integer xs.length :=
+  Erlang.erlang.«length/1_eq_ok».mp h
 
 theorem prepend_replicate_cons (e acc : Term) (n : Nat) :
     prepend (List.replicate n e) (.cons e acc) = .cons e (prepend (List.replicate n e) acc) := by

@@ -39,24 +39,6 @@ theorem duplicate2 (e : Term) (n : Nat) :
     Elixir.List.«duplicate/2» e (.integer n) = .ok (Term.list (List.replicate n e)) := by
   simp [Elixir.List.«duplicate/2», Lynx.Except.guard, Lynx.Except.tryWith, duplicate3]
 
-theorem length_eq : ∀ xs : List Term, Erlang.erlang.«length/1» (Term.list xs) = .ok (.integer xs.length)
-  | [] => rfl
-  | x :: xs => by simp [Erlang.erlang.«length/1», length_eq xs]
-
-/-- A term whose length returns is a proper list of that length. -/
-theorem length_list : ∀ (t v : Term), Erlang.erlang.«length/1» t = .ok v →
-    ∃ xs : List Term, t = Term.list xs ∧ v = .integer xs.length
-  | .nil, v, h => ⟨[], rfl, by simp_all [Erlang.erlang.«length/1»]⟩
-  | .cons x tail, v, h => by
-    cases hl : Erlang.erlang.«length/1» tail with
-    | error e => simp [Erlang.erlang.«length/1», hl] at h
-    | ok w =>
-      obtain ⟨xs, rfl, rfl⟩ := length_list tail w hl
-      simp [Erlang.erlang.«length/1», hl] at h
-      exact ⟨x :: xs, rfl, by simp [← h]⟩
-  | .integer _, v, h | .float _, v, h | .atom _, v, h | .reference _, v, h
-  | .function .., v, h | .pid _, v, h | .tuple _, v, h | .map _, v, h
-  | .bitstring .., v, h => by simp [Erlang.erlang.«length/1»] at h
 
 theorem do_replace_at (value : Term) : ∀ (xs : List Term) (i : Nat), i < xs.length →
     Elixir.List.«do_replace_at/3» (Term.list xs) (.integer i) value = .ok (Term.list (xs.set i value))

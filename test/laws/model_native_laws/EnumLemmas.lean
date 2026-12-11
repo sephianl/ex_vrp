@@ -10,23 +10,10 @@ namespace Elixir.ExVrp.ModelNativeLawsTest
 open Lynx
 
 /-- `length/1` returns an integer, and only for a list. -/
-theorem length_ok : (list length : Term) → Erlang.erlang.«length/1» list = .ok length →
-    (∃ count : Int, length = .integer count) ∧ Erlang.erlang.«is_list/1» list = .ok Term.true
-  | .nil, _, returned => by
-    simp [Erlang.erlang.«length/1»] at returned
-    exact ⟨⟨0, returned.symm⟩, rfl⟩
-  | .cons _ tail, _, returned => by
-    unfold Erlang.erlang.«length/1» at returned
-    cases counted : Erlang.erlang.«length/1» tail with
-    | error _ => simp [counted] at returned
-    | ok rest =>
-      obtain ⟨⟨count, rfl⟩, _⟩ := length_ok tail rest counted
-      simp [counted] at returned
-      exact ⟨⟨_, returned.symm⟩, rfl⟩
-  | .integer _, _, returned | .float _, _, returned | .atom _, _, returned | .reference _, _, returned
-  | .function .., _, returned | .pid _, _, returned | .tuple _, _, returned | .map _, _, returned
-  | .bitstring .., _, returned => by
-    simp [Erlang.erlang.«length/1»] at returned
+theorem length_ok (list length : Term) (returned : Erlang.erlang.«length/1» list = .ok length) :
+    (∃ count : Int, length = .integer count) ∧ Erlang.erlang.«is_list/1» list = .ok Term.true := by
+  obtain ⟨elements, rfl, rfl⟩ := Erlang.erlang.«length/1_eq_ok».mp returned
+  exact ⟨⟨_, rfl⟩, by cases elements <;> rfl⟩
 
 /-- Every element of a proper list satisfies `p`. -/
 def AllElems (p : Term → Prop) : Term → Prop

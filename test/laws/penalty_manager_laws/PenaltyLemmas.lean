@@ -125,9 +125,6 @@ theorem clip_within (x mn mx : Term) (h : Erlang.erlang.«=</2» mn mx = .ok (.a
         by simp [Erlang.erlang.«=</2»], by simp [Erlang.erlang.«=</2», le]⟩
     · exact absurd h' le
 
-theorem length_eq : ∀ xs : List Term, Erlang.erlang.«length/1» (Term.list xs) = .ok (.integer xs.length)
-  | [] => rfl
-  | x :: xs => by simp [Erlang.erlang.«length/1», length_eq xs]
 
 /-- Whether no solution was feasible decides the catch-up branch the same way in the code and the law. -/
 theorem catchup_false (n : Int) (target tolerance : Term)
