@@ -96,6 +96,7 @@ defmodule ExVrp.Model do
   alias ExVrp.ClientGroup
   alias ExVrp.Depot
   alias ExVrp.ExtendedDrive
+  alias ExVrp.Magnitudes
   alias ExVrp.Matrix
   alias ExVrp.Rests
   alias ExVrp.SameVehicleGroup
@@ -692,7 +693,9 @@ defmodule ExVrp.Model do
   Validates the model and returns any errors.
 
   Returns `:ok` if valid, `{:error, reasons}` otherwise. The solver trusts every index in an
-  accepted model, so each one must be an integer within the list it points into.
+  accepted model, so each one must be an integer within the list it points into. It also trusts
+  its arithmetic not to overflow, so the numbers must stay within the bounds of
+  `ExVrp.Magnitudes`.
   """
   @spec validate(t()) :: :ok | {:error, [String.t()]}
   def validate(%__MODULE__{} = model), do: model |> non_list_fields() |> validate_fields(model)
@@ -737,6 +740,7 @@ defmodule ExVrp.Model do
     |> validate_penalties(model)
     |> validate_vehicle_locks(model)
     |> validate_forbidden(model)
+    |> Magnitudes.validate(model)
   end
 
   defp validate_has_depots(errors, %{depots: []}) do

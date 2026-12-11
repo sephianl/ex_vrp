@@ -5,7 +5,8 @@ defmodule ExVrp.Matrix do
   order.
 
   The solver copies a binary in without walking it, so it is the form for large matrices, and
-  nothing here reads more than one row's worth of it.
+  nothing here reads more than one row's worth of it into Elixir terms: `max_cell/1` scans it in
+  the NIF.
   """
 
   @type t :: [[integer()]] | binary()
@@ -55,6 +56,14 @@ defmodule ExVrp.Matrix do
     matrix
     |> Enum.with_index()
     |> Enum.all?(fn {row, index} -> row_at(row, index) == 0 end)
+  end
+
+  @doc "The largest integer cell, or 0 for a matrix without one."
+  @spec max_cell(t()) :: integer()
+  def max_cell(matrix) when is_binary(matrix), do: ExVrp.Native.matrix_binary_max_nif(matrix)
+
+  def max_cell(matrix) when is_list(matrix) do
+    for row <- matrix, cell <- row_to_list(row), is_integer(cell), reduce: 0, do: (largest -> max(largest, cell))
   end
 
   @doc "The row's cell at `index`, 0-based."

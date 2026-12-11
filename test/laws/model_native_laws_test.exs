@@ -21,8 +21,10 @@ defmodule ExVrp.ModelNativeLawsTest do
   their clients, and only appends clients, so what holds for the validated model holds for the
   native one; `ExVrp.MatrixLawsTest` proves the padding keeps the matrices square.
 
-  The cutoffs are error formatting, which `validate/1` reaches only to report an error, and
-  `Enumerable` for enumerables other than lists, maps, streams and ranges. The checks that
+  The cutoffs are error formatting, which `validate/1` reaches only to report an error,
+  `Enumerable` for enumerables other than lists, maps, streams and ranges, and the NIF that
+  scans a binary matrix for `ExVrp.Magnitudes`, whose check the laws only need to return the
+  errors it is handed. The checks that
   report an error interpolate the offending value, so on an input the laws cover every check
   returns without one. The lemmas are in `model_native_laws/`.
   """
@@ -48,6 +50,7 @@ defmodule ExVrp.ModelNativeLawsTest do
     cutoff(&Enum.EmptyError.exception/1)
     cutoff(&ArgumentError.exception/1)
     cutoff(&IO.warn/1)
+    cutoff(&ExVrp.Native.matrix_binary_max_nif/1)
     termination_suffix(&:lists.seq_loop/4, ~LEAN"partial_fixpoint")
     termination_suffix(&Enum.take_every_list/3, ~LEAN"partial_fixpoint")
     termination_suffix(&Range.size/1, ~LEAN"partial_fixpoint")

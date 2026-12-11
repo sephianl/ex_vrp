@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.24.0
+
+### Changed
+
+- **`Model.validate/1` refuses numbers large enough to overflow the solver's arithmetic
+  (ZELO-4894).** The release NIF checks no `int64_t` operation, so a sum or product past
+  `INT64_MAX` wrapped around without a word: a time warp just past it came out as a handful of
+  seconds. `ExVrp.Magnitudes` now bounds every finite number at 2^44, PyVRP's `MAX_VALUE`, and
+  each unit cost times the largest distance or time it multiplies times the number of stops at
+  2^60. `:infinity` and `INT64_MAX` still mean no limit. Production data sits about a thousand
+  times below the first bound and 2^17 times below the second; a model that breaks either now
+  gets `{:error, reasons}` instead of a solve on wrapped numbers. A binary matrix's largest cell
+  is read in the NIF (`Matrix.max_cell/1`), so the check costs well under a millisecond per
+  matrix at Zelo's sizes.
+
 ## 0.23.1
 
 ### Fixed

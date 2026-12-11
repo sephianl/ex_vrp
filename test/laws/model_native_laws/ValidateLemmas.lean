@@ -10,6 +10,17 @@ namespace Elixir.ExVrp.ModelNativeLawsTest
 
 open Lynx
 
+/-- `Magnitudes.validate/2` finds no error only when it was handed none: with errors in hand it
+returns them as they are, without reading the model. -/
+theorem magnitudes_keeps {d : Dispatcher} {errors model : Term}
+    (bounded : Elixir.ExVrp.Magnitudes.«validate/2» d errors model = .ok .nil) : errors = .nil := by
+  cases errors with
+  | nil => rfl
+  | _ =>
+    unfold Elixir.ExVrp.Magnitudes.«validate/2» at bounded
+    simp only [] at bounded
+    (repeat' split at bounded) <;> simp_all
+
 /-- What `validate/1` accepting a model says about its last checks: each returned, and the last
 one found no error. -/
 theorem validate_tail {d : Dispatcher} {model v : Term}
@@ -41,9 +52,11 @@ theorem validate_tail {d : Dispatcher} {model v : Term}
       obtain ⟨e25, same_vehicle, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
       obtain ⟨e26, shipped, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
       obtain ⟨e27, penalised, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-      obtain ⟨e28, locked, forbidden⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+      obtain ⟨e28, locked, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+      obtain ⟨e29, forbidden, bounded⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
       by_cases empty : errors = .nil
       · subst empty
+        obtain rfl := magnitudes_keeps bounded
         exact ⟨_, _, _, _, _, _, _, grouped, members, same_vehicle, shipped, penalised, locked, forbidden⟩
       · exfalso
         unfold Elixir.ExVrp.Model.«validation_result/1» at finished

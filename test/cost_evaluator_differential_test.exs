@@ -7,8 +7,8 @@ defmodule ExVrp.CostEvaluatorDifferentialTest do
   penalty saturates.
 
   Each penalty is a double cast back to `int64_t`; before it saturated, a product past
-  `INT64_MAX` wrapped around and a hugely infeasible route scored as the cheapest there is
-  (ZELO-4906). The last test holds the cap to that case.
+  `INT64_MAX` wrapped around and a hugely infeasible route scored as the cheapest there is.
+  The last test holds the cap to that case.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -70,10 +70,12 @@ defmodule ExVrp.CostEvaluatorDifferentialTest do
   end
 
   test "a load penalty past INT64_MAX saturates instead of wrapping to the cheapest cost" do
-    excess = 100_000_000_000_000
+    excess = ExVrp.Magnitudes.max_value()
+    weight = 1_000_000.0
 
-    assert CostEvaluator.penalty(excess, 100_000.0) == CostEvaluator.max_penalty()
-    assert penalised(route(excess, 0), 100_000.0, 0.0) == CostEvaluator.max_penalty()
-    assert penalised(route(excess, 0), 100_000.0, 0.0) > penalised(route(1_000, 0), 100_000.0, 0.0)
+    assert excess * weight > 9_223_372_036_854_775_807
+    assert CostEvaluator.penalty(excess, weight) == CostEvaluator.max_penalty()
+    assert penalised(route(excess, 0), weight, 0.0) == CostEvaluator.max_penalty()
+    assert penalised(route(excess, 0), weight, 0.0) > penalised(route(1_000, 0), weight, 0.0)
   end
 end
