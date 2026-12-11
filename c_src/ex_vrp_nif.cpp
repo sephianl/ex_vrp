@@ -2577,7 +2577,7 @@ using DutyLimitFields = std::tuple<int64_t, int64_t, int64_t, int64_t, int64_t>;
 struct DutyLeaf
 {
     DutySegment segment;
-    bool located;
+    bool located = false;
 };
 
 DutyLeaf dutyLeaf(DutyToken const &token)
@@ -2604,6 +2604,19 @@ struct DutyFold
 
 struct DutyTree
 {
+    DutyTree(std::vector<DutyLeaf> const &leaves,
+             std::vector<size_t> const &visitIndex,
+             std::vector<int64_t> const &travel,
+             std::vector<int64_t> const &splits,
+             DutyLimits limits)
+        : leaves(leaves),
+          visitIndex(visitIndex),
+          travel(travel),
+          splits(splits),
+          limits(limits)
+    {
+    }
+
     std::vector<DutyLeaf> const &leaves;
     std::vector<size_t> const &visitIndex;
     std::vector<int64_t> const &travel;
