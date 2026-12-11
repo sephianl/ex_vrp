@@ -42,7 +42,7 @@ defmodule ExVrp.RingBufferLawsTest do
       cases maxlen <;> simp [«a_new_buffer_is_empty:requires/1», Erlang.erlang.«is_integer/1»] at requires
       rename_i m
       obtain ⟨n, rfl⟩ := Int.eq_ofNat_of_zero_le (Int.le_of_lt requires)
-      have hl := length_eq (List.replicate n (.atom "nil"))
+      have hl := Erlang.erlang.«length/1_list» (List.replicate n (.atom "nil"))
       simp only [List.length_replicate] at hl
       have hn : 0 < n := by omega
       simp [«a_new_buffer_is_empty:ensures/1», Elixir.ExVrp.RingBuffer.«new/1», Elixir.ExVrp.RingBuffer.«length/1»,
@@ -65,7 +65,7 @@ defmodule ExVrp.RingBufferLawsTest do
       rename_i m
       cases hl : Erlang.erlang.«length/1» buffer <;> simp [hl] at requires
       rename_i len
-      obtain ⟨xs, rfl, rfl⟩ := length_list _ _ hl
+      obtain ⟨xs, rfl, rfl⟩ := Erlang.erlang.«length/1_eq_ok».mp hl
       cases head <;> simp [Erlang.erlang.«is_integer/1»] at requires
       rename_i h
       cases size <;> simp [Erlang.erlang.«is_integer/1»] at requires
@@ -73,7 +73,7 @@ defmodule ExVrp.RingBufferLawsTest do
       obtain ⟨⟨⟨⟨⟨hm, hlen⟩, h0⟩, hh⟩, s0⟩, sm⟩ := requires
       obtain ⟨hn, rfl⟩ := Int.eq_ofNat_of_zero_le h0
       have replaced := do_replace_at value xs hn (by omega)
-      have hl' := length_eq (xs.set hn value)
+      have hl' := Erlang.erlang.«length/1_list» (xs.set hn value)
       simp only [List.length_set] at hl'
       have nonzero : m ≠ 0 := by omega
       have notNeg : ¬ ((hn : Int) < 0) := by omega

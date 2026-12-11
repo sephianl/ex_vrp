@@ -42,18 +42,6 @@ def Dur.merge (edge : Int) (a b : Dur) : Dur :=
     max a.releaseTime b.releaseTime, a.cumDuration + b.cumDuration, a.cumTimeWarp + b.cumTimeWarp,
     a.prevEndLate, a.drive + b.drive + edge⟩
 
-theorem max_integers (x y : Int) :
-    Erlang.erlang.«max/2» (.integer x) (.integer y) = .ok (.integer (max x y)) := by
-  by_cases le : y ≤ x
-  · simp [Erlang.erlang.«max/2», Int.isGE_compare, le, Int.max_eq_left le]
-  · simp [Erlang.erlang.«max/2», Int.isGE_compare, le, Int.max_eq_right (by omega : x ≤ y)]
-
-theorem min_integers (x y : Int) :
-    Erlang.erlang.«min/2» (.integer x) (.integer y) = .ok (.integer (min x y)) := by
-  by_cases le : x ≤ y
-  · simp [Erlang.erlang.«min/2», Int.isLE_compare, le, Int.min_eq_left le]
-  · simp [Erlang.erlang.«min/2», Int.isLE_compare, le, Int.min_eq_right (by omega : y ≤ x)]
-
 theorem excess_integers (x y : Int) :
     Elixir.ExVrp.Reference.DurationSegment.«excess/2» (.integer x) (.integer y) =
       .ok (.integer (if x > y then x - y else 0)) := by
@@ -106,7 +94,7 @@ theorem merge_term (edge : Int) (a b : Dur) :
     Elixir.ExVrp.Reference.DurationSegment.«merge/3» (.integer edge) a.term b.term =
       .ok (Dur.merge edge a b).term := by
   simp [Dur.term, Dur.merge, Dur.arrival, Elixir.ExVrp.Reference.DurationSegment.«merge/3», excess_integers,
-    shifted_integers, max_integers, min_integers]
+    shifted_integers]
 
 def Dur.startEarlyAt (s : Dur) : Int := max s.startEarly s.releaseTime
 
@@ -124,7 +112,7 @@ theorem time_warp_term (s : Dur) (maxDuration : Int) :
       .ok (.integer (s.timeWarp' maxDuration)) := by
   simp [Dur.term, Dur.timeWarp', Dur.total, Dur.startEarlyAt, Elixir.ExVrp.Reference.DurationSegment.«time_warp/2»,
     Elixir.ExVrp.Reference.DurationSegment.«duration/1», Elixir.ExVrp.Reference.DurationSegment.«start_early/1»,
-    excess_integers, max_integers]
+    excess_integers]
 
 theorem warps_forward_term (s : Dur) :
     «warps_forward?/1» s.term = Lynx.Except.andAlso (.ok (if 0 ≤ s.timeWarp then .atom "true" else .atom "false"))

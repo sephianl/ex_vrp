@@ -67,7 +67,7 @@ defmodule ExVrp.PenaltyManagerLawsTest do
       refine ⟨1, fun depth deep => ?_⟩
       obtain ⟨d, rfl⟩ : ∃ d, depth = d + 1 := ⟨depth - 1, by omega⟩
       simp only [count_helper] at catchup
-      simp only [«share/1», count_helper, length_eq] at few
+      simp only [«share/1», count_helper, Erlang.erlang.«length/1_list»] at few
       have catchup := catchup_false _ _ _ catchup
       simp only [List.length_map, List.length_cons, ok_bind] at few
       obtain ⟨s, hs, few⟩ := bind_ok few
@@ -78,7 +78,7 @@ defmodule ExVrp.PenaltyManagerLawsTest do
         Elixir.ExVrp.PenaltyManager.«updated_penalty/3»]
       have hl : Erlang.erlang.«length/1» (Lynx.Term.list (bool b :: List.map bool bs)) =
           .ok (.integer (↑bs.length + 1)) := by
-        simpa using length_eq (bool b :: List.map bool bs)
+        simpa using Erlang.erlang.«length/1_list» (bool b :: List.map bool bs)
       have gt : countTrue (b :: bs) = 0 → Erlang.erlang.«>/2» target tolerance = .ok (.atom "false") := catchup
       by_cases zero : countTrue (b :: bs) = 0
       · have gt := gt zero
@@ -116,14 +116,14 @@ defmodule ExVrp.PenaltyManagerLawsTest do
         obtain ⟨d, rfl⟩ : ∃ d, depth = d + 1 := ⟨depth - 1, by omega⟩
         simp only [count_helper, ok_bind] at none
         have zero : countTrue (b :: bs) = 0 := by simpa using none
-        simp only [«share/1», count_helper, length_eq, List.length_map, List.length_cons, ok_bind] at rate
+        simp only [«share/1», count_helper, Erlang.erlang.«length/1_list», List.length_map, List.length_cons, ok_bind] at rate
         obtain ⟨s, hs, -⟩ := bind_ok rate
         push_cast at hs
         obtain ⟨p4, hp4, product⟩ := bind_ok product
         obtain ⟨v, hv, -⟩ := bind_ok product
         have hl : Erlang.erlang.«length/1» (Lynx.Term.list (bool b :: List.map bool bs)) =
             .ok (.integer (↑bs.length + 1)) := by
-          simpa using length_eq (bool b :: List.map bool bs)
+          simpa using Erlang.erlang.«length/1_list» (bool b :: List.map bool bs)
         simp only [Lynx.apply, «none_feasible_multiplies_by_the_fourth_power:ensures/8», «params/6»,
           Elixir.ExVrp.PenaltyManager.«updated_penalty/3»]
         simp only [zero] at hs
@@ -159,7 +159,7 @@ defmodule ExVrp.PenaltyManagerLawsTest do
         simp only [count_helper] at catchup
         have gt : countTrue (b :: bs) = 0 → Erlang.erlang.«>/2» target tolerance = .ok (.atom "false") :=
           catchup_false _ _ _ catchup
-        simp only [«share/1», count_helper, length_eq, List.length_map, List.length_cons, ok_bind] at notFew many
+        simp only [«share/1», count_helper, Erlang.erlang.«length/1_list», List.length_map, List.length_cons, ok_bind] at notFew many
         obtain ⟨s, hs, notFew⟩ := bind_ok notFew
         obtain ⟨m, hm, notFew⟩ := bind_ok notFew
         have hr := lt_false_of_ge notFew
@@ -171,7 +171,7 @@ defmodule ExVrp.PenaltyManagerLawsTest do
         push_cast at hs
         have hl : Erlang.erlang.«length/1» (Lynx.Term.list (bool b :: List.map bool bs)) =
             .ok (.integer (↑bs.length + 1)) := by
-          simpa using length_eq (bool b :: List.map bool bs)
+          simpa using Erlang.erlang.«length/1_list» (bool b :: List.map bool bs)
         simp only [Lynx.apply, «too_many_feasible_multiplies_by_the_decrease:ensures/8», «params/6»,
           Elixir.ExVrp.PenaltyManager.«updated_penalty/3»]
         by_cases zero : countTrue (b :: bs) = 0
@@ -202,7 +202,7 @@ defmodule ExVrp.PenaltyManagerLawsTest do
       simp only [count_helper] at catchup
       have gt : countTrue (b :: bs) = 0 → Erlang.erlang.«>/2» target tolerance = .ok (.atom "false") :=
         catchup_false _ _ _ catchup
-      simp only [«share/1», count_helper, length_eq, List.length_map, List.length_cons, ok_bind] at notFew notMany
+      simp only [«share/1», count_helper, Erlang.erlang.«length/1_list», List.length_map, List.length_cons, ok_bind] at notFew notMany
       obtain ⟨s, hs, notFew⟩ := bind_ok notFew
       obtain ⟨m, hm, notFew⟩ := bind_ok notFew
       have hr := lt_false_of_ge notFew
@@ -214,7 +214,7 @@ defmodule ExVrp.PenaltyManagerLawsTest do
       push_cast at hs
       have hl : Erlang.erlang.«length/1» (Lynx.Term.list (bool b :: List.map bool bs)) =
           .ok (.integer (↑bs.length + 1)) := by
-        simpa using length_eq (bool b :: List.map bool bs)
+        simpa using Erlang.erlang.«length/1_list» (bool b :: List.map bool bs)
       simp only [Lynx.apply, «within_tolerance_keeps_the_penalty:ensures/8», «params/6»,
         Elixir.ExVrp.PenaltyManager.«updated_penalty/3»]
       by_cases zero : countTrue (b :: bs) = 0

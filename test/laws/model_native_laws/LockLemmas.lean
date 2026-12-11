@@ -11,29 +11,19 @@ namespace Elixir.ExVrp.ModelNativeLawsTest
 
 open Lynx
 
-theorem getMapKeys_lookups (entries : List (Term × Term)) (keys : List Term) :
-    Term.getMapKeys keys (.map entries) = (keys.mapM (Term.mapLookup entries)).getD [] := rfl
-
 theorem getMapKeys_four {entries : List (Term × Term)} {a b c d w x y z : Term}
     (hw : Term.mapLookup entries a = some w) (hx : Term.mapLookup entries b = some x)
     (hy : Term.mapLookup entries c = some y) (hz : Term.mapLookup entries d = some z) :
     Term.getMapKeys [a, b, c, d] (.map entries) = [w, x, y, z] := by
-  simp [getMapKeys_lookups, hw, hx, hy, hz]
+  simp [Term.getMapKeys_map, hw, hx, hy, hz]
 
 /-- A term whose three keys a pattern finds is a map holding each of them. -/
 theorem getMapKeys_three_found {term a b c x y z : Term}
     (found : Term.getMapKeys [a, b, c] term = [x, y, z]) :
     ∃ entries, term = .map entries ∧ Term.mapLookup entries a = some x ∧
       Term.mapLookup entries b = some y ∧ Term.mapLookup entries c = some z := by
-  cases term with
-  | map entries =>
-    refine ⟨entries, rfl, ?_⟩
-    rw [getMapKeys_lookups] at found
-    simp only [List.mapM_cons, List.mapM_nil] at found
-    cases ha : Term.mapLookup entries a <;> cases hb : Term.mapLookup entries b <;>
-      cases hc : Term.mapLookup entries c <;> simp [ha, hb, hc] at found ⊢
-    exact found
-  | _ => simp [Term.getMapKeys] at found
+  obtain ⟨entries, rfl, _, lookups⟩ := Term.getMapKeys_eq_cons found
+  exact ⟨entries, rfl, lookups (a, x) (by simp), lookups (b, y) (by simp), lookups (c, z) (by simp)⟩
 
 theorem append_nil {left right : Term} (appended : Erlang.erlang.«++/2» left right = .ok .nil) :
     left = .nil ∧ right = .nil := by

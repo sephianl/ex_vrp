@@ -141,20 +141,13 @@ theorem forbidden_keeps {d : Dispatcher} {errors model result : Term}
 theorem getMapKeys_two {entries : List (Term × Term)} {first second x y : Term}
     (hx : Term.mapLookup entries first = some x) (hy : Term.mapLookup entries second = some y) :
     Term.getMapKeys [first, second] (.map entries) = [x, y] := by
-  simp [Term.mapLookup] at hx hy
-  obtain ⟨_, hx⟩ := hx
-  obtain ⟨_, hy⟩ := hy
-  simp [Term.getMapKeys, hx, hy]
+  simp [Term.getMapKeys_map, hx, hy]
 
 theorem getMapKeys_three {entries : List (Term × Term)} {first second third x y z : Term}
     (hx : Term.mapLookup entries first = some x) (hy : Term.mapLookup entries second = some y)
     (hz : Term.mapLookup entries third = some z) :
     Term.getMapKeys [first, second, third] (.map entries) = [x, y, z] := by
-  simp [Term.mapLookup] at hx hy hz
-  obtain ⟨_, hx⟩ := hx
-  obtain ⟨_, hy⟩ := hy
-  obtain ⟨_, hz⟩ := hz
-  simp [Term.getMapKeys, hx, hy, hz]
+  simp [Term.getMapKeys_map, hx, hy, hz]
 
 theorem per_profile_count_list {dispatcher : Dispatcher} {errors list model name counted : Term}
     (counted_ok : Elixir.ExVrp.Model.«validate_per_profile_count/4» dispatcher errors list model name = .ok counted) :

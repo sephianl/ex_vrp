@@ -57,12 +57,8 @@ theorem map_nil {dispatcher : Dispatcher} {list function : Term}
 theorem getMapKeys_one_found {term key value : Term}
     (found : Term.getMapKeys [key] term = [value]) :
     ∃ entries, term = .map entries ∧ Term.mapLookup entries key = some value := by
-  cases term with
-  | map entries =>
-    rw [Term.getMapKeys_single] at found
-    cases looked : Term.mapLookup entries key <;> simp [looked] at found
-    exact ⟨entries, rfl, by simp_all⟩
-  | _ => simp [Term.getMapKeys] at found
+  obtain ⟨entries, rfl, _, lookups⟩ := Term.getMapKeys_eq_cons found
+  exact ⟨entries, rfl, lookups (key, value) (by simp)⟩
 
 /-- The vehicle types that a `Enum.with_index/1 |> Enum.reject/2 |> Enum.map/2` check, which
 reports any it keeps, finds no fault in: each is accepted by the check. -/
