@@ -109,7 +109,7 @@ defmodule ExVrp.MixProject do
       # Testing
       {:stream_data, "~> 1.0", only: [:test, :dev]},
       {:excoveralls, "~> 0.18", only: :test},
-      {:lynx, github: "josevalim/lynx", ref: "035cfe84d5bdd35ef115420f2d1d12138efb25d2", only: :test},
+      {:lynx, github: "josevalim/lynx", ref: "728a73d93e2040b35ff0bb0780141ff267748c45", only: :test},
 
       # Benchmarking
       {:benchee, "~> 1.3", only: [:dev, :test]},
