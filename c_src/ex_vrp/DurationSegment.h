@@ -220,10 +220,14 @@ DurationSegment::merge([[maybe_unused]] Duration const edgeDuration,
                               ? second.startEarly_ - atSecond - first.startLate_
                               : 0;
 
-    auto const secondLate  // new startLate for the second segment
+    // New startLate for the second segment. Where shifting it back by a
+    // negative atSecond would pass INT_MAX, it saturates at INT_MAX. Keeping
+    // the unshifted startLate there instead made the result depend on how a
+    // chain of merges is grouped.
+    auto const secondLate
         = atSecond > second.startLate_ - std::numeric_limits<Duration>::max()
               ? second.startLate_ - atSecond
-              : second.startLate_;
+              : std::numeric_limits<Duration>::max();
 
     return {first.duration_ + second.duration_ + edgeDuration + diffWait,
             first.timeWarp_ + second.timeWarp_ + diffTw,

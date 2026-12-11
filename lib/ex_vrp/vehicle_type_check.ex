@@ -24,6 +24,11 @@ defmodule ExVrp.VehicleTypeCheck do
   def positive_or_infinity?(:infinity), do: true
   def positive_or_infinity?(limit), do: is_integer(limit) and limit > 0
 
+  @doc "Whether `horizon` is a non-negative integer or `:infinity`."
+  @spec non_negative_or_infinity?(term()) :: boolean()
+  def non_negative_or_infinity?(:infinity), do: true
+  def non_negative_or_infinity?(horizon), do: non_negative_integer?(horizon)
+
   @doc "Whether `value` is a non-negative integer: a duration or a carry."
   @spec non_negative_integer?(term()) :: boolean()
   def non_negative_integer?(value), do: is_integer(value) and value >= 0

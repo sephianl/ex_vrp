@@ -135,6 +135,21 @@ defmodule ExVrp.Model do
             forbidden: [],
             vehicle_locks: []
 
+  @list_fields [
+    :clients,
+    :depots,
+    :vehicle_types,
+    :client_groups,
+    :same_vehicle_groups,
+    :shipments,
+    :distance_matrices,
+    :duration_matrices,
+    :profiles,
+    :penalties,
+    :forbidden,
+    :vehicle_locks
+  ]
+
   @doc """
   Creates a new empty model.
   """
@@ -681,44 +696,52 @@ defmodule ExVrp.Model do
   @doc """
   Validates the model and returns any errors.
 
-  Returns `:ok` if valid, `{:error, reasons}` otherwise.
+  Returns `:ok` if valid, `{:error, reasons}` otherwise. The solver trusts every index in an
+  accepted model, so each one must be an integer within the list it points into.
   """
   @spec validate(t()) :: :ok | {:error, [String.t()]}
-  def validate(%__MODULE__{} = model) do
-    errors =
-      []
-      |> validate_has_depots(model)
-      |> validate_has_vehicle_types(model)
-      |> validate_has_distance_matrix(model)
-      |> validate_duration_matrix_count(model)
-      |> validate_capacity_dimensions(model)
-      |> validate_client_time_windows(model)
-      |> validate_client_service_duration(model)
-      |> validate_client_demands(model)
-      |> validate_client_release_times(model)
-      |> validate_depot_time_windows(model)
-      |> validate_vehicle_num_available(model)
-      |> validate_vehicle_capacity(model)
-      |> validate_vehicle_depot_indices(model)
-      |> validate_vehicle_reload_depots(model)
-      |> validate_vehicle_forbidden_windows(model)
-      |> Breaks.validate(model)
-      |> Rests.validate(model)
-      |> ExtendedDrive.validate(model)
-      |> validate_matrix_dimensions(model)
-      |> validate_matrix_diagonals(model)
-      |> validate_profiles(model)
-      |> validate_client_groups(model)
-      |> validate_same_vehicle_groups(model)
-      |> Shipment.validate(model)
-      |> validate_penalties(model)
-      |> validate_vehicle_locks(model)
-      |> validate_forbidden(model)
+  def validate(%__MODULE__{} = model), do: model |> non_list_fields() |> validate_fields(model)
 
-    case errors do
-      [] -> :ok
-      _errors -> {:error, errors}
-    end
+  defp non_list_fields(model), do: Enum.reject(@list_fields, &is_list(Map.fetch!(model, &1)))
+
+  defp validate_fields([], model), do: model |> content_errors() |> validation_result()
+
+  defp validate_fields(fields, _model), do: {:error, ["Model fields #{inspect(fields)} must be lists"]}
+
+  defp validation_result([]), do: :ok
+  defp validation_result(errors), do: {:error, errors}
+
+  defp content_errors(model) do
+    []
+    |> validate_has_depots(model)
+    |> validate_has_vehicle_types(model)
+    |> validate_has_distance_matrix(model)
+    |> validate_duration_matrix_count(model)
+    |> validate_capacity_dimensions(model)
+    |> validate_client_time_windows(model)
+    |> validate_client_service_duration(model)
+    |> validate_client_demands(model)
+    |> validate_client_release_times(model)
+    |> validate_depot_time_windows(model)
+    |> validate_vehicle_num_available(model)
+    |> validate_vehicle_capacity(model)
+    |> validate_vehicle_depot_indices(model)
+    |> validate_vehicle_reload_depots(model)
+    |> validate_vehicle_profiles(model)
+    |> validate_vehicle_forbidden_windows(model)
+    |> Breaks.validate(model)
+    |> Rests.validate(model)
+    |> ExtendedDrive.validate(model)
+    |> validate_matrix_dimensions(model)
+    |> validate_matrix_diagonals(model)
+    |> validate_profiles(model)
+    |> validate_client_groups(model)
+    |> validate_client_group_membership(model)
+    |> validate_same_vehicle_groups(model)
+    |> Shipment.validate(model)
+    |> validate_penalties(model)
+    |> validate_vehicle_locks(model)
+    |> validate_forbidden(model)
   end
 
   defp validate_has_depots(errors, %{depots: []}) do
@@ -866,8 +889,8 @@ defmodule ExVrp.Model do
     invalid =
       vehicle_types
       |> Enum.with_index()
-      |> Enum.filter(fn {vt, _idx} ->
-        vt.start_depot >= num_depots or vt.end_depot >= num_depots
+      |> Enum.reject(fn {vt, _idx} ->
+        index?(vt.start_depot, 0, num_depots) and index?(vt.end_depot, 0, num_depots)
       end)
       |> Enum.map(fn {_vt, i} -> i end)
 
@@ -883,14 +906,31 @@ defmodule ExVrp.Model do
     invalid =
       vehicle_types
       |> Enum.with_index()
-      |> Enum.filter(fn {vt, _idx} ->
-        Enum.any?(vt.reload_depots, &(&1 >= num_depots))
+      |> Enum.reject(fn {vt, _idx} ->
+        is_list(vt.reload_depots) and Enum.all?(vt.reload_depots, &index?(&1, 0, num_depots))
       end)
       |> Enum.map(fn {_vt, i} -> i end)
 
     case invalid do
       [] -> errors
       _indices -> ["Vehicle type has invalid reload depot index at indices #{inspect(invalid)}" | errors]
+    end
+  end
+
+  defp validate_vehicle_profiles(errors, %{distance_matrices: []}), do: errors
+
+  defp validate_vehicle_profiles(errors, %{vehicle_types: vehicle_types} = model) do
+    num_profiles = num_profiles(model)
+
+    invalid =
+      vehicle_types
+      |> Enum.with_index()
+      |> Enum.reject(fn {vt, _idx} -> index?(vt.profile, 0, num_profiles) end)
+      |> Enum.map(fn {_vt, i} -> i end)
+
+    case invalid do
+      [] -> errors
+      _indices -> ["Vehicle type has invalid profile index at indices #{inspect(invalid)}" | errors]
     end
   end
 
@@ -1067,13 +1107,18 @@ defmodule ExVrp.Model do
 
   defp non_neg_integer?(value), do: is_integer(value) and value >= 0
 
+  defp index?(value, first, stop), do: is_integer(value) and value >= first and value < stop
+
   defp num_profiles(%{profiles: [_first | _rest] = profiles}), do: length(profiles)
 
   defp num_profiles(%{distance_matrices: [], vehicle_types: vehicle_types}) do
-    Enum.reduce(vehicle_types, 1, &max(&1.profile + 1, &2))
+    Enum.reduce(vehicle_types, 1, &max(profiles_named(&1.profile), &2))
   end
 
   defp num_profiles(%{distance_matrices: matrices}), do: length(matrices)
+
+  defp profiles_named(profile) when is_integer(profile) and profile >= 0, do: profile + 1
+  defp profiles_named(_not_a_profile), do: 0
 
   defp validate_matrix_dimensions(errors, %{distance_matrices: [], duration_matrices: []}) do
     errors
@@ -1173,30 +1218,25 @@ defmodule ExVrp.Model do
   end
 
   defp validate_client_groups(errors, %{client_groups: groups, clients: clients, depots: depots}) do
-    num_clients = length(clients)
     num_depots = length(depots)
-
     clients_tuple = List.to_tuple(clients)
+    client_at = &client_at_location(clients_tuple, &1, num_depots)
+    client? = &index?(&1, num_depots, num_depots + tuple_size(clients_tuple))
 
     groups
     |> Stream.with_index()
     |> Enum.reduce(errors, fn {group, idx}, acc ->
       cond do
-        Enum.any?(group.clients, fn ci ->
-          ci < num_depots or ci >= num_depots + num_clients
-        end) ->
+        group.clients == [] ->
+          ["Group #{idx} is empty" | acc]
+
+        not is_list(group.clients) or not Enum.all?(group.clients, client?) ->
           ["Group #{idx} has invalid client index" | acc]
 
-        group.mutually_exclusive and
-            Enum.any?(group.clients, fn ci ->
-              client_list_idx = ci - num_depots
+        Enum.any?(group.clients, &(client_at.(&1).group != idx)) ->
+          ["Group #{idx} lists a client that is not in it" | acc]
 
-              if client_list_idx >= 0 and client_list_idx < num_clients do
-                elem(clients_tuple, client_list_idx).required
-              else
-                false
-              end
-            end) ->
+        group.mutually_exclusive and Enum.any?(group.clients, &client_at.(&1).required) ->
           ["Group #{idx}: required client in mutually exclusive group" | acc]
 
         true ->
@@ -1204,6 +1244,31 @@ defmodule ExVrp.Model do
       end
     end)
   end
+
+  defp client_at_location(clients, location, num_depots), do: elem(clients, location - num_depots)
+
+  defp validate_client_group_membership(errors, %{clients: clients, depots: depots, client_groups: groups}) do
+    groups_tuple = List.to_tuple(groups)
+
+    invalid =
+      clients
+      |> Enum.with_index(length(depots))
+      |> Enum.reject(fn {client, location} -> listed_in_its_group?(client.group, location, groups_tuple) end)
+      |> Enum.map(fn {_client, location} -> location end)
+
+    case invalid do
+      [] -> errors
+      _locations -> ["Clients at locations #{inspect(invalid)} name a group that does not list them" | errors]
+    end
+  end
+
+  defp listed_in_its_group?(nil, _location, _groups), do: true
+
+  defp listed_in_its_group?(group, location, groups),
+    do: index?(group, 0, tuple_size(groups)) and member?(elem(groups, group).clients, location)
+
+  defp member?(members, location) when is_list(members), do: location in members
+  defp member?(_not_a_list, _location), do: false
 
   defp validate_same_vehicle_groups(errors, %{same_vehicle_groups: []}) do
     errors
@@ -1220,9 +1285,7 @@ defmodule ExVrp.Model do
         group.clients == [] ->
           ["Same-vehicle group #{idx} is empty" | acc]
 
-        Enum.any?(group.clients, fn ci ->
-          ci < num_depots or ci >= num_depots + num_clients
-        end) ->
+        not Enum.all?(group.clients, &index?(&1, num_depots, num_depots + num_clients)) ->
           ["Same-vehicle group #{idx} has invalid client index" | acc]
 
         length(group.clients) != length(Enum.uniq(group.clients)) ->
