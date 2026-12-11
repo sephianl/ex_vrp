@@ -27,6 +27,11 @@ defmodule ExVrp.ModelIndexValidationTest do
       assert_error(%{model | vehicle_types: [%{vt | profile: 3}]}, "invalid profile index")
     end
 
+    test "a profile that is not an index, before any matrix is set", %{model: model, vehicle_type: vt} do
+      model = %{model | vehicle_types: [%{vt | profile: :car}], distance_matrices: [], duration_matrices: []}
+      assert_error(%{model | penalties: [[0]]}, "at least one distance matrix")
+    end
+
     test "a negative or fractional start or end depot", %{model: model, vehicle_type: vt} do
       assert_error(%{model | vehicle_types: [%{vt | start_depot: -1}]}, "invalid depot index")
       assert_error(%{model | vehicle_types: [%{vt | end_depot: -1}]}, "invalid depot index")
@@ -79,6 +84,11 @@ defmodule ExVrp.ModelIndexValidationTest do
 
     test "an empty group", %{model: model} do
       assert_error(%{model | client_groups: [%ClientGroup{clients: []}]}, "Group 0 is empty")
+    end
+
+    test "a client naming a group whose members are not a list", %{model: model, clients: [first, second]} do
+      model = %{model | client_groups: [%ClientGroup{clients: 5}], clients: [%{first | group: 0}, second]}
+      assert_error(model, "Group 0 has invalid client index")
     end
 
     test "members given as a map", %{model: model} do
