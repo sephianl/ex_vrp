@@ -19,11 +19,21 @@ defmodule ExVrp.ModelNativeLawsTest do
       (the profiles, or else one per distance matrix), for a model with distance matrices, which
       `validate/1` requires.
 
-  The property also checks, unproven, that every distance and duration matrix of an accepted
-  model is square at the number of locations (as lists, that many rows of that many cells; as a
-  binary, that many squared 8-byte cells), since the solver reads a cell for every pair of
-  locations unchecked. The matrix checks report a literal message, so a proof needs every later
-  check to keep the errors it is handed.
+  The solver also reads a cell for every pair of locations unchecked, so:
+
+    * every distance and duration matrix is square at the number of locations: as lists, that
+      many rows of that many cells (a list, or a binary of 8-byte cells); as a binary, that many
+      squared 8-byte cells;
+    * every matrix of list rows is zero on its diagonal, as `ExVrp.Matrix.row_at/2` reads it;
+    * every profile names a matrix from zero below the number of matrix pairs, and overrides no
+      row, or a location's row with distance and duration cells that are one row of the matrix and
+      zero on the diagonal;
+    * the penalties are empty, or one list per routing profile (for a model with distance
+      matrices) of one non-negative integer per location.
+
+  The matrix, diagonal and penalty checks report a literal message, so these proofs rest on every
+  later check keeping the errors it is handed (`Keeps` in `KeepsLemmas.lean`). A binary matrix's
+  diagonal is not covered: `ExVrp.Matrix.zero_diagonal?/1` takes its side from `:math.sqrt/1`.
 
   `to_native_model/1` leaves these lists as they are, merges same-vehicle groups into unions of
   their clients, and only appends clients, so what holds for the validated model holds for the
@@ -32,9 +42,8 @@ defmodule ExVrp.ModelNativeLawsTest do
   The cutoffs are error formatting, which `validate/1` reaches only to report an error,
   `Enumerable` for enumerables other than lists, maps, streams and ranges, and the NIF that
   scans a binary matrix for `ExVrp.Magnitudes`, whose check the laws only need to return the
-  errors it is handed. The checks that
-  report an error interpolate the offending value, so on an input the laws cover every check
-  returns without one. The lemmas are in `model_native_laws/` and `shared/enum_all/`.
+  errors it is handed. The index checks interpolate the offending value, so on an input the laws
+  cover each of them returns without an error. The lemmas are in `model_native_laws/` and `shared/enum_all/`.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -172,6 +181,62 @@ defmodule ExVrp.ModelNativeLawsTest do
       exact membership_step structured listed members
       """
     )
+
+    law(matrices_square_at_locations(model),
+      requires: Model.validate(model) == :ok,
+      ensures: matrices_square?(model),
+      proof: ~LEAN"""
+      obtain ⟨bound, requires⟩ := requires
+      have h := requires (bound + 1) (by omega)
+      simp only [Lynx.apply_eq, «matrices_square_at_locations:requires/1»] at h
+      obtain ⟨v, hv, heq⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 h
+      obtain ⟨structured, listed, _, _, dimensioned, _, _, penalised⟩ := validate_late hv heq
+      exact dimensions_step structured listed dimensioned
+      """
+    )
+
+    law(list_matrix_diagonals_zero(model),
+      requires: Model.validate(model) == :ok,
+      ensures: list_diagonals_zero?(model),
+      proof: ~LEAN"""
+      obtain ⟨bound, requires⟩ := requires
+      refine ⟨bound, fun depth deep => ?_⟩
+      have h := requires (depth + 2) (by omega)
+      simp only [Lynx.apply_eq, «list_matrix_diagonals_zero:requires/1»] at h
+      obtain ⟨v, hv, heq⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 h
+      obtain ⟨structured, listed, _, _, dimensioned, diagonals, profiled, _⟩ := validate_late hv heq
+      simp only [Lynx.apply_eq, «list_matrix_diagonals_zero:ensures/1»]
+      exact diagonals_step structured listed dimensioned diagonals
+      """
+    )
+
+    law(profiles_well_formed(model),
+      requires: Model.validate(model) == :ok,
+      ensures: profiles_within?(model),
+      proof: ~LEAN"""
+      obtain ⟨bound, requires⟩ := requires
+      refine ⟨bound, fun depth deep => ?_⟩
+      have h := requires (depth + 2) (by omega)
+      simp only [Lynx.apply_eq, «profiles_well_formed:requires/1»] at h
+      obtain ⟨v, hv, heq⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 h
+      obtain ⟨structured, listed, _, _, dimensioned, diagonals, profiled, _⟩ := validate_late hv heq
+      simp only [Lynx.apply_eq, «profiles_well_formed:ensures/1»]
+      exact profiles_step structured listed profiled
+      """
+    )
+
+    law(penalties_one_per_location(model),
+      requires: Model.validate(model) == :ok,
+      ensures: penalties_within?(model),
+      proof: ~LEAN"""
+      obtain ⟨bound, requires⟩ := requires
+      have h := requires (bound + 1) (by omega)
+      simp only [Lynx.apply_eq, «penalties_one_per_location:requires/1»] at h
+      obtain ⟨v, hv, heq⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 h
+      obtain ⟨structured, listed, _, _, dimensioned, _, _, penalised⟩ := validate_late hv heq
+      exact penalties_step structured listed penalised
+      """
+    )
   end
 
   property "the laws hold for generated models validate/1 accepts" do
@@ -185,7 +250,10 @@ defmodule ExVrp.ModelNativeLawsTest do
         assert vehicle_type_depots_within_range(model)
         assert vehicle_type_profiles_within_range(model)
         assert clients_name_existing_groups(model)
-        assert matrices_square?(model)
+        assert matrices_square_at_locations(model)
+        assert list_matrix_diagonals_zero(model)
+        assert profiles_well_formed(model)
+        assert penalties_one_per_location(model)
       end
     end
   end
@@ -196,19 +264,25 @@ defmodule ExVrp.ModelNativeLawsTest do
           num_clients <- integer(0..3),
           num_types <- integer(1..2),
           num_locations = num_depots + num_clients,
-          locks <- list_of(lock(num_locations, num_types), max_length: 2),
-          forbidden <- one_of([constant([]), list_of(list_of(index(num_locations), max_length: 2), length: 1)]),
-          shipments <- list_of(tuple({index(num_locations), index(num_locations)}), max_length: 2),
-          groups <- list_of(list_of(index(num_locations), max_length: 3), max_length: 2),
+          locks <- maybe(list_of(lock(num_locations, num_types), max_length: 2)),
+          forbidden <- maybe(list_of(list_of(index(num_locations), max_length: 2), length: 1)),
+          shipments <- maybe(list_of(tuple({index(num_locations), index(num_locations)}), max_length: 2)),
+          groups <- maybe(list_of(list_of(index(num_locations), max_length: 3), max_length: 2)),
           distance_side <- side(num_locations),
-          duration_side <- side(num_locations)
+          duration_side <- side(num_locations),
+          distance_diagonal <- diagonal(),
+          duration_diagonal <- diagonal(),
+          profiles <- maybe(list_of(profile(num_locations), length: 1)),
+          penalties <- maybe(list_of(penalty(num_locations), length: 1))
         ) do
       %Model{
         depots: List.duplicate(%Depot{}, num_depots),
         clients: List.duplicate(%Client{delivery: [0], pickup: [0]}, num_clients),
         vehicle_types: List.duplicate(%VehicleType{num_available: 1, capacity: [1]}, num_types),
-        distance_matrices: [square(distance_side)],
-        duration_matrices: [Matrix.from_lists(square(duration_side))],
+        distance_matrices: [square(distance_side, distance_diagonal)],
+        duration_matrices: [Matrix.from_lists(square(duration_side, duration_diagonal))],
+        profiles: profiles,
+        penalties: penalties,
         vehicle_locks: locks,
         forbidden: forbidden,
         shipments: for({pickup, delivery} <- shipments, do: %Shipment{pickup: pickup, delivery: delivery, amount: [0]}),
@@ -219,7 +293,42 @@ defmodule ExVrp.ModelNativeLawsTest do
 
   defp side(num_locations), do: frequency([{4, constant(num_locations)}, {1, integer(0..6)}])
 
-  defp square(side), do: for(from <- 1..side//1, do: for(to <- 1..side//1, do: abs(from - to)))
+  defp diagonal, do: frequency([{4, constant(0)}, {1, constant(1)}])
+
+  defp square(side, diagonal), do: for(from <- 1..side//1, do: for(to <- 1..side//1, do: abs(from - to) + diagonal))
+
+  defp profile(num_locations) do
+    gen all(
+          matrix <- one_of([constant(0), index(2)]),
+          override_row <- one_of([constant(nil), override_row(num_locations), constant({0, [], []})])
+        ) do
+      %{matrix: matrix, override_row: override_row}
+    end
+  end
+
+  defp override_row(num_locations) do
+    gen all(
+          row <- frequency([{4, integer(0..(num_locations - 1))}, {1, index(num_locations)}]),
+          distances <- cells(num_locations, row),
+          durations <- one_of([cells(num_locations, row), map(cells(num_locations, row), &cells_binary/1)])
+        ) do
+      {row, distances, durations}
+    end
+  end
+
+  defp cells(num_locations, row) do
+    gen all(size <- side(num_locations), diagonal <- diagonal()) do
+      for cell <- 0..(size - 1)//1, do: if(cell == row, do: diagonal, else: cell + 1)
+    end
+  end
+
+  defp cells_binary(cells), do: for(cell <- cells, into: <<>>, do: <<cell::signed-little-64>>)
+
+  defp penalty(num_locations) do
+    gen all(size <- side(num_locations), cost <- frequency([{4, constant(0)}, {1, constant(-1)}])) do
+      List.duplicate(cost, size)
+    end
+  end
 
   defp lock(num_locations, num_types) do
     gen all(location <- index(num_locations), vehicle_type <- index(num_types)) do
@@ -227,7 +336,9 @@ defmodule ExVrp.ModelNativeLawsTest do
     end
   end
 
-  defp index(count), do: one_of([integer(-1..count), constant(1.0), constant(:location)])
+  defp maybe(generator), do: frequency([{2, constant([])}, {1, generator}])
+
+  defp index(count), do: frequency([{6, integer(-1..count)}, {1, constant(1.0)}, {1, constant(:location)}])
 
   defp client_groups_named?(%Model{clients: clients, client_groups: groups}), do: groups_named?(clients, length(groups))
 
@@ -237,6 +348,8 @@ defmodule ExVrp.ModelNativeLawsTest do
 
   defp group_named?(nil, _count), do: true
   defp group_named?(group, count), do: index_within?(group, 0, count)
+
+  defp matrices_square?(%Model{distance_matrices: [], duration_matrices: []}), do: true
 
   defp matrices_square?(%Model{distance_matrices: distances, duration_matrices: durations} = model),
     do: squares?(distances, Model.num_locations(model)) and squares?(durations, Model.num_locations(model))
@@ -256,6 +369,60 @@ defmodule ExVrp.ModelNativeLawsTest do
   defp row_of?(row, size) when is_binary(row), do: byte_size(row) == size * 8
   defp row_of?(row, size) when is_list(row), do: length(row) == size
   defp row_of?(_other, _size), do: false
+
+  defp list_diagonals_zero?(%Model{distance_matrices: distances, duration_matrices: durations}),
+    do: diagonals_zero?(distances) and diagonals_zero?(durations)
+
+  defp diagonals_zero?([]), do: true
+  defp diagonals_zero?([matrix | rest]) when is_list(matrix), do: diagonal_zero?(matrix, 0) and diagonals_zero?(rest)
+  defp diagonals_zero?([_binary | rest]), do: diagonals_zero?(rest)
+  defp diagonals_zero?(_other), do: false
+
+  defp diagonal_zero?([], _index), do: true
+  defp diagonal_zero?([row | rows], index), do: Matrix.row_at(row, index) == 0 and diagonal_zero?(rows, index + 1)
+  defp diagonal_zero?(_other, _index), do: false
+
+  defp profiles_within?(%Model{profiles: []}), do: true
+
+  defp profiles_within?(%Model{profiles: profiles, distance_matrices: distances, duration_matrices: durations} = model),
+    do: all_profiles_within?(profiles, min(length(distances), length(durations)), Model.num_locations(model))
+
+  defp all_profiles_within?([], _matrices, _size), do: true
+
+  defp all_profiles_within?([%{matrix: matrix, override_row: override_row} | rest], matrices, size),
+    do:
+      index_within?(matrix, 0, matrices) and override_row_within?(override_row, size) and
+        all_profiles_within?(rest, matrices, size)
+
+  defp all_profiles_within?(_other, _matrices, _size), do: false
+
+  defp override_row_within?(nil, _size), do: true
+
+  defp override_row_within?({row, distances, durations}, size),
+    do: index_within?(row, 0, size) and override_cells?(distances, row, size) and override_cells?(durations, row, size)
+
+  defp override_row_within?(_other, _size), do: false
+
+  defp override_cells?(cells, row, size), do: row_of?(cells, size) and Matrix.row_at(cells, row) == 0
+
+  defp penalties_within?(%Model{penalties: []}), do: true
+
+  defp penalties_within?(%Model{penalties: penalties} = model),
+    do: penalty_count?(model) and penalty_rows?(penalties, Model.num_locations(model))
+
+  defp penalty_count?(%Model{distance_matrices: []}), do: true
+  defp penalty_count?(%Model{penalties: penalties} = model), do: length(penalties) == profile_count(model)
+
+  defp penalty_rows?([], _size), do: true
+
+  defp penalty_rows?([row | rows], size),
+    do: is_list(row) and length(row) == size and costs?(row) and penalty_rows?(rows, size)
+
+  defp penalty_rows?(_other, _size), do: false
+
+  defp costs?([]), do: true
+  defp costs?([cost | rest]), do: is_integer(cost) and cost >= 0 and costs?(rest)
+  defp costs?(_other), do: false
 
   defp same_vehicle_groups_within?(%Model{same_vehicle_groups: []}), do: true
 
