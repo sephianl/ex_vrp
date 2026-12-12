@@ -1170,7 +1170,7 @@ defmodule ExVrp.Model do
     model.profiles
     |> Enum.with_index()
     |> Enum.flat_map(fn {profile, index} -> profile_errors(profile, index, num_matrices, size) end)
-    |> Enum.reverse(errors)
+    |> :lists.reverse(errors)
   end
 
   defp profile_errors(%{matrix: matrix, override_row: override_row}, index, num_matrices, size) do
