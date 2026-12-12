@@ -48,8 +48,8 @@ defmodule ExVrp.PenaltyManagerLawsTest do
       proof: ~LEAN"""
       refine ⟨0, fun depth _ => ?_⟩
       simp [«nothing_registered_leaves_the_penalty:ensures/7», «params/6»,
-        Elixir.ExVrp.PenaltyManager.«updated_penalty/3», Elixir.Enum.«empty?/1», Lynx.Except.guard,
-        Lynx.Except.tryWith, Lynx.Term.isMember]
+        Elixir.ExVrp.PenaltyManager.«updated_penalty/3», Elixir.Enum.«empty?/1»,
+        Lynx.Term.isMember]
       """
 
     law too_few_feasible_multiplies_by_the_increase(penalty, feasible, min, max, increase, decrease, target, tolerance),
@@ -85,10 +85,10 @@ defmodule ExVrp.PenaltyManagerLawsTest do
         simp only [zero] at hs
         simp [zero, gt, empty_false_cons, count_eq_cons, hl, hs, hm, hv, few, «clip/3»,
           Elixir.ExVrp.PenaltyManager.«clip_penalty/2», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms,
-          Lynx.Except.guard, Lynx.Except.tryWith, Lynx.Term.isMember, Erlang.erlang.«max/2», Erlang.erlang.«min/2»]
+          Lynx.Term.isMember, Erlang.erlang.«max/2», Erlang.erlang.«min/2»]
       simp [zero, empty_false_cons, count_eq_cons, hl, hs, hm, hv, few, «clip/3»,
         Elixir.ExVrp.PenaltyManager.«clip_penalty/2», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms,
-        Lynx.Except.guard, Lynx.Except.tryWith, Lynx.Term.isMember, Erlang.erlang.«max/2», Erlang.erlang.«min/2»]
+        Lynx.Term.isMember, Erlang.erlang.«max/2», Erlang.erlang.«min/2»]
       """
 
     law none_feasible_multiplies_by_the_fourth_power(
@@ -129,7 +129,7 @@ defmodule ExVrp.PenaltyManagerLawsTest do
         simp only [zero] at hs
         simp [zero, gt, empty_false_cons, count_eq_cons, hl, hs, hp4, hv, «clip/3»,
           Elixir.ExVrp.PenaltyManager.«clip_penalty/2», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms,
-          Lynx.Except.guard, Lynx.Except.tryWith, Lynx.Term.isMember, Erlang.erlang.«max/2», Erlang.erlang.«min/2»]
+          Lynx.Term.isMember, Erlang.erlang.«max/2», Erlang.erlang.«min/2»]
         """
 
     law too_many_feasible_multiplies_by_the_decrease(
@@ -179,10 +179,10 @@ defmodule ExVrp.PenaltyManagerLawsTest do
           simp only [zero] at hs
           simp [zero, gt, empty_false_cons, count_eq_cons, hl, hs, hm, hr, hp, many, hv, «clip/3»,
             Elixir.ExVrp.PenaltyManager.«clip_penalty/2», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms,
-            Lynx.Except.guard, Lynx.Except.tryWith, Lynx.Term.isMember, Erlang.erlang.«max/2», Erlang.erlang.«min/2»]
+            Lynx.Term.isMember, Erlang.erlang.«max/2», Erlang.erlang.«min/2»]
         simp [zero, empty_false_cons, count_eq_cons, hl, hs, hm, hr, hp, many, hv, «clip/3»,
           Elixir.ExVrp.PenaltyManager.«clip_penalty/2», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms,
-          Lynx.Except.guard, Lynx.Except.tryWith, Lynx.Term.isMember, Erlang.erlang.«max/2», Erlang.erlang.«min/2»]
+          Lynx.Term.isMember, Erlang.erlang.«max/2», Erlang.erlang.«min/2»]
         """
 
     law within_tolerance_keeps_the_penalty(penalty, feasible, min, max, increase, decrease, target, tolerance),
@@ -222,10 +222,10 @@ defmodule ExVrp.PenaltyManagerLawsTest do
         simp only [zero] at hs
         simp [zero, gt, empty_false_cons, count_eq_cons, hl, hs, hm, hr, hp, hq, «clip/3»,
           Elixir.ExVrp.PenaltyManager.«clip_penalty/2», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms,
-          Lynx.Except.guard, Lynx.Except.tryWith, Lynx.Term.isMember, Erlang.erlang.«max/2», Erlang.erlang.«min/2»]
+          Lynx.Term.isMember, Erlang.erlang.«max/2», Erlang.erlang.«min/2»]
       simp [zero, empty_false_cons, count_eq_cons, hl, hs, hm, hr, hp, hq, «clip/3»,
         Elixir.ExVrp.PenaltyManager.«clip_penalty/2», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms,
-        Lynx.Except.guard, Lynx.Except.tryWith, Lynx.Term.isMember, Erlang.erlang.«max/2», Erlang.erlang.«min/2»]
+        Lynx.Term.isMember, Erlang.erlang.«max/2», Erlang.erlang.«min/2»]
       """
 
     law a_new_managers_penalties_lie_within_the_bounds(time_warp, distance, min, max),
@@ -252,7 +252,7 @@ defmodule ExVrp.PenaltyManagerLawsTest do
       simp [«a_new_managers_penalties_lie_within_the_bounds:ensures/4», «params/6», «within?/3»,
         Elixir.ExVrp.PenaltyManager.«new/4», Elixir.ExVrp.PenaltyManager.«clip_penalty/2»,
         Elixir.ExVrp.PenaltyManager.«clip_penalties/2», Elixir.Enum.«map/2», Elixir.Enum.«-map/2-lists^map/1-/2»,
-        Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms, Lynx.Except.guard, Lynx.Except.tryWith,
+        Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms,
         Erlang.erlang.«is_function/2», htw, hdist, tw_low, tw_high, dist_low, dist_high]
       """
   end

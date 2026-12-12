@@ -44,8 +44,7 @@ defmodule ExVrp.RingBufferLawsTest do
       obtain ⟨n, rfl⟩ := Int.eq_ofNat_of_zero_le (Int.le_of_lt requires)
       have hn : 0 < n := by omega
       simp [«a_new_buffer_is_empty:ensures/1», Elixir.ExVrp.RingBuffer.«new/1», Elixir.ExVrp.RingBuffer.«length/1»,
-        «valid?/1», list_duplicate, hn, Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms,
-        Lynx.Except.guard, Lynx.Except.tryWith]
+        «valid?/1», list_duplicate, hn, Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms]
       """
 
     law an_append_keeps_the_buffer_within_its_capacity(maxlen, buffer, head, size, value),
@@ -64,9 +63,9 @@ defmodule ExVrp.RingBufferLawsTest do
       cases hl : Erlang.erlang.«length/1» buffer <;> simp [hl] at requires
       rename_i len
       obtain ⟨xs, rfl, rfl⟩ := Erlang.erlang.«length/1_eq_ok».mp hl
-      cases head <;> simp [Erlang.erlang.«is_integer/1»] at requires
+      cases head <;> simp at requires
       rename_i h
-      cases size <;> simp [Erlang.erlang.«is_integer/1»] at requires
+      cases size <;> simp at requires
       rename_i s
       obtain ⟨⟨⟨⟨⟨hm, hlen⟩, h0⟩, hh⟩, s0⟩, sm⟩ := requires
       obtain ⟨hn, rfl⟩ := Int.eq_ofNat_of_zero_le h0
@@ -79,8 +78,8 @@ defmodule ExVrp.RingBufferLawsTest do
       simp [«an_append_keeps_the_buffer_within_its_capacity:ensures/5», «valid?/1»,
         Elixir.ExVrp.RingBuffer.«append/2», Elixir.ExVrp.RingBuffer.«length/1», Elixir.List.«replace_at/3»,
         replaced, nonzero, notNeg, t0, t1, hm, hlen, le, Int.isLE_compare, Lynx.Term.getMapKeys,
-        Lynx.Term.compareExact_atoms, Lynx.Except.guard, Lynx.Except.tryWith, Erlang.maps.«update/3», Lynx.Term.mapPut,
-        Erlang.erlang.«min/2», Erlang.erlang.«max/2»] <;> omega
+        Lynx.Term.compareExact_atoms, Erlang.maps.«update/3», Lynx.Term.mapPut,
+        Erlang.erlang.«min/2»] <;> omega
       """
   end
 

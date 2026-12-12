@@ -42,21 +42,21 @@ theorem counted_list (dispatch : Dispatcher) (vts : Term)
           simp [hk, hb, hr] at valid
         rename_i b r
         cases hc : Term.getMapKeys [.atom "capacity"] x with
-        | nil => simp [hk, hc, h2] at valid
+        | nil => simp [hc, h2] at valid
         | cons cap more =>
           cases more with
-          | cons _ _ => simp [hk, hc, h2] at valid
+          | cons _ _ => simp [hc, h2] at valid
           | nil =>
-            cases hl : Erlang.erlang.«length/1» cap <;> simp [hk, hc, hl] at valid
+            cases hl : Erlang.erlang.«length/1» cap <;> simp [hc, hl] at valid
             rename_i n
             cases a <;> simp [Erlang.erlang.«is_integer/1»] at valid
             rename_i a
-            cases b <;> simp [Erlang.erlang.«is_integer/1»] at valid
+            cases b <;> simp at valid
             rename_i b
-            cases r <;> simp [Erlang.erlang.«is_integer/1»] at valid
+            cases r <;> simp at valid
             rename_i r
             by_cases ha : 0 ≤ a <;> by_cases hb' : 0 ≤ b <;> by_cases hr' : 0 ≤ r <;>
-              simp [ha, hb', hr', Lynx.Except.tryWith] at valid
+              simp [ha, hb', hr'] at valid
             obtain ⟨xs, rfl, each⟩ := ih valid
             refine ⟨x :: xs, rfl, ?_⟩
             intro y mem
@@ -87,16 +87,15 @@ theorem sum_by_list_eq (dispatch : Dispatcher) (xs : List Term) (external : Bool
     Elixir.Enum.«sum_by/2» dispatch (Term.list xs) (.function external module name 1 captures) =
       Elixir.Enum.«sum_by_list/3» dispatch (Term.list xs) (.function external module name 1 captures)
         (.integer 0) := by
-  cases xs <;> simp [Elixir.Enum.«sum_by/2», Lynx.Except.guard, Lynx.Except.tryWith, Erlang.erlang.«is_function/2»]
+  cases xs <;> simp [Elixir.Enum.«sum_by/2», Erlang.erlang.«is_function/2»]
 
 theorem rests_all (R : Term) (hR : «pause?/2» R (.atom "true") = .ok (.atom "true")) : ∀ nr : Nat,
     «rests?/2» (Term.list (List.replicate nr R)) (.integer nr) = .ok (.atom "true")
   | 0 => by rw [«rests?/2».eq_def]; simp
   | nr + 1 => by
     have ih := rests_all R hR nr
-    have pred : ((nr + 1 : Nat) : Int) - 1 = (nr : Int) := by omega
     rw [«rests?/2».eq_def]
-    simp [List.replicate_succ, hR, Lynx.Except.guard, Lynx.Except.tryWith, pred, ih]
+    simp [List.replicate_succ, hR, ih]
 
 theorem pauses_all (B R : Term) (hB : «pause?/2» B (.atom "false") = .ok (.atom "true"))
     (hR : «pause?/2» R (.atom "true") = .ok (.atom "true")) (nr : Nat) : ∀ nb : Nat,
@@ -105,20 +104,19 @@ theorem pauses_all (B R : Term) (hB : «pause?/2» B (.atom "false") = .ok (.ato
   | 0 => by rw [«pauses?/3».eq_def]; simpa using rests_all R hR nr
   | nb + 1 => by
     have ih := pauses_all B R hB hR nr nb
-    have pred : ((nb + 1 : Nat) : Int) - 1 = (nb : Int) := by omega
     rw [«pauses?/3».eq_def]
     split
     · rename_i h
       simp at h
       omega
-    · simp [List.replicate_succ, hB, Lynx.Except.guard, Lynx.Except.tryWith, pred, ih]
+    · simp [List.replicate_succ, hB, ih]
 
 theorem appended_prepend (pool : List Term) (nb nr : Term) : ∀ cs : List Term,
     «appended?/4» (Term.list cs) (Term.list (cs ++ pool)) nb nr = «pauses?/3» (Term.list pool) nb nr
   | [] => by rw [«appended?/4».eq_def]; cases pool <;> rfl
   | c :: cs => by
     rw [«appended?/4».eq_def]
-    simp [Lynx.Except.guard, Lynx.Except.tryWith, appended_prepend pool nb nr cs]
+    simp [appended_prepend pool nb nr cs]
 
 /-- `getMapKeys` of one key, in the unfolded form the translated field access takes. -/
 theorem lookup_unfolded {key v : Term} {entries : List (Term × Term)}

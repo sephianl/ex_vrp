@@ -87,8 +87,8 @@ defmodule ExVrp.BreakPoolLawsTest do
       by_cases zero : nb = 0 ∧ nr = 0
       · obtain ⟨rfl, rfl⟩ := zero
         have whole := appended_prepend [] (.integer 0) (.integer 0) cs
-        simp only [List.append_nil, Lynx.Term.list_nil] at whole
-        simp [Elixir.ExVrp.Breaks.«append_pauses/3», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms, whole]
+        simp only [List.append_nil] at whole
+        simp [Elixir.ExVrp.Breaks.«append_pauses/3», Lynx.Term.compareExact_atoms, whole]
         rw [«pauses?/3».eq_def]
         simp
         rw [«rests?/2».eq_def]
@@ -114,14 +114,12 @@ defmodule ExVrp.BreakPoolLawsTest do
             simp [hhd, Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms]
             simp only [lookup_unfolded hc]
             simp [hn, list_duplicate, Elixir.Enum.«map/2», Elixir.Enum.«-map/2-lists^map/1-/2»,
-              Erlang.erlang.«is_function/2», Lynx.Except.guard, Lynx.Except.tryWith, Erlang.maps.«update/3»,
-              Lynx.Term.mapPut, Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms]
+              Erlang.erlang.«is_function/2», Erlang.maps.«update/3»,
+              Lynx.Term.mapPut, Lynx.Term.compareExact_atoms]
             rw [appended_prepend]
             apply pauses_all
-            · simp [«pause?/2», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms, Lynx.Except.guard,
-                Lynx.Except.tryWith]
-            · simp [«pause?/2», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms, Lynx.Except.guard,
-                Lynx.Except.tryWith]
+            · simp [«pause?/2», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms]
+            · simp [«pause?/2», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms]
       """
   end
 

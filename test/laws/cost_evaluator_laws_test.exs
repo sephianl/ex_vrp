@@ -42,7 +42,7 @@ defmodule ExVrp.CostEvaluatorLawsTest do
       by_cases zero : smaller = 0 <;> by_cases empty : larger = 0 <;>
         simp [«a_penalty_grows_with_its_violation:ensures/3», Elixir.ExVrp.Reference.CostEvaluator.«penalty/2»,
           zero, empty, Erlang.erlang.«trunc/1», Erlang.erlang.«min/2», Int.isLE_compare] <;>
-        (repeat' split) <;> simp_all [Int.isLE_compare, Int.isGE_compare] <;> omega
+        (repeat' split) <;> simp_all <;> omega
       """
     )
 
@@ -62,7 +62,7 @@ defmodule ExVrp.CostEvaluatorLawsTest do
       by_cases zero : violation = 0 <;>
         simp [«a_penalty_is_never_negative:ensures/2», Elixir.ExVrp.Reference.CostEvaluator.«penalty/2», zero,
           Erlang.erlang.«trunc/1», Erlang.erlang.«min/2», Int.isLE_compare] <;>
-        (repeat' split) <;> simp_all [Int.isLE_compare, Int.isGE_compare] <;> omega
+        (repeat' split) <;> simp_all <;> omega
       """
     )
 

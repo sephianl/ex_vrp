@@ -57,7 +57,7 @@ theorem exceeds_eq_over (c l : Term) (valid : «limit?/1» l = .ok (.atom "true"
     rfl
   · cases l <;> simp [«limit?/1», eq_atom_ne h, Erlang.erlang.«is_integer/1»] at valid
     rename_i n
-    simp [Elixir.ExVrp.VehicleTypeCheck.«exceeds?/2», «over?/2», Lynx.Except.guard,
+    simp [Elixir.ExVrp.VehicleTypeCheck.«exceeds?/2», «over?/2»,
       Erlang.erlang.«is_integer/1», valid]
 
 /-- The law's `natural?/1` is the code's `non_negative_integer?/1`. -/
@@ -135,7 +135,7 @@ theorem filter_none (d : Nat) (f : Term) (xs : List Term) (k : Int)
     have head := valid x (by simp)
     have rest := ih (k + 1) (fun y mem => valid y (by simp [mem]))
     simp [Elixir.Enum.«filter_list/2», indexed, Elixir.ExVrp.VehicleTypeCheck.«-add_invalid/4-fun-1-/2», head,
-      Lynx.Except.guard, Lynx.Except.tryWith, Lynx.Term.isMember, rest]
+      Lynx.Term.isMember, rest]
 
 /-- `add_invalid/4` leaves the errors alone when its check holds for no vehicle type. -/
 theorem add_invalid_none (d : Nat) (errors f message : Term) (xs : List Term)
@@ -144,7 +144,7 @@ theorem add_invalid_none (d : Nat) (errors f message : Term) (xs : List Term)
     Elixir.ExVrp.VehicleTypeCheck.«add_invalid/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 1))
         errors (Term.list xs) f message = .ok errors := by
   simp [Elixir.ExVrp.VehicleTypeCheck.«add_invalid/4», Elixir.Enum.«with_index/1», Elixir.Enum.«with_index/2»,
-    Lynx.Except.guard, Lynx.Except.tryWith, with_index_list_eq, Elixir.Enum.«filter/2»,
+    with_index_list_eq, Elixir.Enum.«filter/2»,
     filter_none d f xs 0 valid, Elixir.Enum.«map/2», Elixir.Enum.«-map/2-lists^map/1-/2»,
     Elixir.ExVrp.VehicleTypeCheck.«prepend_message/3», Erlang.erlang.«is_function/2»]
 
