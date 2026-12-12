@@ -115,9 +115,6 @@ def indexed : List Term → Int → List Term
   | [], _ => []
   | x :: xs, k => .tuple #[x, .integer k] :: indexed xs (k + 1)
 
-theorem is_list_list (xs : List Term) : Erlang.erlang.«is_list/1» (Term.list xs) = .ok (.atom "true") := by
-  cases xs <;> rfl
-
 theorem with_index_list_eq (xs : List Term) (k : Int) :
     Elixir.Enum.«with_index_list/2» (Term.list xs) (.integer k) = .ok (Term.list (indexed xs k)) := by
   induction xs generalizing k with
@@ -147,7 +144,7 @@ theorem add_invalid_none (d : Nat) (errors f message : Term) (xs : List Term)
     Elixir.ExVrp.VehicleTypeCheck.«add_invalid/4» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 1))
         errors (Term.list xs) f message = .ok errors := by
   simp [Elixir.ExVrp.VehicleTypeCheck.«add_invalid/4», Elixir.Enum.«with_index/1», Elixir.Enum.«with_index/2»,
-    is_list_list, Lynx.Except.guard, Lynx.Except.tryWith, with_index_list_eq, Elixir.Enum.«filter/2»,
+    Lynx.Except.guard, Lynx.Except.tryWith, with_index_list_eq, Elixir.Enum.«filter/2»,
     filter_none d f xs 0 valid, Elixir.Enum.«map/2», Elixir.Enum.«-map/2-lists^map/1-/2»,
     Elixir.ExVrp.VehicleTypeCheck.«prepend_message/3», Erlang.erlang.«is_function/2»]
 

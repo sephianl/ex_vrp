@@ -56,12 +56,8 @@ theorem shifted_integers (late arrival : Int) :
 
 theorem andAlso_ok_true {left right : Except Exception Term} {badbool : Bool}
     (both : Lynx.Except.andAlso left right badbool = .ok (.atom "true")) :
-    left = .ok (.atom "true") ∧ right = .ok (.atom "true") := by
-  rcases left with exception | value
-  · simp at both
-  · rw [Lynx.Except.andAlso_eq] at both
-    simp only [bind, Except.bind] at both
-    split at both <;> simp_all
+    left = .ok (.atom "true") ∧ right = .ok (.atom "true") :=
+  (Lynx.Except.andAlso_eq_true _ _ _).mp both
 
 theorem holds {p : Prop} [Decidable p]
     (valid : (Except.ok (if p then Term.atom "true" else .atom "false") : Except Exception Term) =

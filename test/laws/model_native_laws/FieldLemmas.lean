@@ -45,14 +45,7 @@ theorem map_get_found {key value : Term} {entries : List (Term × Term)}
     (got : Erlang.erlang.«map_get/2» key (.map entries) = .ok value) :
     Term.mapLookup entries key = some value := by
   simp only [Erlang.erlang.«map_get/2»] at got
-  change (entries.find? fun entry => Term.equalExact (Term.fuel key entry.1) key entry.1).map Prod.snd = _
-  split at got
-  · rename_i entry found
-    rw [found]
-    simp only [Option.map_some] at ⊢
-    cases got
-    rfl
-  · simp at got
+  split at got <;> simp_all [throw, throwThe, MonadExceptOf.throw]
 
 /-- Every field `non_list_fields/1` checks holds a list when it finds none that does not. -/
 theorem fields_listed {depth : Nat} {entries : List (Term × Term)}
