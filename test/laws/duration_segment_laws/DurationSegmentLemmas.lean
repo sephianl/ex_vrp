@@ -54,11 +54,6 @@ theorem shifted_integers (late arrival : Int) :
   by_cases exact : late - 9223372036854775807 < arrival <;>
     simp [Elixir.ExVrp.Reference.DurationSegment.«shifted_start_late/2», exact]
 
-theorem andAlso_ok_true {left right : Except Exception Term} {badbool : Bool}
-    (both : Lynx.Except.andAlso left right badbool = .ok (.atom "true")) :
-    left = .ok (.atom "true") ∧ right = .ok (.atom "true") :=
-  (Lynx.Except.andAlso_eq_true _ _ _).mp both
-
 theorem holds {p : Prop} [Decidable p]
     (valid : (Except.ok (if p then Term.atom "true" else .atom "false") : Except Exception Term) =
       .ok (.atom "true")) : p := by

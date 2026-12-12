@@ -25,11 +25,6 @@ def Load.merge (a b : Load) : Load :=
 
 def Load.excessLoad (s : Load) (capacity : Int) : Int := s.excess + max (s.load - capacity) 0
 
-theorem andAlso_ok_true {left right : Except Exception Term} {badbool : Bool}
-    (both : Lynx.Except.andAlso left right badbool = .ok (.atom "true")) :
-    left = .ok (.atom "true") ∧ right = .ok (.atom "true") :=
-  (Lynx.Except.andAlso_eq_true _ _ _).mp both
-
 theorem segment_shape (x : Term) (valid : «segment?/1» x = .ok (.atom "true")) :
     ∃ s : Load, x = s.term := by
   unfold «segment?/1» at valid
@@ -47,8 +42,8 @@ theorem well_formed_shape (x : Term) (valid : «well_formed?/1» x = .ok (.atom 
     ∃ s : Load, x = s.term ∧ s.delivery ≤ s.load ∧ s.pickup ≤ s.load := by
   unfold «well_formed?/1» at valid
   split at valid
-  · obtain ⟨both, picked⟩ := andAlso_ok_true valid
-    obtain ⟨valid, delivered⟩ := andAlso_ok_true both
+  · simp only [Lynx.Except.andAlso_eq_true] at valid
+    obtain ⟨⟨valid, delivered⟩, picked⟩ := valid
     obtain ⟨s, shape⟩ := segment_shape _ valid
     simp only [Load.term, Term.tuple.injEq, Array.mk.injEq, List.cons.injEq, and_true] at shape
     obtain ⟨rfl, rfl, rfl, rfl⟩ := shape
@@ -60,9 +55,8 @@ theorem non_negative_shape (x : Term) (valid : «non_negative?/1» x = .ok (.ato
     ∃ s : Load, x = s.term ∧ 0 ≤ s.delivery ∧ 0 ≤ s.pickup ∧ 0 ≤ s.excess := by
   unfold «non_negative?/1» at valid
   split at valid
-  · obtain ⟨rest, excess⟩ := andAlso_ok_true valid
-    obtain ⟨rest, picked⟩ := andAlso_ok_true rest
-    obtain ⟨valid, delivered⟩ := andAlso_ok_true rest
+  · simp only [Lynx.Except.andAlso_eq_true] at valid
+    obtain ⟨⟨⟨valid, delivered⟩, picked⟩, excess⟩ := valid
     obtain ⟨s, shape⟩ := segment_shape _ valid
     simp only [Load.term, Term.tuple.injEq, Array.mk.injEq, List.cons.injEq, and_true] at shape
     obtain ⟨rfl, rfl, rfl, rfl⟩ := shape
