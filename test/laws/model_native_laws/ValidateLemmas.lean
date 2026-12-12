@@ -21,6 +21,33 @@ theorem magnitudes_keeps {d : Dispatcher} {errors model : Term}
     simp only [] at bounded
     (repeat' split at bounded) <;> simp_all
 
+/-- What `validate/1` returning says: the model is an `ExVrp.Model` of list fields, its checks
+returned, and they found no error when it accepted the model. -/
+theorem validate_contents {d : Dispatcher} {model v : Term}
+    (validated : Elixir.ExVrp.Model.«validate/1» d model = .ok v) :
+    Term.getMapKeys [.atom "__struct__"] model = [.atom "Elixir.ExVrp.Model"] ∧
+      Elixir.ExVrp.Model.«non_list_fields/1» d model = .ok .nil ∧
+      ∃ errors, Elixir.ExVrp.Model.«content_errors/1» d model = .ok errors ∧
+        (Erlang.erlang.«==/2» v (.atom "ok") = .ok Term.true → errors = .nil) := by
+  unfold Elixir.ExVrp.Model.«validate/1» at validated
+  simp only [] at validated
+  split at validated
+  · rename_i structured
+    obtain ⟨fields, listed, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+    unfold Elixir.ExVrp.Model.«validate_fields/2» at validated
+    split at validated
+    · obtain ⟨errors, contents, finished⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+      refine ⟨structured, listed, errors, contents, fun accepted => ?_⟩
+      unfold Elixir.ExVrp.Model.«validation_result/1» at finished
+      split at finished
+      · first | rfl | assumption
+      · simp at finished
+        subst finished
+        simp [Erlang.erlang.«==/2»] at accepted
+    · obtain ⟨_, inspected, _⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+      simp [Elixir.Kernel.«inspect/1», Lynx.Except.cutoff] at inspected
+  · simp at validated
+
 /-- What `validate/1` accepting a model says about its last checks: each returned, and the last
 one found no error. -/
 theorem validate_tail {d : Dispatcher} {model v : Term}
@@ -36,38 +63,20 @@ theorem validate_tail {d : Dispatcher} {model v : Term}
         Elixir.ExVrp.Model.«validate_penalties/2» d e26 model = .ok e27 ∧
         Elixir.ExVrp.Model.«validate_vehicle_locks/2» d e27 model = .ok e28 ∧
         Elixir.ExVrp.Model.«validate_forbidden/2» d e28 model = .ok .nil := by
-  unfold Elixir.ExVrp.Model.«validate/1» at validated
-  simp only [] at validated
-  split at validated
-  · rename_i structured
-    obtain ⟨fields, listed, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
-    unfold Elixir.ExVrp.Model.«validate_fields/2» at validated
-    split at validated
-    · refine ⟨structured, listed, ?_⟩
-      obtain ⟨errors, contents, finished⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
-      unfold Elixir.ExVrp.Model.«content_errors/1» at contents
-      iterate 22 (obtain ⟨_, -, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents)
-      obtain ⟨e23, grouped, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-      obtain ⟨e24, members, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-      obtain ⟨e25, same_vehicle, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-      obtain ⟨e26, shipped, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-      obtain ⟨e27, penalised, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-      obtain ⟨e28, locked, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-      obtain ⟨e29, forbidden, bounded⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-      by_cases empty : errors = .nil
-      · subst empty
-        obtain rfl := magnitudes_keeps bounded
-        exact ⟨_, _, _, _, _, _, _, grouped, members, same_vehicle, shipped, penalised, locked, forbidden⟩
-      · exfalso
-        unfold Elixir.ExVrp.Model.«validation_result/1» at finished
-        split at finished
-        · exact empty rfl
-        · simp at finished
-          subst finished
-          simp [Erlang.erlang.«==/2»] at accepted
-    · obtain ⟨_, inspected, _⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
-      simp [Elixir.Kernel.«inspect/1», Lynx.Except.cutoff] at inspected
-  · simp at validated
+  obtain ⟨structured, listed, errors, contents, empty⟩ := validate_contents validated
+  obtain rfl := empty accepted
+  refine ⟨structured, listed, ?_⟩
+  unfold Elixir.ExVrp.Model.«content_errors/1» at contents
+  iterate 22 (obtain ⟨_, -, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents)
+  obtain ⟨e23, grouped, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e24, members, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e25, same_vehicle, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e26, shipped, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e27, penalised, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e28, locked, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e29, forbidden, bounded⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain rfl := magnitudes_keeps bounded
+  exact ⟨_, _, _, _, _, _, _, grouped, members, same_vehicle, shipped, penalised, locked, forbidden⟩
 
 /-- What `validate/1` accepting a model says about its vehicle type index checks: each returned. -/
 theorem validate_vehicle_types {d : Dispatcher} {model v : Term}
@@ -78,24 +87,14 @@ theorem validate_vehicle_types {d : Dispatcher} {model v : Term}
         Elixir.ExVrp.Model.«validate_vehicle_depot_indices/2» d e12 model = .ok e13 ∧
         Elixir.ExVrp.Model.«validate_vehicle_reload_depots/2» d e13 model = .ok e14 ∧
         Elixir.ExVrp.Model.«validate_vehicle_profiles/2» d e14 model = .ok e15 := by
-  unfold Elixir.ExVrp.Model.«validate/1» at validated
-  simp only [] at validated
-  split at validated
-  · rename_i structured
-    obtain ⟨fields, listed, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
-    unfold Elixir.ExVrp.Model.«validate_fields/2» at validated
-    split at validated
-    · refine ⟨structured, listed, ?_⟩
-      obtain ⟨errors, contents, finished⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
-      unfold Elixir.ExVrp.Model.«content_errors/1» at contents
-      iterate 12 (obtain ⟨_, -, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents)
-      obtain ⟨e13, depots, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-      obtain ⟨e14, reloads, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-      obtain ⟨e15, profiles, _⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-      exact ⟨_, _, _, _, depots, reloads, profiles⟩
-    · obtain ⟨_, inspected, _⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
-      simp [Elixir.Kernel.«inspect/1», Lynx.Except.cutoff] at inspected
-  · simp at validated
+  obtain ⟨structured, listed, errors, contents, -⟩ := validate_contents validated
+  refine ⟨structured, listed, ?_⟩
+  unfold Elixir.ExVrp.Model.«content_errors/1» at contents
+  iterate 12 (obtain ⟨_, -, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents)
+  obtain ⟨e13, depots, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e14, reloads, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e15, profiles, _⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  exact ⟨_, _, _, _, depots, reloads, profiles⟩
 
 theorem per_profile_count_keeps {d : Dispatcher} {errors list model name result : Term}
     (counted : Elixir.ExVrp.Model.«validate_per_profile_count/4» d errors list model name = .ok result)
