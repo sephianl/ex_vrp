@@ -1,15 +1,18 @@
 defmodule ExVrp.SameVehicleGroupLawsTest do
   @moduledoc """
-  A Lean proof that `ExVrp.SameVehicleGroup.merge_through/2` makes no client up: every client of
-  every merged group is a client of one of the groups it was given. `ExVrp.Model.to_native_model/1`
-  merges a validated model's same-vehicle groups this way, so the merged groups name only client
-  locations, as `ExVrp.ModelNativeLawsTest` proves the validated ones do.
+  Lean proofs that `ExVrp.SameVehicleGroup.merge_through/2` neither makes a client up nor loses
+  one, and never makes more groups: every client of every merged group is a client of one of the
+  groups it was given, every client of every given group is a client of a merged group, and there
+  are at most as many merged groups as given ones. `ExVrp.Model.to_native_model/1` merges a
+  validated model's same-vehicle groups this way, so the merged groups name only client locations,
+  as `ExVrp.ModelNativeLawsTest` proves the validated ones do, and each rule a given group states
+  still binds its clients.
 
-  The law holds for any list of same-vehicle groups whose clients are proper lists, merged through
-  any `MapSet`, whatever the groups share. That merging keeps every client, never makes more groups,
-  and is idempotent is not proven here; `ExVrp.SameVehicleGroupMergePropertyTest` checks them. The
-  cutoffs are `Enum`'s paths for other enumerables and error formatting, which these inputs never
-  reach. The lemmas are in `same_vehicle_group_laws/`.
+  The laws hold for any list of same-vehicle groups whose clients are proper lists, merged through
+  any `MapSet`, whatever the groups share. That no two merged groups share a linking client, and
+  that merging again changes nothing, is not proven here; `ExVrp.SameVehicleGroupMergePropertyTest`
+  checks them. The cutoffs are `Enum`'s paths for other enumerables and error formatting, which
+  these inputs never reach. The lemmas are in `same_vehicle_group_laws/`.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -43,12 +46,50 @@ defmodule ExVrp.SameVehicleGroupLawsTest do
       have each : ∀ g ∈ l, Group (fun c => «grouped?/2» c (Lynx.Term.list l) = .ok Lynx.Term.true) g :=
         fun g mem => by
           obtain ⟨cs, keys⟩ := formed g mem
-          exact group_of_keys keys (fun c member => grouped_of l formed ⟨g, mem, cs, keys, member⟩)
+          exact group_of_keys keys (fun c member =>
+            grouped_of l formed ⟨g, mem, cs, keys, c, member, Lynx.Term.compareExact_self c⟩)
       refine ⟨4, fun depth deep => ?_⟩
       obtain ⟨n, rfl⟩ : ∃ n, depth = n + 4 := ⟨depth - 4, by omega⟩
-      obtain ⟨rs, merged, rs_groups⟩ := merge_through_ok n (linking_of linking_ok) l each
+      obtain ⟨rs, merged, rs_groups, -, -⟩ := merge_through_ok n (linking_of linking_ok) l each
       simp only [Lynx.apply_eq, «merging_keeps_only_grouped_clients:ensures/2», merged]
       exact within_of rs rs_groups
+      """
+    )
+
+    law(merging_keeps_every_client(groups, linking),
+      requires: groups?(groups) and linking?(linking),
+      ensures: clients_within?(groups, SameVehicleGroup.merge_through(groups, linking)),
+      proof: ~LEAN"""
+      have h := requires
+      simp only [«merging_keeps_every_client:requires/2», Lynx.Term.true, Lynx.Except.andAlso_eq_true] at h
+      obtain ⟨grouped, linking_ok⟩ := h
+      obtain ⟨l, rfl, formed⟩ := groups_of groups grouped
+      refine ⟨4, fun depth deep => ?_⟩
+      obtain ⟨n, rfl⟩ : ∃ n, depth = n + 4 := ⟨depth - 4, by omega⟩
+      obtain ⟨rs, merged, rs_groups, rs_within, -⟩ := merge_through_ok n (U := fun _ => True)
+        (linking_of linking_ok) l (fun g mem => by
+          obtain ⟨cs, keys⟩ := formed g mem
+          exact group_of_keys keys (fun _ _ => trivial))
+      simp only [Lynx.apply_eq, «merging_keeps_every_client:ensures/2», merged]
+      exact kept_of l formed rs rs_groups rs_within
+      """
+    )
+
+    law(merging_never_adds_groups(groups, linking),
+      requires: groups?(groups) and linking?(linking),
+      ensures: length(SameVehicleGroup.merge_through(groups, linking)) <= length(groups),
+      proof: ~LEAN"""
+      have h := requires
+      simp only [«merging_never_adds_groups:requires/2», Lynx.Term.true, Lynx.Except.andAlso_eq_true] at h
+      obtain ⟨grouped, linking_ok⟩ := h
+      obtain ⟨l, rfl, formed⟩ := groups_of groups grouped
+      refine ⟨4, fun depth deep => ?_⟩
+      obtain ⟨n, rfl⟩ : ∃ n, depth = n + 4 := ⟨depth - 4, by omega⟩
+      obtain ⟨rs, merged, -, -, rs_len⟩ := merge_through_ok n (U := fun _ => True)
+        (linking_of linking_ok) l (fun g mem => by
+          obtain ⟨cs, keys⟩ := formed g mem
+          exact group_of_keys keys (fun _ _ => trivial))
+      simp [Lynx.apply_eq, «merging_never_adds_groups:ensures/2», merged, rs_len]
       """
     )
   end
@@ -59,6 +100,24 @@ defmodule ExVrp.SameVehicleGroupLawsTest do
             linking <- map(list_of(integer(0..8)), &MapSet.new/1)
           ) do
       assert merging_keeps_only_grouped_clients(groups, linking)
+    end
+  end
+
+  property "merging keeps every client of generated groups" do
+    check all(
+            groups <- list_of(group(), max_length: 6),
+            linking <- map(list_of(integer(0..8)), &MapSet.new/1)
+          ) do
+      assert merging_keeps_every_client(groups, linking)
+    end
+  end
+
+  property "merging never adds groups to generated groups" do
+    check all(
+            groups <- list_of(group(), max_length: 6),
+            linking <- map(list_of(integer(0..8)), &MapSet.new/1)
+          ) do
+      assert merging_never_adds_groups(groups, linking)
     end
   end
 
