@@ -229,8 +229,7 @@ defmodule ExVrp.ModelNativeLawsTest do
 
   defp index(count), do: one_of([integer(-1..count), constant(1.0), constant(:location)])
 
-  defp client_groups_named?(%Model{clients: clients, client_groups: groups}),
-    do: groups_named?(clients, length(groups))
+  defp client_groups_named?(%Model{clients: clients, client_groups: groups}), do: groups_named?(clients, length(groups))
 
   defp groups_named?([], _count), do: true
   defp groups_named?([%{group: group} | rest], count), do: group_named?(group, count) and groups_named?(rest, count)
