@@ -7,7 +7,8 @@ defmodule ExVrp.MatrixLawsTest do
 
   The law covers the nested-list form. The binary form takes its side from `:math.sqrt/1` of
   the byte size, so the same law over binaries needs float reasoning; the property below
-  checks it instead, from an empty matrix up. The lemmas are in `matrix_laws/`.
+  checks it instead, from an empty matrix up. The lemmas are in `matrix_laws/`,
+  `shared/enum_all/` and `shared/list_duplicate/`.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -27,7 +28,7 @@ defmodule ExVrp.MatrixLawsTest do
     cutoff(&IO.warn/1)
     termination_suffix(&List.duplicate/3, ~LEAN"partial_fixpoint")
 
-    postlude("matrix_laws")
+    postlude(["matrix_laws", "shared/enum_all", "shared/list_duplicate"])
 
     law(padding_keeps_a_matrix_square(matrix, size, count),
       requires:
@@ -44,10 +45,10 @@ defmodule ExVrp.MatrixLawsTest do
       obtain ⟨c, rfl⟩ : ∃ c, count = .integer c := by
         cases count <;> simp [Erlang.erlang.«is_integer/1»] at count_integer ⊢
       simp at natural
-      obtain ⟨n, rfl, counted, rows⟩ := rows_of_square bound listed square
+      obtain ⟨rows, rfl, rfl, each⟩ := rows_of_square bound listed square
       obtain ⟨k, rfl⟩ : ∃ k : Nat, c = k := ⟨c.toNat, by omega⟩
       refine ⟨0, fun depth _ => ?_⟩
-      obtain ⟨padded, padded_ok, padded_counted, padded_rows⟩ := pad_ok depth k counted rows
+      obtain ⟨padded, padded_ok, padded_counted, padded_rows⟩ := pad_ok depth k each
       have padded_square := square_of depth padded_counted padded_rows
       simp only [Int.natCast_add] at padded_square
       simp [«padding_keeps_a_matrix_square:ensures/3», padded_ok, padded_square]

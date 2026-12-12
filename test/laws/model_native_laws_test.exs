@@ -26,7 +26,7 @@ defmodule ExVrp.ModelNativeLawsTest do
   scans a binary matrix for `ExVrp.Magnitudes`, whose check the laws only need to return the
   errors it is handed. The checks that
   report an error interpolate the offending value, so on an input the laws cover every check
-  returns without one. The lemmas are in `model_native_laws/`.
+  returns without one. The lemmas are in `model_native_laws/` and `shared/enum_all/`.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -58,7 +58,7 @@ defmodule ExVrp.ModelNativeLawsTest do
     termination_suffix(&Enumerable.Range.slice/1, ~LEAN"partial_fixpoint")
     termination_suffix(&Enumerable.Range.slice/3, ~LEAN"partial_fixpoint")
 
-    postlude("model_native_laws")
+    postlude(["model_native_laws", "shared/enum_all"])
 
     law(forbidden_within_clients(model),
       requires: Model.validate(model) == :ok,
