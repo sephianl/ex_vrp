@@ -13,29 +13,6 @@ namespace Elixir.ExVrp.ModelNativeLawsTest
 
 open Lynx
 
-/-- `Enum.with_index/1` pairs each element with its index: whatever holds for every pair holds,
-for some index, of every element. -/
-theorem with_index_list_ok {p : Term → Prop} :
-    (list offset result : Term) → Elixir.Enum.«with_index_list/2» list offset = .ok result →
-      Erlang.erlang.«is_list/1» result = .ok Term.true ∧
-      (AllElems p result → AllElems (fun element => ∃ index, p (.tuple #[element, index])) list)
-  | .nil, _, _, returned => by
-    simp [Elixir.Enum.«with_index_list/2»] at returned
-    subst returned
-    exact ⟨by simp [Erlang.erlang.«is_list/1»], fun _ => trivial⟩
-  | .cons head tail, offset, _, returned => by
-    unfold Elixir.Enum.«with_index_list/2» at returned
-    obtain ⟨next, _, returned⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 returned
-    obtain ⟨rest, rest_ok, returned⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 returned
-    simp at returned
-    subst returned
-    obtain ⟨_, carried⟩ := with_index_list_ok tail next rest rest_ok
-    exact ⟨by simp [Erlang.erlang.«is_list/1»], fun ⟨first, others⟩ => ⟨⟨offset, first⟩, carried others⟩⟩
-  | .integer _, _, _, returned | .float _, _, _, returned | .atom _, _, _, returned
-  | .reference _, _, _, returned | .function .., _, _, returned | .pid _, _, _, returned
-  | .tuple _, _, _, returned | .map _, _, _, returned | .bitstring .., _, _, returned => by
-    simp [Elixir.Enum.«with_index_list/2»] at returned
-
 /-- A location `client_location?/3` accepts is one `index_within?/3` accepts. -/
 theorem client_location_within {location verdict : Term} {first stop : Int}
     (checked : Elixir.ExVrp.Shipment.«client_location?/3» location (.integer first) (.integer stop) =
@@ -112,9 +89,9 @@ theorem all_shipments_within_of {n : Nat} {entries : List (Term × Term)} {depot
     (depots_counted : Erlang.erlang.«length/1» depots = .ok (.integer first))
     (clients_counted : Erlang.erlang.«length/1» clients = .ok (.integer count)) :
     (shipments : Term) →
-      AllElems (fun shipment => ∃ index value, (Dispatcher.ofTable Erlang.program.fun_table (n + 1)).pure
+      AllElems (fun shipment => ∃ index : Int, ∃ value, (Dispatcher.ofTable Erlang.program.fun_table (n + 1)).pure
         (.function false "Elixir.ExVrp.Shipment" "-validate/2-fun-1-" 1 #[.map entries, times])
-        #[.tuple #[shipment, index]] = .ok value) shipments →
+        #[.tuple #[shipment, .integer index]] = .ok value) shipments →
       «all_shipments_within?/3» shipments (.integer first) (.integer (first + count)) = .ok Term.true
   | .nil, _ => by simp [«all_shipments_within?/3»]
   | .cons shipment rest, ⟨⟨_, _, checked⟩, others⟩ => by
@@ -167,7 +144,7 @@ theorem shipments_step {n : Nat} {errors model result : Term}
         unfold Elixir.Enum.«with_index/1» Elixir.Enum.«with_index/2» at indexed_ok
         simp only [shipments_listed, Erlang.erlang.«is_integer/1»] at indexed_ok
         simp at indexed_ok
-        obtain ⟨indexed_listed, carried⟩ := with_index_list_ok _ _ _ indexed_ok
+        obtain ⟨indexed_listed, carried⟩ := with_index_list_int _ _ _ indexed_ok
         unfold Elixir.Enum.«flat_map/2» at mapped
         simp only [indexed_listed, Lynx.Except.guard_ok] at mapped
         have each := carried (flat_map_list_ok _ _ _ _ mapped)
