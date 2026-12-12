@@ -25,6 +25,9 @@ defmodule ExVrp.ModelNativeLawsTest do
       many rows of that many cells (a list, or a binary of 8-byte cells); as a binary, that many
       squared 8-byte cells;
     * every matrix of list rows is zero on its diagonal, as `ExVrp.Matrix.row_at/2` reads it;
+    * every binary matrix is zero on its diagonal, cell `i * n + i` for every location `i` below
+      the number of locations `n`, for a model of fewer than `2^26` locations (where the float
+      square root `ExVrp.Matrix.zero_diagonal?/1` takes the side from is exact);
     * every profile names a matrix from zero below the number of matrix pairs, and overrides no
       row, or a location's row with distance and duration cells that are one row of the matrix and
       zero on the diagonal;
@@ -32,8 +35,7 @@ defmodule ExVrp.ModelNativeLawsTest do
       matrices) of one non-negative integer per location.
 
   The matrix, diagonal and penalty checks report a literal message, so these proofs rest on every
-  later check keeping the errors it is handed (`Keeps` in `KeepsLemmas.lean`). A binary matrix's
-  diagonal is not covered: `ExVrp.Matrix.zero_diagonal?/1` takes its side from `:math.sqrt/1`.
+  later check keeping the errors it is handed (`Keeps` in `KeepsLemmas.lean`).
 
   `to_native_model/1` leaves these lists as they are, merges same-vehicle groups into unions of
   their clients, and only appends clients, so what holds for the validated model holds for the
@@ -43,7 +45,8 @@ defmodule ExVrp.ModelNativeLawsTest do
   `Enumerable` for enumerables other than lists, maps, streams and ranges, and the NIF that
   scans a binary matrix for `ExVrp.Magnitudes`, whose check the laws only need to return the
   errors it is handed. The index checks interpolate the offending value, so on an input the laws
-  cover each of them returns without an error. The lemmas are in `model_native_laws/` and `shared/enum_all/`.
+  cover each of them returns without an error. The lemmas are in `model_native_laws/`,
+  `shared/enum_all/`, `shared/matrix_side/` and `shared/range_all/`.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -75,8 +78,9 @@ defmodule ExVrp.ModelNativeLawsTest do
     termination_suffix(&Enumerable.Range.member?/2, ~LEAN"partial_fixpoint")
     termination_suffix(&Enumerable.Range.slice/1, ~LEAN"partial_fixpoint")
     termination_suffix(&Enumerable.Range.slice/3, ~LEAN"partial_fixpoint")
+    termination_suffix(&Enum.predicate_range/5, ~LEAN"partial_fixpoint")
 
-    postlude(["model_native_laws", "shared/enum_all"])
+    postlude(["model_native_laws", "shared/enum_all", "shared/matrix_side", "shared/range_all"])
 
     law(forbidden_within_clients(model),
       requires: Model.validate(model) == :ok,
@@ -210,6 +214,23 @@ defmodule ExVrp.ModelNativeLawsTest do
       """
     )
 
+    law(binary_matrix_diagonals_zero(model),
+      requires: Model.validate(model) == :ok and Model.num_locations(model) < 67_108_864,
+      ensures: binary_diagonals_zero?(model),
+      proof: ~LEAN"""
+      obtain ⟨bound, requires⟩ := requires
+      refine ⟨bound + 1, fun depth deep => ?_⟩
+      obtain ⟨D, rfl⟩ : ∃ D, depth = D + 1 := ⟨depth - 1, by omega⟩
+      have h := requires (bound + 2) (by omega)
+      simp only [Lynx.apply_eq, «binary_matrix_diagonals_zero:requires/1»] at h
+      obtain ⟨v, hv, heq⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 h
+      obtain ⟨heq, small⟩ := (Lynx.Except.andAlso_eq_true _ _ _).1 heq
+      obtain ⟨structured, listed, _, _, dimensioned, diagonals, _, _⟩ := validate_late hv heq
+      simp only [Lynx.apply_eq, «binary_matrix_diagonals_zero:ensures/1»]
+      exact binary_diagonals_step structured listed dimensioned diagonals small
+      """
+    )
+
     law(profiles_well_formed(model),
       requires: Model.validate(model) == :ok,
       ensures: profiles_within?(model),
@@ -252,6 +273,7 @@ defmodule ExVrp.ModelNativeLawsTest do
         assert clients_name_existing_groups(model)
         assert matrices_square_at_locations(model)
         assert list_matrix_diagonals_zero(model)
+        assert binary_matrix_diagonals_zero(model)
         assert profiles_well_formed(model)
         assert penalties_one_per_location(model)
       end
@@ -377,6 +399,22 @@ defmodule ExVrp.ModelNativeLawsTest do
   defp diagonals_zero?([matrix | rest]) when is_list(matrix), do: diagonal_zero?(matrix, 0) and diagonals_zero?(rest)
   defp diagonals_zero?([_binary | rest]), do: diagonals_zero?(rest)
   defp diagonals_zero?(_other), do: false
+
+  defp binary_diagonals_zero?(%Model{distance_matrices: distances, duration_matrices: durations} = model),
+    do:
+      binary_diagonals_zero?(distances, Model.num_locations(model)) and
+        binary_diagonals_zero?(durations, Model.num_locations(model))
+
+  defp binary_diagonals_zero?([], _size), do: true
+
+  defp binary_diagonals_zero?([matrix | rest], size) when is_binary(matrix),
+    do: binary_diagonal_zero?(matrix, size) and binary_diagonals_zero?(rest, size)
+
+  defp binary_diagonals_zero?([_list | rest], size), do: binary_diagonals_zero?(rest, size)
+  defp binary_diagonals_zero?(_other, _size), do: false
+
+  defp binary_diagonal_zero?(matrix, size),
+    do: Enum.all?(0..(size - 1)//1, &(Matrix.row_at(matrix, &1 * size + &1) == 0))
 
   defp diagonal_zero?([], _index), do: true
   defp diagonal_zero?([row | rows], index), do: Matrix.row_at(row, index) == 0 and diagonal_zero?(rows, index + 1)
