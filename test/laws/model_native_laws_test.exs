@@ -11,11 +11,19 @@ defmodule ExVrp.ModelNativeLawsTest do
     * every vehicle lock locks a client location to an existing vehicle type;
     * every shipment picks up and delivers at client locations;
     * every same-vehicle group and every client group is a non-empty list of client locations;
+    * every client names no group, or a client group: an integer from zero below the number of
+      client groups;
     * every vehicle type starts, ends and reloads at depots: integers from zero below the number
       of depots;
     * every vehicle type's profile is an integer from zero below the number of routing profiles
       (the profiles, or else one per distance matrix), for a model with distance matrices, which
       `validate/1` requires.
+
+  The property also checks, unproven, that every distance and duration matrix of an accepted
+  model is square at the number of locations (as lists, that many rows of that many cells; as a
+  binary, that many squared 8-byte cells), since the solver reads a cell for every pair of
+  locations unchecked. The matrix checks report a literal message, so a proof needs every later
+  check to keep the errors it is handed.
 
   `to_native_model/1` leaves these lists as they are, merges same-vehicle groups into unions of
   their clients, and only appends clients, so what holds for the validated model holds for the
@@ -35,6 +43,7 @@ defmodule ExVrp.ModelNativeLawsTest do
 
   alias ExVrp.Client
   alias ExVrp.Depot
+  alias ExVrp.Matrix
   alias ExVrp.Model
   alias ExVrp.SameVehicleGroup
   alias ExVrp.Shipment
@@ -150,6 +159,19 @@ defmodule ExVrp.ModelNativeLawsTest do
       exact vehicle_profiles_step structured listed profiled
       """
     )
+
+    law(clients_name_existing_groups(model),
+      requires: Model.validate(model) == :ok,
+      ensures: client_groups_named?(model),
+      proof: ~LEAN"""
+      obtain ⟨bound, requires⟩ := requires
+      have h := requires (bound + 1) (by omega)
+      simp only [Lynx.apply_eq, «clients_name_existing_groups:requires/1»] at h
+      obtain ⟨v, hv, heq⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 h
+      obtain ⟨structured, listed, _, _, _, _, _, _, _, _, members, _, _, _, _, _⟩ := validate_tail hv heq
+      exact membership_step structured listed members
+      """
+    )
   end
 
   property "the laws hold for generated models validate/1 accepts" do
@@ -162,6 +184,8 @@ defmodule ExVrp.ModelNativeLawsTest do
         assert client_groups_within_clients(model)
         assert vehicle_type_depots_within_range(model)
         assert vehicle_type_profiles_within_range(model)
+        assert clients_name_existing_groups(model)
+        assert matrices_square?(model)
       end
     end
   end
@@ -175,16 +199,16 @@ defmodule ExVrp.ModelNativeLawsTest do
           locks <- list_of(lock(num_locations, num_types), max_length: 2),
           forbidden <- one_of([constant([]), list_of(list_of(index(num_locations), max_length: 2), length: 1)]),
           shipments <- list_of(tuple({index(num_locations), index(num_locations)}), max_length: 2),
-          groups <- list_of(list_of(index(num_locations), max_length: 3), max_length: 2)
+          groups <- list_of(list_of(index(num_locations), max_length: 3), max_length: 2),
+          distance_side <- side(num_locations),
+          duration_side <- side(num_locations)
         ) do
-      matrix = for from <- 1..num_locations, do: for(to <- 1..num_locations, do: abs(from - to))
-
       %Model{
         depots: List.duplicate(%Depot{}, num_depots),
         clients: List.duplicate(%Client{delivery: [0], pickup: [0]}, num_clients),
         vehicle_types: List.duplicate(%VehicleType{num_available: 1, capacity: [1]}, num_types),
-        distance_matrices: [matrix],
-        duration_matrices: [matrix],
+        distance_matrices: [square(distance_side)],
+        duration_matrices: [Matrix.from_lists(square(duration_side))],
         vehicle_locks: locks,
         forbidden: forbidden,
         shipments: for({pickup, delivery} <- shipments, do: %Shipment{pickup: pickup, delivery: delivery, amount: [0]}),
@@ -193,6 +217,10 @@ defmodule ExVrp.ModelNativeLawsTest do
     end
   end
 
+  defp side(num_locations), do: frequency([{4, constant(num_locations)}, {1, integer(0..6)}])
+
+  defp square(side), do: for(from <- 1..side//1, do: for(to <- 1..side//1, do: abs(from - to)))
+
   defp lock(num_locations, num_types) do
     gen all(location <- index(num_locations), vehicle_type <- index(num_types)) do
       %{location: location, vehicle_type: vehicle_type, price: 0}
@@ -200,6 +228,35 @@ defmodule ExVrp.ModelNativeLawsTest do
   end
 
   defp index(count), do: one_of([integer(-1..count), constant(1.0), constant(:location)])
+
+  defp client_groups_named?(%Model{clients: clients, client_groups: groups}),
+    do: groups_named?(clients, length(groups))
+
+  defp groups_named?([], _count), do: true
+  defp groups_named?([%{group: group} | rest], count), do: group_named?(group, count) and groups_named?(rest, count)
+  defp groups_named?(_other, _count), do: false
+
+  defp group_named?(nil, _count), do: true
+  defp group_named?(group, count), do: index_within?(group, 0, count)
+
+  defp matrices_square?(%Model{distance_matrices: distances, duration_matrices: durations} = model),
+    do: squares?(distances, Model.num_locations(model)) and squares?(durations, Model.num_locations(model))
+
+  defp squares?([], _size), do: true
+  defp squares?([matrix | rest], size), do: square_at?(matrix, size) and squares?(rest, size)
+  defp squares?(_other, _size), do: false
+
+  defp square_at?(matrix, size) when is_binary(matrix), do: byte_size(matrix) == size * size * 8
+  defp square_at?(matrix, size) when is_list(matrix), do: length(matrix) == size and rows_of?(matrix, size)
+  defp square_at?(_other, _size), do: false
+
+  defp rows_of?([], _size), do: true
+  defp rows_of?([row | rows], size), do: row_of?(row, size) and rows_of?(rows, size)
+  defp rows_of?(_other, _size), do: false
+
+  defp row_of?(row, size) when is_binary(row), do: byte_size(row) == size * 8
+  defp row_of?(row, size) when is_list(row), do: length(row) == size
+  defp row_of?(_other, _size), do: false
 
   defp same_vehicle_groups_within?(%Model{same_vehicle_groups: []}), do: true
 
