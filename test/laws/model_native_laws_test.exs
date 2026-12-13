@@ -309,33 +309,53 @@ defmodule ExVrp.ModelNativeLawsTest do
           num_depots <- integer(1..2),
           num_clients <- integer(0..3),
           num_types <- integer(1..2),
-          num_locations = num_depots + num_clients,
+          indexed <- index_fields(num_depots + num_clients, num_types),
+          matrices <- matrix_fields(num_depots + num_clients),
+          breaks <- frequency([{2, constant([])}, {1, constant(max_drive_between_breaks: 100, break_duration: 10)}]),
+          required <- boolean()
+        ) do
+      struct(
+        %Model{
+          depots: List.duplicate(%Depot{}, num_depots),
+          clients: List.duplicate(%Client{delivery: [0], pickup: [0], required: required}, num_clients),
+          vehicle_types: List.duplicate(struct(VehicleType, [num_available: 1, capacity: [1]] ++ breaks), num_types)
+        },
+        indexed ++ matrices
+      )
+    end
+  end
+
+  defp index_fields(num_locations, num_types) do
+    gen all(
           locks <- maybe(list_of(lock(num_locations, num_types), max_length: 2)),
           forbidden <- maybe(list_of(list_of(index(num_locations), max_length: 2), length: 1)),
           shipments <- maybe(list_of(tuple({index(num_locations), index(num_locations)}), max_length: 2)),
-          groups <- maybe(list_of(list_of(index(num_locations), max_length: 3), max_length: 2)),
+          groups <- maybe(list_of(list_of(index(num_locations), max_length: 3), max_length: 2))
+        ) do
+      [
+        vehicle_locks: locks,
+        forbidden: forbidden,
+        shipments: for({pickup, delivery} <- shipments, do: %Shipment{pickup: pickup, delivery: delivery, amount: [0]}),
+        same_vehicle_groups: for(clients <- groups, do: %SameVehicleGroup{clients: clients})
+      ]
+    end
+  end
+
+  defp matrix_fields(num_locations) do
+    gen all(
           distance_side <- side(num_locations),
           duration_side <- side(num_locations),
           distance_diagonal <- diagonal(),
           duration_diagonal <- diagonal(),
           profiles <- maybe(list_of(profile(num_locations), length: 1)),
-          penalties <- maybe(list_of(penalty(num_locations), length: 1)),
-          breaks <- frequency([{2, constant([])}, {1, constant(max_drive_between_breaks: 100, break_duration: 10)}]),
-          required <- boolean()
+          penalties <- maybe(list_of(penalty(num_locations), length: 1))
         ) do
-      %Model{
-        depots: List.duplicate(%Depot{}, num_depots),
-        clients: List.duplicate(%Client{delivery: [0], pickup: [0], required: required}, num_clients),
-        vehicle_types: List.duplicate(struct(VehicleType, [num_available: 1, capacity: [1]] ++ breaks), num_types),
+      [
         distance_matrices: [square(distance_side, distance_diagonal)],
         duration_matrices: [Matrix.from_lists(square(duration_side, duration_diagonal))],
         profiles: profiles,
-        penalties: penalties,
-        vehicle_locks: locks,
-        forbidden: forbidden,
-        shipments: for({pickup, delivery} <- shipments, do: %Shipment{pickup: pickup, delivery: delivery, amount: [0]}),
-        same_vehicle_groups: for(clients <- groups, do: %SameVehicleGroup{clients: clients})
-      }
+        penalties: penalties
+      ]
     end
   end
 
