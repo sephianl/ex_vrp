@@ -33,6 +33,13 @@ def Covers (rs : List Term) (c : Term) : Prop :=
 /-- Every client of the group `g` is exactly equal to a client of one of the groups. -/
 def Within (rs : List Term) (g : Term) : Prop := ∀ c, ClientOf c g → Covers rs c
 
+/-- The group `a` has a client that the group `b` has too, exactly, and that the linking set holds. -/
+def Shares (set : List (Term × Term)) (a b : Term) : Prop :=
+  ∃ x y, ClientOf x a ∧ ClientOf y b ∧ Term.compareExact (Term.fuel y x) y x = .eq ∧ (Term.mapLookup set x).isSome
+
+/-- No two of the groups share a client the linking set holds. -/
+def Disjoint (set : List (Term × Term)) (rs : List Term) : Prop := rs.Pairwise fun a b => ¬ Shares set a b
+
 theorem within_self {rs : List Term} {r : Term} (mem : r ∈ rs) : Within rs r :=
   fun c client => ⟨r, mem, c, client, Term.compareExact_self c⟩
 
@@ -41,6 +48,13 @@ theorem within_trans {rs ss : List Term} {g : Term} (first : Within rs g) (secon
   obtain ⟨r, mem, x, x_client, same⟩ := first c client
   obtain ⟨s, s_mem, y, y_client, y_same⟩ := second r mem x x_client
   exact ⟨s, s_mem, y, y_client, Term.compareExact_eq_trans y_same same⟩
+
+theorem shares_symm {set : List (Term × Term)} {a b : Term} : Shares set a b → Shares set b a
+  | ⟨x, y, xa, yb, same, held⟩ =>
+    ⟨y, x, yb, xa, Term.compareExact_eq_symm same, by rw [Term.mapLookup_congr same]; exact held⟩
+
+theorem apart_symm {set : List (Term × Term)} {a b : Term} (apart : ¬ Shares set a b) : ¬ Shares set b a :=
+  fun shared => apart (shares_symm shared)
 
 theorem mem_of_client {entries : List (Term × Term)} {cs : List Term} {c : Term}
     (clients : Term.mapLookup entries (.atom "clients") = some (Term.list cs)) (client : ClientOf c (.map entries)) :
@@ -51,6 +65,17 @@ theorem mem_of_client {entries : List (Term × Term)} {cs : List Term} {c : Term
   rw [clients] at clients'
   obtain rfl := list_inj (Option.some.inj clients')
   exact member
+
+theorem shares_of_clients {set entries others : List (Term × Term)} {cs os : List Term}
+    (clients : Term.mapLookup entries (.atom "clients") = some (Term.list cs))
+    (other_clients : Term.mapLookup others (.atom "clients") = some (Term.list os)) :
+    Shares set (.map entries) (.map others) ↔
+      ∃ c ∈ cs, (∃ y ∈ os, Term.compareExact (Term.fuel y c) y c = .eq) ∧ (Term.mapLookup set c).isSome := by
+  constructor
+  · rintro ⟨x, y, xa, yb, same, held⟩
+    exact ⟨x, mem_of_client clients xa, ⟨y, mem_of_client other_clients yb, same⟩, held⟩
+  · rintro ⟨c, member, ⟨y, other_member, same⟩, held⟩
+    exact ⟨c, y, ⟨entries, cs, rfl, clients, member⟩, ⟨others, os, rfl, other_clients, other_member⟩, same, held⟩
 
 theorem group_of_keys {U : Term → Prop} {g : Term} {cs : List Term}
     (keys : Term.getMapKeys [.atom "__struct__", .atom "clients"] g =
@@ -66,38 +91,65 @@ theorem keys_of_group {entries : List (Term × Term)} {cs : List Term}
       [.atom "Elixir.ExVrp.SameVehicleGroup", Term.list cs] := by
   simp [Term.getMapKeys_map, struct, clients]
 
-/-- `Enum.any?/2`'s list loop returns whenever the function does. -/
-theorem any_total {d : Dispatcher} {f : Term} :
-    (xs : List Term) → (∀ x ∈ xs, ∃ v, d.pure f #[x] = .ok v) →
-      ∃ r, Elixir.Enum.«predicate_list/3» d (Term.list xs) (.atom "false") f = .ok r
-  | [], _ => ⟨.atom "false", by simp [Elixir.Enum.«predicate_list/3»]⟩
-  | x :: xs, total => by
-    obtain ⟨v, called⟩ := total x (by simp)
-    obtain ⟨r, returned⟩ := any_total xs (fun y mem => total y (by simp [mem]))
+/-- `Enum.any?/2`'s list loop answers whether the function holds for some element. -/
+theorem any_eq {d : Dispatcher} {f : Term} (P : Term → Prop) [DecidablePred P] :
+    (xs : List Term) → (∀ x ∈ xs, d.pure f #[x] = .ok (if P x then Term.true else Term.false)) →
+      Elixir.Enum.«predicate_list/3» d (Term.list xs) (.atom "false") f =
+        .ok (if ∃ x ∈ xs, P x then Term.true else Term.false)
+  | [], _ => by simp [Elixir.Enum.«predicate_list/3»]
+  | x :: xs, step => by
+    have rest := any_eq P xs (fun y mem => step y (by simp [mem]))
     unfold Elixir.Enum.«predicate_list/3»
-    by_cases falsy : Term.isMember v [.atom "false", .atom "nil"] = .atom "true"
-    · exact ⟨r, by simp only [called, Lynx.Except.guard_ok, bind, Except.bind]; simpa [falsy,
-        Erlang.erlang.«==/2»] using returned⟩
-    · exact ⟨.atom "true", by simp only [called, Lynx.Except.guard_ok, bind, Except.bind]; simp [Erlang.erlang.«==/2»,
-        Erlang.erlang.«not/1»]⟩
+    by_cases held : P x
+    · simp [step x (by simp), held, Erlang.erlang.«==/2», Erlang.erlang.«not/1»]
+    · simp [step x (by simp), held, rest, Erlang.erlang.«==/2»]
 
-theorem linked_total (n : Nat) {U V : Term → Prop} {earlier group linking : Term} (first : Group U earlier)
-    (second : Group V group) (linked : Linking linking) :
-    ∃ v, Elixir.ExVrp.SameVehicleGroup.«linked?/3» (Dispatcher.ofTable Erlang.program.fun_table (n + 1)) earlier
-      group linking = .ok v := by
-  obtain ⟨entries, cs, rfl, struct, clients, -⟩ := first
-  obtain ⟨others, os, rfl, other_struct, other_clients, -⟩ := second
-  obtain ⟨set, set_keys⟩ := linked
-  obtain ⟨r, returned⟩ := any_total (d := Dispatcher.ofTable Erlang.program.fun_table (n + 1))
-    (f := .function false "Elixir.ExVrp.SameVehicleGroup" "-linked?/3-fun-0-" 1 #[linking, Term.list os]) cs
+/-- `linked?/3` answers whether the earlier group has a client that the group has too and the linking set
+holds. -/
+theorem linked_eq (n : Nat) {entries others set : List (Term × Term)} {cs os : List Term} {linking : Term}
+    (struct : Term.mapLookup entries (.atom "__struct__") = some (.atom "Elixir.ExVrp.SameVehicleGroup"))
+    (clients : Term.mapLookup entries (.atom "clients") = some (Term.list cs))
+    (other_struct : Term.mapLookup others (.atom "__struct__") = some (.atom "Elixir.ExVrp.SameVehicleGroup"))
+    (other_clients : Term.mapLookup others (.atom "clients") = some (Term.list os))
+    (set_keys : Term.getMapKeys [.atom "__struct__", .atom "map"] linking = [.atom "Elixir.MapSet", .map set]) :
+    Elixir.ExVrp.SameVehicleGroup.«linked?/3» (Dispatcher.ofTable Erlang.program.fun_table (n + 1)) (.map entries)
+      (.map others) linking =
+      .ok (if ∃ c ∈ cs, (∃ y ∈ os, Term.compareExact (Term.fuel y c) y c = .eq) ∧ (Term.mapLookup set c).isSome
+        then Term.true else Term.false) := by
+  have any := any_eq (d := Dispatcher.ofTable Erlang.program.fun_table (n + 1))
+    (f := .function false "Elixir.ExVrp.SameVehicleGroup" "-linked?/3-fun-0-" 1 #[linking, Term.list os])
+    (fun c => (∃ y ∈ os, Term.compareExact (Term.fuel y c) y c = .eq) ∧ (Term.mapLookup set c).isSome) cs
     (fun c _ => by
       simp only [Erlang.program.«Elixir.ExVrp.SameVehicleGroup:-linked?/3-fun-0-/1».pure,
         Elixir.ExVrp.SameVehicleGroup.«-linked?/3-fun-0-/3»]
       simp [Elixir.Enum.«__in__/2», Elixir.MapSet.«member?/2», set_keys, Erlang.sets.«is_element/2»]
-      split <;> simp)
-  refine ⟨r, ?_⟩
+      by_cases member : ∃ y ∈ os, Term.compareExact (Term.fuel y c) y c = .eq <;>
+        by_cases held : (Term.mapLookup set c).isSome <;> simp only [member, held, ite_true, ite_false] <;> simp_all)
   unfold Elixir.ExVrp.SameVehicleGroup.«linked?/3»
-  simp [keys_of_group struct clients, keys_of_group other_struct other_clients, Elixir.Enum.«any?/2», returned]
+  simp [keys_of_group struct clients, keys_of_group other_struct other_clients, Elixir.Enum.«any?/2», any]
+
+/-- `merge_into/3`'s function finds a positioned group falsy exactly when it shares no linking client with the
+group being merged. -/
+theorem merge_judged (n : Nat) {U : Term → Prop} {others set : List (Term × Term)} {os : List Term}
+    {linking g : Term}
+    (group_struct : Term.mapLookup others (.atom "__struct__") = some (.atom "Elixir.ExVrp.SameVehicleGroup"))
+    (group_clients : Term.mapLookup others (.atom "clients") = some (Term.list os))
+    (set_keys : Term.getMapKeys [.atom "__struct__", .atom "map"] linking = [.atom "Elixir.MapSet", .map set])
+    (i : Int) (g_group : Group U g) :
+    ∃ v, (Dispatcher.ofTable Erlang.program.fun_table (n + 2)).pure
+      (.function false "Elixir.ExVrp.SameVehicleGroup" "-merge_into/3-fun-0-" 1 #[.map others, linking])
+      #[.tuple #[g, .integer i]] = .ok v ∧
+      (Term.isMember v [.atom "false", .atom "nil"] = .atom "true" ↔ ¬ Shares set g (.map others)) := by
+  obtain ⟨e, cs, rfl, struct, clients, -⟩ := g_group
+  have called : (Dispatcher.ofTable Erlang.program.fun_table (n + 2)).pure
+      (.function false "Elixir.ExVrp.SameVehicleGroup" "-merge_into/3-fun-0-" 1 #[.map others, linking])
+      #[.tuple #[.map e, .integer i]] =
+      Elixir.ExVrp.SameVehicleGroup.«linked?/3» (Dispatcher.ofTable Erlang.program.fun_table (n + 1)) (.map e)
+        (.map others) linking := by
+    simp [Erlang.program.«Elixir.ExVrp.SameVehicleGroup:-merge_into/3-fun-0-/1».pure,
+      Elixir.ExVrp.SameVehicleGroup.«-merge_into/3-fun-0-/3»]
+  rw [called, linked_eq n struct clients group_struct group_clients set_keys, shares_of_clients clients group_clients]
+  exact ⟨_, rfl, by split <;> rename_i decided <;> simp only [decided, not_true, not_false_eq_true] <;> simp⟩
 
 /-- An element of `Enum.with_index/1` of groups: a group and its natural position. -/
 def Indexed (U : Term → Prop) (t : Term) : Prop :=
@@ -112,19 +164,20 @@ theorem clients_fun (m : Nat) {entries : List (Term × Term)} {v : Term} (i : In
   simp [Erlang.program.«Elixir.ExVrp.SameVehicleGroup:-place_merged/3-fun-0-/1».pure,
     Elixir.ExVrp.SameVehicleGroup.«-place_merged/3-fun-0-/1», Term.getMapKeys_single, clients]
 
-/-- `place_merged/3` puts only the groups apart and one merged group of clients `U` holds for, keeps every group
-apart, and every client of the group and of the linked groups. -/
+/-- `place_merged/3` puts the groups apart and one merged group of clients `U` holds for, which keeps every
+client of the group and of the linked groups, and has no other. -/
 theorem place_ok (m : Nat) {U : Term → Prop} {group : Term} (grouped : Group U group) (apart : List Term)
     (apart_groups : ∀ a ∈ apart, Group U a) :
     (linked : List Term) → (∀ t ∈ linked, Indexed U t) →
       ∃ rs : List Term, Elixir.ExVrp.SameVehicleGroup.«place_merged/3» (Dispatcher.ofTable Erlang.program.fun_table m)
         (Term.list apart) (Term.list linked) group = .ok (Term.list rs) ∧ (∀ r ∈ rs, Group U r) ∧
-        (∀ a ∈ apart, a ∈ rs) ∧ Within rs group ∧
-        (∀ g : Term, ∀ i : Int, .tuple #[g, .integer i] ∈ linked → Within rs g) ∧ rs.length = apart.length + 1
+        Within rs group ∧ (∀ g : Term, ∀ i : Int, .tuple #[g, .integer i] ∈ linked → Within rs g) ∧
+        ∃ merged, rs.Perm (merged :: apart) ∧
+          ∀ x, ClientOf x merged → ClientOf x group ∨ ∃ t ∈ linked, ClientOf x (fstT t)
   | [], _ => by
     refine ⟨apart ++ [group], by
       simpa [Elixir.ExVrp.SameVehicleGroup.«place_merged/3»] using Erlang.erlang.«++/2_lists» apart [group], ?_,
-      fun a mem => List.mem_append_left _ mem, within_self (by simp), by simp, by simp⟩
+      within_self (by simp), by simp, group, List.perm_append_comm, fun x client => .inl client⟩
     intro r mem
     rcases List.mem_append.1 mem with mem | mem
     · exact apart_groups r mem
@@ -133,14 +186,14 @@ theorem place_ok (m : Nat) {U : Term → Prop} {group : Term} (grouped : Group U
   | t :: rest, indexed => by
     obtain ⟨first, position, natural, rfl, entries, cs, rfl, struct, clients, held⟩ := indexed t (by simp)
     obtain ⟨others, gcs, rfl, group_struct, group_clients, group_held⟩ := grouped
-    obtain ⟨joined, joined_ok, joined_held, joined_back⟩ :=
+    obtain ⟨joined, joined_ok, joined_held, joined_back, joined_forth⟩ :=
       flat_map_ok (d := Dispatcher.ofTable Erlang.program.fun_table m)
         (f := .function false "Elixir.ExVrp.SameVehicleGroup" "-place_merged/3-fun-0-" 1 #[]) (p := Indexed U)
         (q := U) (fun x ⟨g, i, _, same, ge, gcs', g_map, _, g_clients, g_held⟩ => ⟨gcs', by
           subst same g_map
           exact clients_fun m i g_clients, g_held⟩)
         (.tuple #[.map entries, .integer position] :: rest) indexed
-    obtain ⟨unique, unique_ok, unique_held, unique_back⟩ :=
+    obtain ⟨unique, unique_ok, unique_held, unique_within, unique_back⟩ :=
       uniq_ok (d := Dispatcher.ofTable Erlang.program.fun_table m)
         (f := .function false "Elixir.Enum" "-uniq/1-fun-0-" 1 #[]) (q := U)
         (fun x => by simp [Erlang.program.«Elixir.Enum:-uniq/1-fun-0-/1».pure, Elixir.Enum.«-uniq/1-fun-0-/1»])
@@ -158,14 +211,16 @@ theorem place_ok (m : Nat) {U : Term → Prop} {group : Term} (grouped : Group U
         rw [search] at lookup
         simp at lookup
       | some e => simp
-    obtain ⟨rs, inserted, inserted_held, merged_mem, apart_mem, len⟩ :=
+    obtain ⟨rs, inserted, perm⟩ :=
       insert_at_ok (.map (Term.mapPut (.atom "clients") (Term.list unique) entries)) apart natural
+    have merged_clients : Term.mapLookup (Term.mapPut (.atom "clients") (Term.list unique) entries) (.atom "clients") =
+        some (Term.list unique) := by simp [Term.mapLookup_mapPut]
     have covered : ∀ c, c ∈ joined ++ gcs → Covers rs c := fun c mem => by
       rcases unique_back c mem with ⟨w, w_mem, same⟩ | seen
-      · exact ⟨_, merged_mem, w, ⟨_, unique, rfl, by simp [Term.mapLookup_mapPut], w_mem⟩, same⟩
+      · exact ⟨_, perm.symm.subset (by simp), w, ⟨_, unique, rfl, merged_clients, w_mem⟩, same⟩
       · simp [Term.getMapKeys_single, Term.mapLookup] at seen
-    refine ⟨rs, ?_, ?_, apart_mem, fun c client => covered c (List.mem_append_right _
-      (mem_of_client group_clients client)), fun g i mem c client => ?_, len⟩
+    refine ⟨rs, ?_, ?_, fun c client => covered c (List.mem_append_right _ (mem_of_client group_clients client)),
+      fun g i mem c client => ?_, _, perm, fun x client => ?_⟩
     · simp only [Elixir.ExVrp.SameVehicleGroup.«place_merged/3», keys_of_group group_struct group_clients]
       simp [Elixir.Enum.«flat_map/2», joined_ok, Elixir.Enum.«uniq/1», Elixir.Enum.«uniq_by/2», unique_ok,
         Erlang.maps.«update/3»]
@@ -173,86 +228,185 @@ theorem place_ok (m : Nat) {U : Term → Prop} {group : Term} (grouped : Group U
       · exact inserted
       · contradiction
     · intro r mem
-      rcases inserted_held r mem with mem | rfl
+      rcases List.mem_cons.1 (perm.subset mem) with rfl | mem
+      · exact ⟨_, unique, rfl, by simp [Term.mapLookup_mapPut, struct], merged_clients, unique_held⟩
       · exact apart_groups r mem
-      · exact ⟨_, unique, rfl, by simp [Term.mapLookup_mapPut, struct], by simp [Term.mapLookup_mapPut],
-          unique_held⟩
     · obtain ⟨ge, gcs', rfl, g_clients, member⟩ := client
       exact covered c (List.mem_append_left _ (joined_back _ mem gcs' (clients_fun m i g_clients) c member))
+    · rcases List.mem_append.1 (unique_within x (mem_of_client merged_clients client)) with mem | mem
+      · obtain ⟨t', t_mem, zs, called, x_mem⟩ := joined_forth x mem
+        obtain ⟨g, i, _, rfl, ge, gcs', rfl, _, g_clients, _⟩ := indexed t' t_mem
+        rw [clients_fun m i g_clients] at called
+        obtain rfl := list_inj (Except.ok.inj called)
+        exact .inr ⟨_, t_mem, ge, gcs', rfl, g_clients, x_mem⟩
+      · exact .inl ⟨others, gcs, rfl, group_clients, mem⟩
 
-/-- `merge_into/3` keeps the accumulated groups groups of clients `U` holds for, makes at most one more, and
-keeps every client of them and of the group. -/
-theorem merge_into_ok (n : Nat) {U : Term → Prop} {group linking : Term} (grouped : Group U group)
-    (linked : Linking linking) (acc : List Term) (each : ∀ g ∈ acc, Group U g) :
+/-- `merge_into/3` keeps the accumulated groups groups of clients `U` holds for, makes at most one more, keeps
+every client of them and of the group, and keeps groups that share no linking client apart. -/
+theorem merge_into_ok (n : Nat) {U : Term → Prop} {group linking : Term} {set : List (Term × Term)}
+    (grouped : Group U group)
+    (set_keys : Term.getMapKeys [.atom "__struct__", .atom "map"] linking = [.atom "Elixir.MapSet", .map set])
+    (acc : List Term) (each : ∀ g ∈ acc, Group U g) :
     ∃ rs : List Term, Elixir.ExVrp.SameVehicleGroup.«merge_into/3» (Dispatcher.ofTable Erlang.program.fun_table (n + 3))
       group (Term.list acc) linking = .ok (Term.list rs) ∧ (∀ r ∈ rs, Group U r) ∧ (∀ g ∈ acc, Within rs g) ∧
-      Within rs group ∧ rs.length ≤ acc.length + 1 := by
-  obtain ⟨ys, ys_ok, ys_each, ys_every, ys_len⟩ := with_index_ok acc 0
+      Within rs group ∧ rs.length ≤ acc.length + 1 ∧ (Disjoint set acc → Disjoint set rs) := by
+  obtain ⟨others, os, same_group, group_struct, group_clients, group_held⟩ := grouped
+  subst same_group
+  obtain ⟨ys, ys_ok, ys_each, ys_every, ys_firsts⟩ := with_index_ok acc 0
   have ys_indexed : ∀ y ∈ ys, Indexed U y := fun y mem => by
     obtain ⟨g, member, i, natural, rfl⟩ := ys_each y mem
     exact ⟨g, i, natural, rfl, each g member⟩
-  obtain ⟨ls, rs, split_ok, ls_indexed, rs_indexed, split_cover, split_len⟩ :=
+  obtain ⟨ls, rs, split_ok, ls_indexed, rs_indexed, split_perm, -, rs_dropped, -⟩ :=
     split_foldl_ok (n := n + 2)
-      (f := .function false "Elixir.ExVrp.SameVehicleGroup" "-merge_into/3-fun-0-" 1 #[group, linking])
+      (f := .function false "Elixir.ExVrp.SameVehicleGroup" "-merge_into/3-fun-0-" 1 #[.map others, linking])
       (p := Indexed U) (fun t ⟨g, i, _, same, g_group⟩ => by
         subst same
-        obtain ⟨v, called⟩ := linked_total n g_group grouped linked
-        exact ⟨v, by simp [Erlang.program.«Elixir.ExVrp.SameVehicleGroup:-merge_into/3-fun-0-/1».pure,
-          Elixir.ExVrp.SameVehicleGroup.«-merge_into/3-fun-0-/3», called]⟩)
+        obtain ⟨v, called, -⟩ := merge_judged n group_struct group_clients set_keys i g_group
+        exact ⟨v, called⟩)
       ys ys_indexed [] [] (by simp) (by simp)
-  obtain ⟨apart, apart_ok, apart_back, apart_forth, apart_len⟩ :=
-    map_ok (d := Dispatcher.ofTable Erlang.program.fun_table (n + 3))
-      (f := .function false "Elixir.ExVrp.SameVehicleGroup" "-merge_into/3-fun-1-" 1 #[]) (p := Indexed U)
-      (q := fun t g => (∃ i : Int, t = .tuple #[g, .integer i]) ∧ Group U g) (by simp [Erlang.erlang.«is_function/2»])
-      (fun t ⟨g, i, _, same, g_group⟩ => ⟨g, by
-        subst same
-        simp [Erlang.program.«Elixir.ExVrp.SameVehicleGroup:-merge_into/3-fun-1-/1».pure,
-          Elixir.ExVrp.SameVehicleGroup.«-merge_into/3-fun-1-/1», Erlang.erlang.«element/2»], ⟨i, same⟩, g_group⟩)
-      rs.reverse (fun t mem => rs_indexed t (by simpa using mem))
-  have apart_groups : ∀ a ∈ apart, Group U a := fun a mem => by
-    obtain ⟨_, _, _, a_group⟩ := apart_back a mem
-    exact a_group
-  obtain ⟨placed, placed_ok, placed_groups, placed_apart, placed_group, placed_linked, placed_len⟩ :=
-    place_ok (n + 3) grouped apart apart_groups ls.reverse (fun t mem => ls_indexed t (by simpa using mem))
-  refine ⟨placed, ?_, placed_groups, fun g mem => ?_, placed_group, ?_⟩
-  · simp [Elixir.ExVrp.SameVehicleGroup.«merge_into/3», Elixir.Enum.«with_index/1», Elixir.Enum.«with_index/2»,
-      ys_ok, Elixir.Enum.«split_with/2», split_ok, reverse_list, Elixir.Enum.«map/2», apart_ok, placed_ok]
+  have apart_ok := map_eq (d := Dispatcher.ofTable Erlang.program.fun_table (n + 3))
+    (f := .function false "Elixir.ExVrp.SameVehicleGroup" "-merge_into/3-fun-1-" 1 #[]) (p := Indexed U)
+    (g := fstT) (by simp [Erlang.erlang.«is_function/2»]) (fun t ⟨g, i, _, same, _⟩ => by
+      subst same
+      simp [Erlang.program.«Elixir.ExVrp.SameVehicleGroup:-merge_into/3-fun-1-/1».pure,
+        Elixir.ExVrp.SameVehicleGroup.«-merge_into/3-fun-1-/1», Erlang.erlang.«element/2»])
+    rs.reverse (fun t mem => rs_indexed t (by simpa using mem))
+  have apart_groups : ∀ a ∈ rs.reverse.map fstT, Group U a := fun a mem => by
+    obtain ⟨t, t_mem, rfl⟩ := List.mem_map.1 mem
+    obtain ⟨g, i, _, rfl, g_group⟩ := rs_indexed t (by simpa using t_mem)
+    simpa using g_group
+  obtain ⟨placed, placed_ok, placed_groups, placed_group, placed_linked, merged, placed_perm, merged_clients⟩ :=
+    place_ok (n + 3) ⟨others, os, rfl, group_struct, group_clients, group_held⟩ (rs.reverse.map fstT)
+      apart_groups ls.reverse (fun t mem => ls_indexed t (by simpa using mem))
+  have placed_apart : ∀ a ∈ rs.reverse.map fstT, a ∈ placed := fun a mem =>
+    placed_perm.symm.subset (List.mem_cons_of_mem _ mem)
+  refine ⟨placed, ?_, placed_groups, fun g mem => ?_, placed_group, ?_, fun disjoint => ?_⟩
+  · simpa [Elixir.ExVrp.SameVehicleGroup.«merge_into/3», Elixir.Enum.«with_index/1», Elixir.Enum.«with_index/2»,
+      ys_ok, Elixir.Enum.«split_with/2», split_ok, reverse_list, Elixir.Enum.«map/2», apart_ok] using placed_ok
   · obtain ⟨i, in_ys⟩ := ys_every g mem
-    rcases split_cover _ (.inl in_ys) with in_ls | in_rs
+    rcases List.mem_append.1 (split_perm.symm.subset (by simpa using in_ys)) with in_ls | in_rs
     · exact placed_linked g i (by simpa using in_ls)
-    · obtain ⟨y, y_mem, ⟨i', same⟩, -⟩ := apart_forth _ (by simpa using in_rs)
-      simp at same
-      obtain ⟨rfl, -⟩ := same
-      exact within_self (placed_apart _ y_mem)
-  · rw [placed_len, apart_len, List.length_reverse]
-    simp at split_len
+    · exact within_self (placed_apart g (List.mem_map.2 ⟨_, by simpa using in_rs, by simp⟩))
+  · have counted := split_perm.length_eq
+    have ys_len : ys.length = acc.length := by rw [← ys_firsts, List.length_map]
+    rw [placed_perm.length_eq]
+    simp at counted ⊢
     omega
+  · have perm : (ls.reverse.map fstT ++ rs.reverse.map fstT).Perm acc := by
+      rw [← ys_firsts, ← List.map_append]
+      exact (((List.reverse_perm ls).append (List.reverse_perm rs)).trans (by simpa using split_perm)).map fstT
+    obtain ⟨-, apart_disjoint, across⟩ :=
+      List.pairwise_append.1 (List.Perm.pairwise perm.symm disjoint (fun h => apart_symm h))
+    have apart_group : ∀ a ∈ rs.reverse.map fstT, ¬ Shares set a (.map others) := fun a mem => by
+      obtain ⟨t, t_mem, rfl⟩ := List.mem_map.1 mem
+      obtain ⟨g, i, _, rfl, g_group⟩ := rs_indexed t (by simpa using t_mem)
+      rcases rs_dropped _ (by simpa using t_mem) with nothing | ⟨v, called, falsy⟩
+      · simp at nothing
+      · obtain ⟨w, called', verdict⟩ := merge_judged n group_struct group_clients set_keys i g_group
+        rw [called] at called'
+        cases called'
+        simpa using verdict.1 falsy
+    refine List.Perm.pairwise placed_perm.symm (List.pairwise_cons.2 ⟨fun a a_mem shared => ?_, apart_disjoint⟩)
+      (fun h => apart_symm h)
+    obtain ⟨x, y, x_merged, y_a, same, held⟩ := shared
+    rcases merged_clients x x_merged with x_group | ⟨t, t_mem, x_t⟩
+    · exact apart_group a a_mem (shares_symm ⟨x, y, x_group, y_a, same, held⟩)
+    · exact across _ (List.mem_map.2 ⟨t, t_mem, rfl⟩) a a_mem ⟨x, y, x_t, y_a, same, held⟩
+
+/-- `merge_into/3` appends a group that shares no linking client with any accumulated group. -/
+theorem merge_into_apart (n : Nat) {U : Term → Prop} {group linking : Term} {set : List (Term × Term)}
+    (grouped : Group U group)
+    (set_keys : Term.getMapKeys [.atom "__struct__", .atom "map"] linking = [.atom "Elixir.MapSet", .map set])
+    (acc : List Term) (each : ∀ g ∈ acc, Group U g) (apart : ∀ g ∈ acc, ¬ Shares set g group) :
+    Elixir.ExVrp.SameVehicleGroup.«merge_into/3» (Dispatcher.ofTable Erlang.program.fun_table (n + 3))
+      group (Term.list acc) linking = .ok (Term.list (acc ++ [group])) := by
+  obtain ⟨others, os, same_group, group_struct, group_clients, -⟩ := grouped
+  subst same_group
+  obtain ⟨ys, ys_ok, ys_each, -, ys_firsts⟩ := with_index_ok acc 0
+  have ys_indexed : ∀ y ∈ ys, Indexed U y := fun y mem => by
+    obtain ⟨g, member, i, natural, rfl⟩ := ys_each y mem
+    exact ⟨g, i, natural, rfl, each g member⟩
+  obtain ⟨ls, rs, split_ok, -, -, -, -, -, exact⟩ :=
+    split_foldl_ok (n := n + 2)
+      (f := .function false "Elixir.ExVrp.SameVehicleGroup" "-merge_into/3-fun-0-" 1 #[.map others, linking])
+      (p := Indexed U) (fun t ⟨g, i, _, same, g_group⟩ => by
+        subst same
+        obtain ⟨v, called, -⟩ := merge_judged n group_struct group_clients set_keys i g_group
+        exact ⟨v, called⟩)
+      ys ys_indexed [] [] (by simp) (by simp)
+  obtain ⟨rfl, rfl⟩ := exact (fun t mem => by
+    obtain ⟨g, member, i, _, rfl⟩ := ys_each t mem
+    obtain ⟨v, called, verdict⟩ := merge_judged n group_struct group_clients set_keys i (each g member)
+    exact ⟨v, called, verdict.2 (apart g member)⟩)
+  have apart_ok := map_eq (d := Dispatcher.ofTable Erlang.program.fun_table (n + 3))
+    (f := .function false "Elixir.ExVrp.SameVehicleGroup" "-merge_into/3-fun-1-" 1 #[]) (p := Indexed U)
+    (g := fstT) (by simp [Erlang.erlang.«is_function/2»]) (fun t ⟨g, i, _, same, _⟩ => by
+      subst same
+      simp [Erlang.program.«Elixir.ExVrp.SameVehicleGroup:-merge_into/3-fun-1-/1».pure,
+        Elixir.ExVrp.SameVehicleGroup.«-merge_into/3-fun-1-/1», Erlang.erlang.«element/2»])
+    ys ys_indexed
+  rw [ys_firsts] at apart_ok
+  simp [Elixir.ExVrp.SameVehicleGroup.«merge_into/3», Elixir.Enum.«with_index/1», Elixir.Enum.«with_index/2»,
+    ys_ok, Elixir.Enum.«split_with/2», split_ok, reverse_list, reverse_nil, Elixir.Enum.«map/2»,
+    apart_ok, Elixir.ExVrp.SameVehicleGroup.«place_merged/3»]
+  simpa using Erlang.erlang.«++/2_lists» acc [.map others]
 
 /-- `merge_through/2` returns groups of clients `U` holds for, from groups of them, never more groups than it was
-given, and keeps every client of them. -/
-theorem merge_through_ok (n : Nat) {U : Term → Prop} {linking : Term} (linked : Linking linking) (gs : List Term)
-    (each : ∀ g ∈ gs, Group U g) :
+given, keeps every client of them, and no two of the groups it returns share a linking client. -/
+theorem merge_through_ok (n : Nat) {U : Term → Prop} {linking : Term} {set : List (Term × Term)}
+    (set_keys : Term.getMapKeys [.atom "__struct__", .atom "map"] linking = [.atom "Elixir.MapSet", .map set])
+    (gs : List Term) (each : ∀ g ∈ gs, Group U g) :
     ∃ rs : List Term, Elixir.ExVrp.SameVehicleGroup.«merge_through/2»
       (Dispatcher.ofTable Erlang.program.fun_table (n + 4)) (Term.list gs) linking = .ok (Term.list rs) ∧
-        (∀ r ∈ rs, Group U r) ∧ (∀ g ∈ gs, Within rs g) ∧ rs.length ≤ gs.length := by
-  obtain ⟨result, result_ok, rs, rfl, rs_groups, rs_within, rs_len⟩ :=
+        (∀ r ∈ rs, Group U r) ∧ (∀ g ∈ gs, Within rs g) ∧ rs.length ≤ gs.length ∧ Disjoint set rs := by
+  obtain ⟨result, result_ok, rs, rfl, rs_groups, rs_within, rs_len, rs_disjoint⟩ :=
     reduce_ok (d := Dispatcher.ofTable Erlang.program.fun_table (n + 4))
       (f := .function false "Elixir.ExVrp.SameVehicleGroup" "-merge_through/2-fun-0-" 2 #[linking])
       (p := Group U) (inv := fun done acc => ∃ rs : List Term, acc = Term.list rs ∧ (∀ r ∈ rs, Group U r) ∧
-        (∀ g ∈ done, Within rs g) ∧ rs.length ≤ done.length)
-      (by simp [Erlang.erlang.«is_function/2»]) (fun x acc done grouped ⟨rs, same, held, within, len⟩ => by
+        (∀ g ∈ done, Within rs g) ∧ rs.length ≤ done.length ∧ Disjoint set rs)
+      (by simp [Erlang.erlang.«is_function/2»]) (fun x acc done grouped ⟨rs, same, held, within, len, disjoint⟩ => by
         subst same
-        obtain ⟨merged, merged_ok, merged_groups, merged_acc, merged_group, merged_len⟩ :=
-          merge_into_ok n grouped linked rs held
+        obtain ⟨merged, merged_ok, merged_groups, merged_acc, merged_group, merged_len, merged_disjoint⟩ :=
+          merge_into_ok n grouped set_keys rs held
         refine ⟨_, by simp [Erlang.program.«Elixir.ExVrp.SameVehicleGroup:-merge_through/2-fun-0-/2».pure,
           Elixir.ExVrp.SameVehicleGroup.«-merge_through/2-fun-0-/3», merged_ok], merged, rfl, merged_groups,
-          fun g mem => ?_, by simp; omega⟩
+          fun g mem => ?_, by simp; omega, merged_disjoint disjoint⟩
         rcases List.mem_cons.1 mem with rfl | mem
         · exact merged_group
         · exact within_trans (within g mem) merged_acc)
-      gs each [] .nil ⟨[], rfl, by simp, by simp, by simp⟩
+      gs each [] .nil ⟨[], rfl, by simp, by simp, by simp, List.Pairwise.nil⟩
   exact ⟨rs, by simp [Elixir.ExVrp.SameVehicleGroup.«merge_through/2», Elixir.Enum.«reduce/3», result_ok],
-    rs_groups, fun g mem => rs_within g (by simpa using mem), by simpa using rs_len⟩
+    rs_groups, fun g mem => rs_within g (by simpa using mem), by simpa using rs_len, rs_disjoint⟩
+
+/-- `merge_through/2` returns groups no two of which share a linking client as they are. -/
+theorem merge_through_disjoint (n : Nat) {U : Term → Prop} {linking : Term} {set : List (Term × Term)}
+    (set_keys : Term.getMapKeys [.atom "__struct__", .atom "map"] linking = [.atom "Elixir.MapSet", .map set])
+    (gs : List Term) (each : ∀ g ∈ gs, Group U g) (disjoint : Disjoint set gs) :
+    Elixir.ExVrp.SameVehicleGroup.«merge_through/2» (Dispatcher.ofTable Erlang.program.fun_table (n + 4))
+      (Term.list gs) linking = .ok (Term.list gs) := by
+  have folded : ∀ xs acc : List Term, (∀ g ∈ acc ++ xs, Group U g) → Disjoint set (acc ++ xs) →
+      Elixir.Enum.«-reduce/3-lists^foldl/2-/3» (Dispatcher.ofTable Erlang.program.fun_table (n + 4)) (Term.list xs)
+        (Term.list acc) (.function false "Elixir.ExVrp.SameVehicleGroup" "-merge_through/2-fun-0-" 2 #[linking]) =
+        .ok (Term.list (acc ++ xs)) := by
+    intro xs
+    induction xs with
+    | nil =>
+      intro acc _ _
+      simp [Elixir.Enum.«-reduce/3-lists^foldl/2-/3», Erlang.erlang.«is_function/2»]
+    | cons x xs ih =>
+      intro acc groups apart
+      have across := (List.pairwise_append.1 apart).2.2
+      have merged := merge_into_apart n (groups x (by simp)) set_keys acc (fun g mem => groups g (by simp [mem]))
+        (fun g mem => across g mem x (by simp))
+      have shifted : acc ++ [x] ++ xs = acc ++ x :: xs := by simp
+      have rest := ih (acc ++ [x]) (by rw [shifted]; exact groups) (by rw [shifted]; exact apart)
+      rw [shifted] at rest
+      simp [Elixir.Enum.«-reduce/3-lists^foldl/2-/3»,
+        Erlang.program.«Elixir.ExVrp.SameVehicleGroup:-merge_through/2-fun-0-/2».pure,
+        Elixir.ExVrp.SameVehicleGroup.«-merge_through/2-fun-0-/3», merged, rest]
+  have whole := folded gs [] (by simpa using each) (by simpa using disjoint)
+  simp only [List.nil_append] at whole
+  simpa [Elixir.ExVrp.SameVehicleGroup.«merge_through/2», Elixir.Enum.«reduce/3»] using whole
 
 theorem proper_of : (t : Term) → «proper?/1» t = .ok Term.true → ∃ l, t = Term.list l
   | .nil, _ => ⟨[], rfl⟩
@@ -341,5 +495,47 @@ theorem kept_of {U : Term → Prop} (l : List Term) (formed : ∀ g ∈ l, ∃ c
       injection same_r with same_r
       subst same_r
       exact ⟨_, r_mem, rcs, keys_of_group struct r_clients, x, x_mem, same⟩)
+
+/-- `shares?/3` finds no client of the first list in the second that the linking set holds. -/
+theorem shares_false {linking : Term} {set : List (Term × Term)}
+    (set_keys : Term.getMapKeys [.atom "__struct__", .atom "map"] linking = [.atom "Elixir.MapSet", .map set])
+    {os : List Term} : (cs : List Term) →
+    (∀ c ∈ cs, ¬ ((∃ y ∈ os, Term.compareExact (Term.fuel y c) y c = .eq) ∧ (Term.mapLookup set c).isSome)) →
+    «shares?/3» (Term.list cs) (Term.list os) linking = .ok Term.false
+  | [], _ => by simp [«shares?/3»]
+  | c :: cs, apart => by
+    have rest := shares_false set_keys cs (fun d mem => apart d (by simp [mem]))
+    have here := apart c (by simp)
+    by_cases member : ∃ y ∈ os, Term.compareExact (Term.fuel y c) y c = .eq
+    · have absent : ¬ (Term.mapLookup set c).isSome := fun held => here ⟨member, held⟩
+      simp [«shares?/3», member, absent, rest, Elixir.MapSet.«member?/2», set_keys, Erlang.sets.«is_element/2»]
+    · simp [«shares?/3», member, rest]
+
+theorem apart_from_all_of {linking : Term} {set : List (Term × Term)}
+    (set_keys : Term.getMapKeys [.atom "__struct__", .atom "map"] linking = [.atom "Elixir.MapSet", .map set])
+    {U : Term → Prop} {entries : List (Term × Term)} {cs : List Term}
+    (struct : Term.mapLookup entries (.atom "__struct__") = some (.atom "Elixir.ExVrp.SameVehicleGroup"))
+    (clients : Term.mapLookup entries (.atom "clients") = some (Term.list cs)) :
+    (rest : List Term) → (∀ r ∈ rest, Group U r) → (∀ r ∈ rest, ¬ Shares set (.map entries) r) →
+    «apart_from_all?/3» (.map entries) (Term.list rest) linking = .ok Term.true
+  | [], _, _ => by simp [«apart_from_all?/3»]
+  | r :: rest, groups, apart => by
+    obtain ⟨others, os, rfl, other_struct, other_clients, -⟩ := groups r (by simp)
+    have shared := shares_false set_keys cs (fun c mem held => apart _ (by simp)
+      ((shares_of_clients clients other_clients).2 ⟨c, mem, held⟩))
+    simp [«apart_from_all?/3», keys_of_group struct clients, keys_of_group other_struct other_clients, shared,
+      apart_from_all_of set_keys struct clients rest (fun r mem => groups r (by simp [mem]))
+        (fun r mem => apart r (by simp [mem]))]
+
+theorem disjoint_of {linking : Term} {set : List (Term × Term)}
+    (set_keys : Term.getMapKeys [.atom "__struct__", .atom "map"] linking = [.atom "Elixir.MapSet", .map set])
+    {U : Term → Prop} : (rs : List Term) → (∀ r ∈ rs, Group U r) → Disjoint set rs →
+    «disjoint?/2» (Term.list rs) linking = .ok Term.true
+  | [], _, _ => by simp [«disjoint?/2»]
+  | r :: rs, groups, disjoint => by
+    obtain ⟨entries, cs, rfl, struct, clients, -⟩ := groups r (by simp)
+    obtain ⟨apart, rest⟩ := List.pairwise_cons.1 disjoint
+    simp [«disjoint?/2», apart_from_all_of set_keys struct clients rs (fun r mem => groups r (by simp [mem])) apart,
+      disjoint_of set_keys rs (fun r mem => groups r (by simp [mem])) rest]
 
 end Elixir.ExVrp.SameVehicleGroupLawsTest
