@@ -71,6 +71,14 @@ defmodule ExVrp.ModelIndexValidationTest do
         assert_error(%{model | vehicle_types: [Map.put(vt, carry, value)]}, "break_duration, drive_carry_in")
       end
     end
+
+    test "a num_available that is not a positive integer", %{model: model, vehicle_type: vt} do
+      rule = %{vt | max_drive_between_breaks: 100, break_duration: 10}
+
+      for type <- [vt, rule], num_available <- [0, -1, 1.5, :infinity, "2", [1]] do
+        assert_error(%{model | vehicle_types: [%{type | num_available: num_available}]}, "num_available")
+      end
+    end
   end
 
   describe "client groups" do

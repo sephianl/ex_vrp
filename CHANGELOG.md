@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.24.1
+
+### Fixed
+
+- **`Model.validate/1` requires `num_available` to be a positive integer.** It only rejected a
+  `num_available` at most zero, and a float, atom, binary or list is never that in term order. A
+  model with `num_available: 1.5` validated, then `to_native_model/1` and `to_problem_data/1`
+  raised `FunctionClauseError` building the break pool, and `num_available: :infinity` made
+  `validate/1` itself raise `ArithmeticError` in `ExVrp.Magnitudes`. Each now gets
+  `{:error, reasons}`.
+
 ## 0.24.0
 
 ### Changed

@@ -860,12 +860,12 @@ defmodule ExVrp.Model do
     invalid =
       vehicle_types
       |> Enum.with_index()
-      |> Enum.filter(fn {vt, _idx} -> vt.num_available <= 0 end)
+      |> Enum.reject(fn {vt, _idx} -> is_integer(vt.num_available) and vt.num_available > 0 end)
       |> Enum.map(fn {_vt, i} -> i end)
 
     case invalid do
       [] -> errors
-      _indices -> ["Vehicle type num_available must be > 0 at indices #{inspect(invalid)}" | errors]
+      _indices -> ["Vehicle type num_available must be a positive integer at indices #{inspect(invalid)}" | errors]
     end
   end
 
