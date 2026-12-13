@@ -27,7 +27,7 @@ theorem registered_list (f : Term) (valid : «registered?/1» f = .ok (.atom "tr
     · exact ⟨true, [], by simp [t, bool]⟩
     · by_cases f : name = "false"
       · exact ⟨false, [], by simp [f, bool]⟩
-      · simp [«registered?/1», Erlang.erlang.«is_boolean/1», t, f] at valid
+      · simp [t, f] at valid
   | case2 x rest notNil ih =>
     cases rest
     case nil => exact absurd rfl notNil
@@ -58,14 +58,14 @@ theorem count_code (d : Nat) : ∀ (bs : List Bool) (acc : Int),
     Elixir.Enum.«-count/2-lists^foldl/2-/3» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 1))
         (Term.list (bs.map bool)) (.integer acc) counter = .ok (.integer (acc + countTrue bs))
   | [], acc => by
-    simp [Elixir.Enum.«-count/2-lists^foldl/2-/3», countTrue, counter, Lynx.Except.guard, Lynx.Except.tryWith,
+    simp [Elixir.Enum.«-count/2-lists^foldl/2-/3», countTrue, counter,
       Erlang.erlang.«is_function/2»]
   | b :: bs, acc => by
     have ih := count_code d bs
     simp only [counter] at ih
     cases b <;> simp [Elixir.Enum.«-count/2-lists^foldl/2-/3», countTrue, counter, bool, ih,
       Elixir.Enum.«-count/2-fun-0-/3», Elixir.ExVrp.PenaltyManager.«-updated_penalty/3-fun-0-/1»,
-      Lynx.Except.guard, Lynx.Except.tryWith, Lynx.Term.isMember] <;> (try omega)
+      Lynx.Term.isMember] <;> (try omega)
     all_goals done
 
 theorem count_eq (d : Nat) (bs : List Bool) :
@@ -73,7 +73,7 @@ theorem count_eq (d : Nat) (bs : List Bool) :
         (.function false "Elixir.ExVrp.PenaltyManager" "-updated_penalty/3-fun-0-" 1 #[]) =
       .ok (.integer (countTrue bs)) := by
   have := count_code d bs 0
-  cases bs <;> simp_all [Elixir.Enum.«count/2», counter, Lynx.Except.guard, Lynx.Except.tryWith]
+  cases bs <;> simp_all [Elixir.Enum.«count/2», counter]
 
 theorem count_eq_cons (d : Nat) (b : Bool) (bs : List Bool) :
     Elixir.Enum.«count/2» (Lynx.Dispatcher.ofTable Erlang.program.fun_table (d + 1))
@@ -96,12 +96,12 @@ theorem not_true {r : Term} (h : Erlang.erlang.«not/1» r = .ok (.atom "true"))
 theorem lt_false_of_ge {a b : Term} (h : Erlang.erlang.«>=/2» a b = .ok (.atom "true")) :
     Erlang.erlang.«</2» a b = .ok (.atom "false") := by
   simp [Erlang.erlang.«>=/2», Erlang.erlang.«</2»] at h ⊢
-  cases c : Term.compare (Term.fuel a b) a b <;> simp_all [Ordering.isGE, Ordering.isLT]
+  cases c : Term.compare (Term.fuel a b) a b <;> simp_all
 
 theorem gt_false_of_le {a b : Term} (h : Erlang.erlang.«=</2» a b = .ok (.atom "true")) :
     Erlang.erlang.«>/2» a b = .ok (.atom "false") := by
   simp [Erlang.erlang.«=</2», Erlang.erlang.«>/2»] at h ⊢
-  cases c : Term.compare (Term.fuel a b) a b <;> simp_all [Ordering.isLE, Ordering.isGT]
+  cases c : Term.compare (Term.fuel a b) a b <;> simp_all
 
 /-- Clipping to `[mn, mx]` with `max` then `min` lands within the bounds when they are ordered. -/
 theorem clip_within (x mn mx : Term) (h : Erlang.erlang.«=</2» mn mx = .ok (.atom "true")) :
@@ -140,16 +140,16 @@ theorem catchup_false (n : Int) (target tolerance : Term)
   intro zero
   subst zero
   simp [Erlang.erlang.«=</2», Erlang.erlang.«>/2»] at law ⊢
-  cases h : Term.compare (Term.fuel target tolerance) target tolerance <;> simp_all [Ordering.isLE]
+  cases h : Term.compare (Term.fuel target tolerance) target tolerance <;> simp_all
 
 theorem empty_false_cons (dispatch : Dispatcher) (b : Bool) (bs : List Bool) :
     Elixir.Enum.«empty?/1» dispatch (Term.cons (bool b) (Term.list (bs.map bool))) = .ok (.atom "false") := by
-  simp [Elixir.Enum.«empty?/1», Lynx.Except.guard, Lynx.Except.tryWith, Erlang.erlang.«==/2»,
+  simp [Elixir.Enum.«empty?/1», Erlang.erlang.«==/2»,
     Lynx.Term.equal_eq_decide]
 
 theorem empty_false (dispatch : Dispatcher) (b : Bool) (bs : List Bool) :
     Elixir.Enum.«empty?/1» dispatch (Term.list ((b :: bs).map bool)) = .ok (.atom "false") := by
-  simp [Elixir.Enum.«empty?/1», Lynx.Except.guard, Lynx.Except.tryWith, Erlang.erlang.«==/2»,
+  simp [Elixir.Enum.«empty?/1», Erlang.erlang.«==/2»,
     Lynx.Term.equal_eq_decide]
 
 end Elixir.ExVrp.PenaltyManagerLawsTest

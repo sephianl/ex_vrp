@@ -14,7 +14,7 @@ defmodule ExVrp.RingBufferLawsTest do
   `n - 1` from any integer, so Lean cannot show it terminates. It is a `partial_fixpoint`, and
   the proof unfolds it once per element. The cutoffs are `Enum`'s paths for other enumerables
   and ranges and error formatting, which these inputs never reach. The lemmas are in
-  `ring_buffer_laws/`.
+  `ring_buffer_laws/` and `shared/list_duplicate/`.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -33,7 +33,7 @@ defmodule ExVrp.RingBufferLawsTest do
     cutoff Range
     termination_suffix &List.duplicate/3, ~LEAN"partial_fixpoint"
 
-    postlude "ring_buffer_laws"
+    postlude ["ring_buffer_laws", "shared/list_duplicate"]
 
     law a_new_buffer_is_empty(maxlen),
       requires: is_integer(maxlen) and maxlen > 0,
@@ -42,12 +42,9 @@ defmodule ExVrp.RingBufferLawsTest do
       cases maxlen <;> simp [«a_new_buffer_is_empty:requires/1», Erlang.erlang.«is_integer/1»] at requires
       rename_i m
       obtain ⟨n, rfl⟩ := Int.eq_ofNat_of_zero_le (Int.le_of_lt requires)
-      have hl := Erlang.erlang.«length/1_list» (List.replicate n (.atom "nil"))
-      simp only [List.length_replicate] at hl
       have hn : 0 < n := by omega
       simp [«a_new_buffer_is_empty:ensures/1», Elixir.ExVrp.RingBuffer.«new/1», Elixir.ExVrp.RingBuffer.«length/1»,
-        «valid?/1», duplicate2, hl, hn, Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms,
-        Lynx.Except.guard, Lynx.Except.tryWith]
+        «valid?/1», list_duplicate, hn, Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms]
       """
 
     law an_append_keeps_the_buffer_within_its_capacity(maxlen, buffer, head, size, value),
@@ -66,26 +63,23 @@ defmodule ExVrp.RingBufferLawsTest do
       cases hl : Erlang.erlang.«length/1» buffer <;> simp [hl] at requires
       rename_i len
       obtain ⟨xs, rfl, rfl⟩ := Erlang.erlang.«length/1_eq_ok».mp hl
-      cases head <;> simp [Erlang.erlang.«is_integer/1»] at requires
+      cases head <;> simp at requires
       rename_i h
-      cases size <;> simp [Erlang.erlang.«is_integer/1»] at requires
+      cases size <;> simp at requires
       rename_i s
       obtain ⟨⟨⟨⟨⟨hm, hlen⟩, h0⟩, hh⟩, s0⟩, sm⟩ := requires
       obtain ⟨hn, rfl⟩ := Int.eq_ofNat_of_zero_le h0
       have replaced := do_replace_at value xs hn (by omega)
-      have hl' := Erlang.erlang.«length/1_list» (xs.set hn value)
-      simp only [List.length_set] at hl'
       have nonzero : m ≠ 0 := by omega
       have notNeg : ¬ ((hn : Int) < 0) := by omega
-      have isList : Erlang.erlang.«is_list/1» (Lynx.Term.list xs) = .ok (.atom "true") := by cases xs <;> rfl
       have t0 : 0 ≤ ((hn : Int) + 1).tmod m := Int.tmod_nonneg _ (by omega)
       have t1 : ((hn : Int) + 1).tmod m < m := Int.tmod_lt_of_pos _ (by omega)
       by_cases le : s + 1 ≤ m <;>
       simp [«an_append_keeps_the_buffer_within_its_capacity:ensures/5», «valid?/1»,
         Elixir.ExVrp.RingBuffer.«append/2», Elixir.ExVrp.RingBuffer.«length/1», Elixir.List.«replace_at/3»,
-        replaced, hl', nonzero, notNeg, isList, t0, t1, hm, hlen, le, Int.isLE_compare, Lynx.Term.getMapKeys,
-        Lynx.Term.compareExact_atoms, Lynx.Except.guard, Lynx.Except.tryWith, Erlang.maps.«update/3», Lynx.Term.mapPut,
-        Erlang.erlang.«min/2», Erlang.erlang.«max/2»] <;> omega
+        replaced, nonzero, notNeg, t0, t1, hm, hlen, le, Int.isLE_compare, Lynx.Term.getMapKeys,
+        Lynx.Term.compareExact_atoms, Erlang.maps.«update/3», Lynx.Term.mapPut,
+        Erlang.erlang.«min/2»] <;> omega
       """
   end
 

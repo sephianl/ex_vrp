@@ -15,7 +15,7 @@ defmodule ExVrp.BreakPoolLawsTest do
   `List.duplicate/3` recurses on `n - 1` from any integer, so Lean cannot show it terminates and
   it is a `partial_fixpoint`; the proof unfolds it for each natural. The cutoffs are `Enum`'s paths
   for other enumerables and ranges and the error formatting none of these inputs reach. The
-  lemmas are in `break_pool_laws/`.
+  lemmas are in `break_pool_laws/` and `shared/list_duplicate/`.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -38,7 +38,7 @@ defmodule ExVrp.BreakPoolLawsTest do
     cutoff Range
     termination_suffix &List.duplicate/3, ~LEAN"partial_fixpoint"
 
-    postlude "break_pool_laws"
+    postlude ["break_pool_laws", "shared/list_duplicate"]
 
     law the_pool_appends_each_vehicles_breaks_then_its_rests(clients, vehicle_types),
       # credo:disable-for-next-line Credo.Check.Warning.ExpensiveEmptyEnumCheck
@@ -57,7 +57,7 @@ defmodule ExVrp.BreakPoolLawsTest do
       have valid := requires d (by omega)
       simp only [Lynx.apply, «the_pool_appends_each_vehicles_breaks_then_its_rests:requires/2»] at valid
       cases hl : Erlang.erlang.«length/1» clients <;> simp [hl] at valid
-      obtain ⟨cs, rfl, rfl⟩ := length_list _ _ hl
+      obtain ⟨cs, rfl, rfl⟩ := Erlang.erlang.«length/1_eq_ok».mp hl
       simp at valid
       obtain ⟨xs, rfl, each⟩ := counted_list _ _ valid
       obtain ⟨nb, hnb, code_breaks, law_breaks⟩ := sum_by_list_agree
@@ -86,9 +86,9 @@ defmodule ExVrp.BreakPoolLawsTest do
         sum_by_list_eq, code_breaks, law_breaks, code_rests, law_rests]
       by_cases zero : nb = 0 ∧ nr = 0
       · obtain ⟨rfl, rfl⟩ := zero
-        have whole := appended_prepend .nil (.integer 0) (.integer 0) cs
-        simp only [prepend_nil] at whole
-        simp [Elixir.ExVrp.Breaks.«append_pauses/3», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms, whole]
+        have whole := appended_prepend [] (.integer 0) (.integer 0) cs
+        simp only [List.append_nil] at whole
+        simp [Elixir.ExVrp.Breaks.«append_pauses/3», Lynx.Term.compareExact_atoms, whole]
         rw [«pauses?/3».eq_def]
         simp
         rw [«rests?/2».eq_def]
@@ -99,7 +99,7 @@ defmodule ExVrp.BreakPoolLawsTest do
           omega
         | cons x rest =>
           obtain ⟨a, b, r, hk, ha, hb, hb', hr, hr', capacity, n, hc, hn⟩ := each x (by simp)
-          obtain ⟨ys, rfl, rfl⟩ := length_list _ _ hn
+          obtain ⟨ys, rfl, rfl⟩ := Erlang.erlang.«length/1_eq_ok».mp hn
           obtain ⟨nbN, rfl⟩ := Int.eq_ofNat_of_zero_le hnb
           obtain ⟨nrN, rfl⟩ := Int.eq_ofNat_of_zero_le hnr
           unfold Elixir.ExVrp.Breaks.«append_pauses/3»
@@ -113,15 +113,13 @@ defmodule ExVrp.BreakPoolLawsTest do
             have hhd : Erlang.erlang.«hd/1» (Lynx.Term.list (.map entries :: rest)) = .ok (.map entries) := rfl
             simp [hhd, Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms]
             simp only [lookup_unfolded hc]
-            simp [hn, duplicate2, append_list, Elixir.Enum.«map/2», Elixir.Enum.«-map/2-lists^map/1-/2»,
-              Erlang.erlang.«is_function/2», Lynx.Except.guard, Lynx.Except.tryWith, Erlang.maps.«update/3»,
-              Lynx.Term.mapPut, Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms]
+            simp [hn, list_duplicate, Elixir.Enum.«map/2», Elixir.Enum.«-map/2-lists^map/1-/2»,
+              Erlang.erlang.«is_function/2», Erlang.maps.«update/3»,
+              Lynx.Term.mapPut, Lynx.Term.compareExact_atoms]
             rw [appended_prepend]
             apply pauses_all
-            · simp [«pause?/2», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms, Lynx.Except.guard,
-                Lynx.Except.tryWith]
-            · simp [«pause?/2», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms, Lynx.Except.guard,
-                Lynx.Except.tryWith]
+            · simp [«pause?/2», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms]
+            · simp [«pause?/2», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms]
       """
   end
 

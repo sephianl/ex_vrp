@@ -67,7 +67,7 @@ defmodule ExVrp.LoadSegmentLawsTest do
       requires: well_formed?(first) and well_formed?(second),
       ensures: well_formed?(LoadSegment.merge(first, second)),
       proof: ~LEAN"""
-      obtain ⟨first_valid, second_valid⟩ := andAlso_ok_true requires
+      obtain ⟨first_valid, second_valid⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp requires
       obtain ⟨a, rfl, a_delivered, a_picked⟩ := well_formed_shape first first_valid
       obtain ⟨b, rfl, b_delivered, b_picked⟩ := well_formed_shape second second_valid
       simp only [«merge_keeps_segments_well_formed:ensures/2», merge_term]
@@ -84,8 +84,8 @@ defmodule ExVrp.LoadSegmentLawsTest do
           LoadSegment.excess_load(LoadSegment.merge(first, second), capacity) >=
             LoadSegment.excess_load(second, capacity),
       proof: ~LEAN"""
-      obtain ⟨segments, capacity_valid⟩ := andAlso_ok_true requires
-      obtain ⟨first_valid, second_valid⟩ := andAlso_ok_true segments
+      obtain ⟨segments, capacity_valid⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp requires
+      obtain ⟨first_valid, second_valid⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp segments
       obtain ⟨a, rfl, a_delivery, a_pickup, a_excess⟩ := non_negative_shape first first_valid
       obtain ⟨b, rfl, b_delivery, b_pickup, b_excess⟩ := non_negative_shape second second_valid
       cases capacity <;> simp at capacity_valid
@@ -102,8 +102,8 @@ defmodule ExVrp.LoadSegmentLawsTest do
         LoadSegment.excess_load(LoadSegment.finalise(segment, capacity), capacity) ==
           LoadSegment.excess_load(segment, capacity),
       proof: ~LEAN"""
-      obtain ⟨rest, capacity_non_negative⟩ := andAlso_ok_true requires
-      obtain ⟨segment_valid, capacity_valid⟩ := andAlso_ok_true rest
+      obtain ⟨rest, capacity_non_negative⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp requires
+      obtain ⟨segment_valid, capacity_valid⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp rest
       obtain ⟨s, rfl⟩ := segment_shape segment segment_valid
       cases capacity <;> simp at capacity_valid
       rename_i capacity

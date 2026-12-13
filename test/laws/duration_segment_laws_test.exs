@@ -36,12 +36,12 @@ defmodule ExVrp.DurationSegmentLawsTest do
         DurationSegment.merge(second_edge, DurationSegment.merge(first_edge, first, second), third) ==
           DurationSegment.merge(first_edge, first, DurationSegment.merge(second_edge, second, third)),
       proof: ~LEAN"""
-      obtain ⟨rest, second_bounded⟩ := andAlso_ok_true requires
-      obtain ⟨rest, first_bounded⟩ := andAlso_ok_true rest
-      obtain ⟨rest, third_valid⟩ := andAlso_ok_true rest
-      obtain ⟨rest, second_valid⟩ := andAlso_ok_true rest
-      obtain ⟨edges, first_valid⟩ := andAlso_ok_true rest
-      obtain ⟨first_edge_valid, second_edge_valid⟩ := andAlso_ok_true edges
+      obtain ⟨rest, second_bounded⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp requires
+      obtain ⟨rest, first_bounded⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp rest
+      obtain ⟨rest, third_valid⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp rest
+      obtain ⟨rest, second_valid⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp rest
+      obtain ⟨edges, first_valid⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp rest
+      obtain ⟨first_edge_valid, second_edge_valid⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp edges
       obtain ⟨first_edge, rfl⟩ := integer_shape first_edge first_edge_valid
       obtain ⟨second_edge, rfl⟩ := integer_shape second_edge second_edge_valid
       obtain ⟨a, rfl⟩ := segment_shape first first_valid
@@ -58,8 +58,8 @@ defmodule ExVrp.DurationSegmentLawsTest do
       requires: segment?(segment) and is_integer(max_duration) and warps_forward?(segment),
       ensures: DurationSegment.time_warp(segment, max_duration) >= 0,
       proof: ~LEAN"""
-      obtain ⟨rest, warps⟩ := andAlso_ok_true requires
-      obtain ⟨segment_valid, max_valid⟩ := andAlso_ok_true rest
+      obtain ⟨rest, warps⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp requires
+      obtain ⟨segment_valid, max_valid⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp rest
       obtain ⟨s, rfl⟩ := segment_shape segment segment_valid
       obtain ⟨max_duration, rfl⟩ := integer_shape max_duration max_valid
       have warps := warps_forward_term s ▸ warps
@@ -72,9 +72,9 @@ defmodule ExVrp.DurationSegmentLawsTest do
       requires: segment?(segment) and is_integer(shorter) and is_integer(longer) and shorter <= longer,
       ensures: DurationSegment.time_warp(segment, longer) <= DurationSegment.time_warp(segment, shorter),
       proof: ~LEAN"""
-      obtain ⟨rest, ordered⟩ := andAlso_ok_true requires
-      obtain ⟨rest, longer_valid⟩ := andAlso_ok_true rest
-      obtain ⟨segment_valid, shorter_valid⟩ := andAlso_ok_true rest
+      obtain ⟨rest, ordered⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp requires
+      obtain ⟨rest, longer_valid⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp rest
+      obtain ⟨segment_valid, shorter_valid⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp rest
       obtain ⟨s, rfl⟩ := segment_shape segment segment_valid
       obtain ⟨shorter, rfl⟩ := integer_shape shorter shorter_valid
       obtain ⟨longer, rfl⟩ := integer_shape longer longer_valid
@@ -88,8 +88,8 @@ defmodule ExVrp.DurationSegmentLawsTest do
       requires: is_integer(edge) and segment?(first) and segment?(second),
       ensures: adds_up?(edge, first, second, DurationSegment.merge(edge, first, second)),
       proof: ~LEAN"""
-      obtain ⟨rest, second_valid⟩ := andAlso_ok_true requires
-      obtain ⟨edge_valid, first_valid⟩ := andAlso_ok_true rest
+      obtain ⟨rest, second_valid⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp requires
+      obtain ⟨edge_valid, first_valid⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp rest
       obtain ⟨edge, rfl⟩ := integer_shape edge edge_valid
       obtain ⟨a, rfl⟩ := segment_shape first first_valid
       obtain ⟨b, rfl⟩ := segment_shape second second_valid

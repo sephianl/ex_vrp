@@ -77,12 +77,12 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
       obtain ⟨c, gt, le⟩ := gt_le_bool duration (.integer 0)
       by_cases hd : drive = .atom "infinity" <;> by_cases hw : work = .atom "infinity"
       all_goals first
-        | (subst hd; subst hw; cases c <;> simp [gt, le, Erlang.erlang.«/=/2», Erlang.erlang.«==/2», Lynx.Term.equal_eq_decide])
-        | (subst hd; cases c <;> simp [gt, le, eq_atom_ne hw, Erlang.erlang.«/=/2», Erlang.erlang.«==/2»,
+        | (subst hd; subst hw; cases c <;> simp [gt, Erlang.erlang.«/=/2», Erlang.erlang.«==/2», Lynx.Term.equal_eq_decide])
+        | (subst hd; cases c <;> simp [gt, le, Erlang.erlang.«/=/2», Erlang.erlang.«==/2»,
             Lynx.Term.equal_eq_decide, hw])
-        | (subst hw; cases c <;> simp [gt, le, eq_atom_ne hd, Erlang.erlang.«/=/2», Erlang.erlang.«==/2»,
+        | (subst hw; cases c <;> simp [gt, le, Erlang.erlang.«/=/2», Erlang.erlang.«==/2»,
             Lynx.Term.equal_eq_decide, hd])
-        | (cases c <;> simp [gt, le, eq_atom_ne hd, eq_atom_ne hw, Erlang.erlang.«/=/2», Erlang.erlang.«==/2»,
+        | (cases c <;> simp [gt, le, Erlang.erlang.«/=/2», Erlang.erlang.«==/2»,
             Lynx.Term.equal_eq_decide, hd, hw])
       """
 
@@ -137,7 +137,7 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
       simp [«a_duty_rule_is_nil_or_a_duty_rule:ensures/1», «rests/3»,
         Elixir.ExVrp.Rests.«not_a_duty_rule?/1», Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms]
       cases rule <;> simp [Erlang.erlang.«==/2», Lynx.Term.equal_eq_decide]
-      all_goals (repeat' split) <;> simp_all [Erlang.erlang.«=:=/2», Lynx.Except.tryWith]
+      all_goals (repeat' split) <;> simp_all [Erlang.erlang.«=:=/2»]
       all_goals subst_vars
       all_goals (repeat' split) <;> simp_all
       """
@@ -184,7 +184,7 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
       obtain ⟨c, hc⟩ := natural_bool drive_carry
       obtain ⟨d, hd⟩ := natural_bool duty_after
       cases a <;> cases b <;> cases c <;> cases d <;>
-        simp [Elixir.Enum.«all?/2», Elixir.Enum.«predicate_list/3», Lynx.Except.guard,
+        simp [Elixir.Enum.«all?/2», Elixir.Enum.«predicate_list/3»,
           Elixir.ExVrp.Rests.«Elixir.ExVrp.VehicleTypeCheck:non_negative_integer?/1»,
           non_negative_integer_eq, ha, hb, hc, hd, Lynx.Term.isMember, Erlang.erlang.«not/1»,
           Erlang.erlang.«==/2», Lynx.Term.equal_eq_decide]
@@ -277,10 +277,10 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
       obtain ⟨s, rfl, -⟩ := natural_cases h_start
       by_cases inf : max_drive = .atom "infinity"
       · subst inf
-        simp [Lynx.Except.tryWith, Erlang.erlang.«/=/2», Lynx.Term.equal_eq_decide]
+        simp [Erlang.erlang.«/=/2», Lynx.Term.equal_eq_decide]
       · simp [eq_atom_ne inf] at h_max
         obtain ⟨m, rfl, -⟩ := natural_cases h_max
-        by_cases le : m ≤ s <;> simp [le, Lynx.Except.tryWith, Erlang.erlang.«/=/2», Lynx.Term.equal_eq_decide]
+        by_cases le : m ≤ s <;> simp [le, Erlang.erlang.«/=/2», Lynx.Term.equal_eq_decide]
       """
 
     law breaks_add_no_error_when_every_vehicle_type_keeps_the_rules(errors, vehicle_types),

@@ -131,7 +131,13 @@ jobs:
 
       - name: Run tests
         run: |
-          mix test
+          mix test --exclude laws
+
+      - name: Run laws
+        env:
+          LYNX_JOBS: 4
+        run: |
+          mix test --only laws --max-cases 1
 
       - name: Run production benchmarks
         timeout-minutes: 10

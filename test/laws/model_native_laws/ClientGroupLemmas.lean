@@ -15,24 +15,6 @@ namespace Elixir.ExVrp.ModelNativeLawsTest
 
 open Lynx
 
-theorem length_of_properList : (list : Term) → (elements : List Term) → list.properList? = some elements →
-    Erlang.erlang.«length/1» list = .ok (.integer elements.length)
-  | .nil, elements, proper => by
-    simp [Term.properList?] at proper
-    subst proper
-    rfl
-  | .cons _ tail, elements, proper => by
-    simp only [Term.properList?] at proper
-    cases rest : tail.properList? with
-    | none => simp [rest] at proper
-    | some others =>
-      simp [rest] at proper
-      subst proper
-      simp [Erlang.erlang.«length/1», length_of_properList tail others rest]
-  | .integer _, _, proper | .float _, _, proper | .atom _, _, proper | .reference _, _, proper
-  | .function .., _, proper | .pid _, _, proper | .tuple _, _, proper | .map _, _, proper
-  | .bitstring .., _, proper => by simp [Term.properList?] at proper
-
 /-- `List.to_tuple/1` of the clients has as many elements as there are clients. -/
 theorem tuple_of_clients {clients tuple : Term}
     (made : Erlang.erlang.«list_to_tuple/1» clients = .ok tuple) :
@@ -45,7 +27,8 @@ theorem tuple_of_clients {clients tuple : Term}
     simp only [proper] at made
     split at made
     · cases made
-      exact ⟨elements.length, by simp [Erlang.erlang.«tuple_size/1»], length_of_properList clients elements proper⟩
+      obtain rfl := Term.properList?_eq_some.mp proper
+      exact ⟨elements.length, by simp [Erlang.erlang.«tuple_size/1»], by simp⟩
     · simp at made
 
 theorem client_within_of_indices {depth : Nat} {tuple : Term} {first count : Int}

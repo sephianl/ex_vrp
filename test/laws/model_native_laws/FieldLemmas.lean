@@ -10,13 +10,6 @@ namespace Elixir.ExVrp.ModelNativeLawsTest
 
 open Lynx
 
-theorem allElems_mono {p q : Term → Prop} (weaker : ∀ x, p x → q x) :
-    (list : Term) → AllElems p list → AllElems q list
-  | .nil, _ => trivial
-  | .cons head tail, ⟨first, rest⟩ => ⟨weaker head first, allElems_mono weaker tail rest⟩
-  | .integer _, held | .float _, held | .atom _, held | .reference _, held | .function .., held
-  | .pid _, held | .tuple _, held | .map _, held | .bitstring .., held => by simp [AllElems] at held
-
 /-- `Enum.reject/2` over a list leaves nothing only when the function returned a truthy value for
 every element. -/
 theorem reject_list_nil (dispatcher : Dispatcher) (function : Term) :
@@ -45,14 +38,7 @@ theorem map_get_found {key value : Term} {entries : List (Term × Term)}
     (got : Erlang.erlang.«map_get/2» key (.map entries) = .ok value) :
     Term.mapLookup entries key = some value := by
   simp only [Erlang.erlang.«map_get/2»] at got
-  change (entries.find? fun entry => Term.equalExact (Term.fuel key entry.1) key entry.1).map Prod.snd = _
-  split at got
-  · rename_i entry found
-    rw [found]
-    simp only [Option.map_some] at ⊢
-    cases got
-    rfl
-  · simp at got
+  split at got <;> simp_all [throw, throwThe, MonadExceptOf.throw]
 
 /-- Every field `non_list_fields/1` checks holds a list when it finds none that does not. -/
 theorem fields_listed {depth : Nat} {entries : List (Term × Term)}
@@ -68,7 +54,7 @@ theorem fields_listed {depth : Nat} {entries : List (Term × Term)}
   simp only [pure_bind] at listed
   unfold Elixir.Enum.«reject/2» at listed
   simp only [Erlang.erlang.«is_list/1», Lynx.Except.guard_ok] at listed
-  refine allElems_mono ?_ _ (reject_list_nil _ _ _ listed)
+  refine allElems_mono ?_ (reject_list_nil _ _ _ listed)
   intro field ⟨verdict, checked, truthy⟩
   simp only [Erlang.program.«Elixir.ExVrp.Model:-non_list_fields/1-fun-0-/1».pure,
     Elixir.ExVrp.Model.«-non_list_fields/1-fun-0-/2»] at checked
