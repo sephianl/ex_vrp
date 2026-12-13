@@ -280,6 +280,27 @@ defmodule ExVrp.ModelNativeLawsTest do
     end
   end
 
+  property "the native model of a generated model validate/1 accepts keeps every index in range" do
+    check all(model <- model(), max_runs: 2_000) do
+      if Model.validate(model) == :ok do
+        native = Model.to_native_model(model)
+        assert forbidden_within_clients?(native)
+        assert locks_within?(native)
+        assert shipments_within?(native)
+        assert same_vehicle_groups_within?(native)
+        assert client_groups_within?(native)
+        assert vehicle_type_depots_within?(native)
+        assert vehicle_type_profiles_within?(native)
+        assert client_groups_named?(native)
+        assert matrices_square?(native)
+        assert list_diagonals_zero?(native)
+        assert binary_diagonals_zero?(native)
+        assert profiles_within?(native)
+        assert penalties_within?(native)
+      end
+    end
+  end
+
   defp model do
     gen all(
           num_depots <- integer(1..2),
@@ -295,12 +316,14 @@ defmodule ExVrp.ModelNativeLawsTest do
           distance_diagonal <- diagonal(),
           duration_diagonal <- diagonal(),
           profiles <- maybe(list_of(profile(num_locations), length: 1)),
-          penalties <- maybe(list_of(penalty(num_locations), length: 1))
+          penalties <- maybe(list_of(penalty(num_locations), length: 1)),
+          breaks <- frequency([{2, constant([])}, {1, constant(max_drive_between_breaks: 100, break_duration: 10)}]),
+          required <- boolean()
         ) do
       %Model{
         depots: List.duplicate(%Depot{}, num_depots),
-        clients: List.duplicate(%Client{delivery: [0], pickup: [0]}, num_clients),
-        vehicle_types: List.duplicate(%VehicleType{num_available: 1, capacity: [1]}, num_types),
+        clients: List.duplicate(%Client{delivery: [0], pickup: [0], required: required}, num_clients),
+        vehicle_types: List.duplicate(struct(VehicleType, [num_available: 1, capacity: [1]] ++ breaks), num_types),
         distance_matrices: [square(distance_side, distance_diagonal)],
         duration_matrices: [Matrix.from_lists(square(duration_side, duration_diagonal))],
         profiles: profiles,
