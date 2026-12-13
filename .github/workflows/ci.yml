@@ -130,6 +130,8 @@ jobs:
           mix compile
 
       - name: Run tests
+        env:
+          LYNX_JOBS: 2
         run: |
           mix test
 
