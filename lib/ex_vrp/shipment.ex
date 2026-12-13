@@ -47,7 +47,7 @@ defmodule ExVrp.Shipment do
     shipments
     |> Enum.with_index()
     |> Enum.flat_map(fn {shipment, idx} -> shipment_errors(shipment, idx, model, times_shipped) end)
-    |> Kernel.++(errors)
+    |> Enum.concat(errors)
   end
 
   defp shipment_errors(shipment, idx, model, times_shipped) do

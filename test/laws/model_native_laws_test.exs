@@ -35,7 +35,10 @@ defmodule ExVrp.ModelNativeLawsTest do
       matrices) of one non-negative integer per location.
 
   The matrix, diagonal and penalty checks report a literal message, so these proofs rest on every
-  later check keeping the errors it is handed (`Keeps` in `KeepsLemmas.lean`).
+  later check keeping the errors it is handed (`Keeps` in `KeepsLemmas.lean`). The shipment and
+  profile checks keep them only as a list, through `Enum.concat/2`'s and `Enum.reverse/2`'s list
+  clauses, so the proofs also carry that every check returns a list from the `[]` `validate/1`
+  starts from (`KeepsList` and `Lists`).
 
   `to_native_model/1` leaves these lists as they are, merges same-vehicle groups into unions of
   their clients, and only appends clients, so what holds for the validated model holds for the
