@@ -196,6 +196,16 @@ defmodule ExVrp.NeighbourhoodTest do
   # Test Fixtures
   # ---------------------------------------------------------------------------
 
+  describe "the solver's neighbourhood on a large model" do
+    test "equals the Elixir neighbourhood across blocks of clients, ties and breaks" do
+      {:ok, problem_data} = create_grid_problem()
+
+      elixir = Neighbourhood.compute_neighbours(problem_data, %NeighbourhoodParams{})
+
+      assert ExVrp.Native.build_neighbours_nif(problem_data) == elixir
+    end
+  end
+
   describe "compute_neighbours with breaks" do
     test "break clients neither have nor are neighbours, and take no client's place" do
       {:ok, problem_data} = create_small_problem_with_breaks()
@@ -222,6 +232,21 @@ defmodule ExVrp.NeighbourhoodTest do
     |> Model.add_client(delivery: [10])
     |> Model.add_vehicle_type(num_available: 1, capacity: [100], max_drive_between_breaks: 20, break_duration: 5)
     |> Model.set_euclidean_matrices([{0, 0}, {10, 0}, {10, 10}, {0, 10}, {5, 5}])
+    |> Model.to_problem_data()
+  end
+
+  # 600 clients on a 30 x 20 grid, more than two of the solver's 256-client blocks, so most
+  # pairs sit in different blocks and grid distances tie everywhere. The vehicle's break
+  # limits add break clients.
+  defp create_grid_problem do
+    coordinates = for y <- 0..19, x <- 0..29, do: {x * 3, y * 3}
+
+    coordinates
+    |> Enum.reduce(Model.add_depot(Model.new(), []), fn _coordinate, model ->
+      Model.add_client(model, delivery: [1])
+    end)
+    |> Model.add_vehicle_type(num_available: 1, capacity: [100], max_drive_between_breaks: 20, break_duration: 5)
+    |> Model.set_euclidean_matrices([{45, 30} | coordinates])
     |> Model.to_problem_data()
   end
 
