@@ -16,6 +16,19 @@ using ex_vrp::search::NodeOperator;
 using ex_vrp::search::RouteOperator;
 using ex_vrp::search::SearchSpace;
 
+namespace
+{
+// Whether client belongs to a required client group. The group operator keeps
+// exactly one such member in the solution, and a solution missing it is not
+// priced as worse, so no other move may take it out: the search would see a
+// saving, then have to put it back.
+bool inRequiredGroup(ex_vrp::ProblemData const &data,
+                     ex_vrp::ProblemData::Client const &client)
+{
+    return client.group && data.group(*client.group).required;
+}
+}  // namespace
+
 ex_vrp::Solution LocalSearch::operator()(ex_vrp::Solution const &solution,
                                          CostEvaluator const &costEvaluator,
                                          bool exhaustive,
@@ -524,21 +537,9 @@ bool LocalSearch::wouldViolateSameVehicle(Route::Node const *U,
     if (!currentRoute || currentRoute == targetRoute)
         return false;
 
-    // If the target route exists and has the same vehicle name as the current
-    // route, moving is allowed (same vehicle with different shifts).
-    if (targetRoute)
-    {
-        auto const *currentName
-            = data.vehicleType(currentRoute->vehicleType()).name;
-        auto const *targetName
-            = data.vehicleType(targetRoute->vehicleType()).name;
-
-        // If both have the same non-empty name, they represent the same
-        // vehicle (possibly with different shifts), so moving is allowed.
-        if (currentName && targetName && currentName[0] != '\0'
-            && std::strcmp(currentName, targetName) == 0)
-            return false;
-    }
+    // Moving to another shift of the same vehicle is always allowed.
+    if (targetRoute && sameVehicle(currentRoute, targetRoute))
+        return false;
 
     // Check each same-vehicle group U belongs to.
     for (auto const groupIdx : groups)
@@ -550,24 +551,37 @@ bool LocalSearch::wouldViolateSameVehicle(Route::Node const *U,
             if (otherClient == U->client())
                 continue;
 
-            auto const *otherNode = &solution_.nodes[otherClient];
-            if (!otherNode->route())
+            auto const *otherRoute = solution_.nodes[otherClient].route();
+            if (!otherRoute)
                 continue;  // Partner not placed yet, no constraint
 
-            // If partner is on the target route, moving U there is good
+            // If partner rides the target vehicle, moving U there is good
             // (brings them together).
-            if (otherNode->route() == targetRoute)
+            if (targetRoute && sameVehicle(otherRoute, targetRoute))
                 return false;
 
-            // If partner is on U's current route, moving U away would
-            // split them — only allow if the target route has another
-            // partner already (for multi-member groups).
-            if (otherNode->route() == currentRoute)
+            // If partner rides U's current vehicle, on this route or another
+            // shift of it, moving U to a different vehicle splits them.
+            // Removing U (no target) splits nothing for a partner on another
+            // shift, so only a partner on U's own route counts then.
+            if (otherRoute == currentRoute
+                || (targetRoute && sameVehicle(otherRoute, currentRoute)))
                 return true;
         }
     }
 
     return false;
+}
+
+bool LocalSearch::sameVehicle(Route const *route, Route const *other) const
+{
+    if (route == other)
+        return true;
+
+    auto const *name = data.vehicleType(route->vehicleType()).name;
+    auto const *otherName = data.vehicleType(other->vehicleType()).name;
+    return name && otherName && name[0] != '\0'
+           && std::strcmp(name, otherName) == 0;
 }
 
 bool LocalSearch::wouldPartnerViolateSameVehicle(Route::Node const *U,
@@ -822,47 +836,43 @@ void LocalSearch::applySameVehicleRepair(Route::Node *U,
 bool LocalSearch::wouldTailSwapSplitSVG(Route::Node const *U,
                                         Route::Node const *V) const
 {
-    auto const *rU = U->route();
-    auto const *rV = V->route();
+    return tailLeavesPartnerBehind(U, V) || tailLeavesPartnerBehind(V, U);
+}
 
-    // Check clients in U's tail (would move to V's route): if any SVG
-    // partner stays on U's route (at or before U), the swap splits them.
-    for (auto const *node = n(U); !node->isEndDepot(); node = n(node))
+bool LocalSearch::tailLeavesPartnerBehind(Route::Node const *split,
+                                          Route::Node const *otherSplit) const
+{
+    auto const *from = split->route();
+    auto const *to = otherSplit->route();
+
+    // Each tail crosses to the other route; everything else stays put.
+    auto const routeAfterSwap = [&](Route::Node const *node) -> Route const *
+    {
+        if (node->route() == from && node->idx() > split->idx())
+            return to;
+
+        if (node->route() == to && node->idx() > otherSplit->idx())
+            return from;
+
+        return node->route();
+    };
+
+    for (auto const *node = n(split); !node->isEndDepot(); node = n(node))
     {
         if (node->isDepot())
             continue;
 
         for (auto const groupIdx : clientToSameVehicleGroups_[node->client()])
-        {
             for (auto const partner : data.sameVehicleGroup(groupIdx))
             {
-                if (partner == node->client())
-                    continue;
                 auto const *pNode = &solution_.nodes[partner];
-                if (pNode->route() == rU && pNode->idx() <= U->idx())
+                if (partner == node->client() || !pNode->route())
+                    continue;
+
+                if (sameVehicle(pNode->route(), from)
+                    && !sameVehicle(routeAfterSwap(pNode), to))
                     return true;
             }
-        }
-    }
-
-    // Check clients in V's tail (would move to U's route): if any SVG
-    // partner stays on V's route (at or before V), the swap splits them.
-    for (auto const *node = n(V); !node->isEndDepot(); node = n(node))
-    {
-        if (node->isDepot())
-            continue;
-
-        for (auto const groupIdx : clientToSameVehicleGroups_[node->client()])
-        {
-            for (auto const partner : data.sameVehicleGroup(groupIdx))
-            {
-                if (partner == node->client())
-                    continue;
-                auto const *pNode = &solution_.nodes[partner];
-                if (pNode->route() == rV && pNode->idx() <= V->idx())
-                    return true;
-            }
-        }
     }
 
     return false;
@@ -907,9 +917,11 @@ void LocalSearch::applyOptionalClientMoves(Route::Node *U,
     }
 
     // Required clients are not optional, and have just been inserted above
-    // if not already in the solution. Groups have their own operator and are
-    // not processed here.
-    if (uData.required || uData.group)
+    // if not already in the solution. A member of a required group is not
+    // optional either: the group operator keeps exactly one of them. A member
+    // of an optional group may be removed like any optional client, since the
+    // group operator only ever swaps members and never drops the last one.
+    if (uData.required || inRequiredGroup(data, uData))
         return;
 
     // Don't remove U if it would violate same-vehicle constraints, or if
@@ -939,7 +951,8 @@ void LocalSearch::applyOptionalClientMoves(Route::Node *U,
             return;
     }
 
-    if (U->route())
+    // Groups are inserted by the group operator, which knows their members.
+    if (U->route() || uData.group)
         return;
 
     // Attempt to insert U into the solution. This considers both existing
@@ -975,8 +988,10 @@ void LocalSearch::applyOptionalClientMoves(Route::Node *U,
         // V's place on V's route, so U must be allowed to go there — this is
         // an insertion, and it does not pass through Solution::insert, so U's
         // reachability and own same-vehicle groups are asked here. V goes
-        // alone, so a pickup with its delivery on board may not.
-        if (!vData.required && !wouldViolateSameVehicle(V, nullptr)
+        // alone, so a pickup with its delivery on board may not, and neither
+        // may the member a required group keeps in the solution.
+        if (!vData.required && !inRequiredGroup(data, vData)
+            && !wouldViolateSameVehicle(V, nullptr)
             && !carriesRoutedDelivery(V, data)
             && solution_.mayJoinStrictly(U->client(), route)
             && inplaceImproves(U, V, data, costEvaluator))
@@ -1023,7 +1038,8 @@ void LocalSearch::insertAfterPickupEjecting(Route::Node *U,
             continue;
 
         ProblemData::Client const &wData = data.location(W->client());
-        if (wData.required || wData.isBreak || carriesRoutedDelivery(W, data)
+        if (wData.required || inRequiredGroup(data, wData) || wData.isBreak
+            || carriesRoutedDelivery(W, data)
             || wouldViolateSameVehicle(W, nullptr))
             continue;
 
@@ -1554,8 +1570,12 @@ void LocalSearch::improveWithMultiTrip(
             // the two numbers have to be in the same currency. Here there is
             // no alternative to compare against — the threshold is a bare
             // zero — so the optimism is the mechanism, not a bug.
+            //
+            // A vehicle lock's price is not travel, though: it is a price the
+            // caller set for exactly this assignment, so it counts in full.
             Cost tripCost = -static_cast<Cost>(clientData.prize)
-                            + static_cast<Cost>(dist.get());
+                            + static_cast<Cost>(dist.get())
+                            + data.lockPenalty(route.vehicleType(), client);
 
             if (tripCost < bestCost)
             {

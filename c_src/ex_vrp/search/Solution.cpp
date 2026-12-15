@@ -442,7 +442,11 @@ bool Solution::insert(Route::Node *U,
 
         for (auto &route : routes)
         {
-            if (route.empty())
+            // A new trip is an insertion like the ones above, so it must keep
+            // to the same routes: one U's profile may visit, and the one its
+            // same-vehicle group already rides.
+            if (route.empty() || !isCompatibleRoute(&route)
+                || !isReachable(&route))
                 continue;
 
             auto const &vehType = data_.vehicleType(route.vehicleType());

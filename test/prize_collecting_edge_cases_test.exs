@@ -11,7 +11,9 @@ defmodule ExVrp.PrizeCollectingEdgeCasesTest do
 
   use ExUnit.Case, async: true
 
+  alias ExVrp.Fuzz.ModelSpec
   alias ExVrp.Model
+  alias ExVrp.Native
   alias ExVrp.Solver
 
   describe "cost symmetry verification" do
@@ -280,6 +282,129 @@ defmodule ExVrp.PrizeCollectingEdgeCasesTest do
       # Either visits (collects prize) or doesn't (saves vehicle cost)
       # Both are valid, solver chooses based on cost
       assert result.best.is_feasible
+    end
+  end
+
+  describe "mutually exclusive groups" do
+    @describetag :nif_required
+
+    test "local search drops a member whose visit costs more than its prize" do
+      {model, group} = Model.add_client_group(Model.add_depot(Model.new(), []), required: false)
+
+      model =
+        model
+        |> Model.add_client(delivery: [0])
+        |> Model.add_client(delivery: [0], group: group, required: false, prize: 10)
+        |> Model.add_vehicle_type(num_available: 1, capacity: [10])
+        |> Model.set_euclidean_matrices([{0, 0}, {10, 0}, {0, 500}])
+
+      {:ok, problem_data} = Model.to_problem_data(model)
+      {:ok, cost_evaluator} = Native.create_cost_evaluator(load_penalties: [20.0], tw_penalty: 20.0, dist_penalty: 20.0)
+      {:ok, detour} = Native.create_solution_from_routes_with_types(problem_data, [{0, [1, 2]}])
+      {:ok, searched} = Native.local_search_search_only(detour, problem_data, cost_evaluator, seed: 1)
+
+      assert Native.solution_routes(searched) == [[1]]
+    end
+
+    test "local search does not swap out the member a required group keeps" do
+      {model, group} =
+        Model.add_client_group(Model.add_depot(Model.new(), []), required: true, mutually_exclusive: true)
+
+      matrix = [[0, 0, 50], [0, 0, 50], [50, 50, 0]]
+      doubled = Enum.map(matrix, fn row -> Enum.map(row, &(2 * &1)) end)
+
+      model =
+        model
+        |> Model.add_client(delivery: [0], required: false, service_duration: 20)
+        |> Model.add_client(delivery: [0], group: group, required: false)
+        |> Model.add_vehicle_type(num_available: 1, capacity: [10], profile: 1, unit_duration_cost: 1)
+        |> Model.set_distance_matrices([matrix, doubled])
+        |> Model.set_duration_matrices([matrix, doubled])
+
+      {:ok, problem_data} = Model.to_problem_data(model)
+      {:ok, cost_evaluator} = Native.create_cost_evaluator(load_penalties: [20.0], tw_penalty: 20.0, dist_penalty: 20.0)
+      {:ok, start} = Native.create_solution_from_routes_with_types(problem_data, [{0, [2]}])
+
+      for seed <- 1..4 do
+        {:ok, searched} = Native.local_search_search_only(start, problem_data, cost_evaluator, seed: seed)
+
+        assert Native.solution_is_group_feasible(searched)
+        assert Native.solution_routes(searched) == [[2]]
+      end
+    end
+
+    # Found by ExVrp.SolverInvariantsPropertyTest. Delivery 3 fits after its
+    # pickup only by ejecting location 5, the one member of the required group
+    # in the solution; the group operator then put 5 back and the optional
+    # removal took 3 out again, round and round, ending costlier.
+    @ejection_spec %{
+      dims: 2,
+      num_depots: 1,
+      num_profiles: 1,
+      groups: [%{required: true, clients: [3, 4], mutually_exclusive: true}],
+      clients:
+        Enum.map(
+          [
+            {false, [0, 0], [0, 0], 0, nil, 0},
+            {true, [1, 0], [0, 0], 0, nil, 0},
+            {false, [5, 11], [0, 0], 0, nil, 300},
+            {false, [0, 0], [0, 0], 20, {200, 200}, 85},
+            {false, [6, 2], [8, 0], 0, nil, 0},
+            {true, [10, 11], [0, 8], 3, {153, 188}, 289},
+            {true, [2, 8], [0, 0], 7, nil, 181},
+            {true, [6, 12], [0, 0], 19, nil, 151}
+          ],
+          fn {required, delivery, pickup, service, window, prize} ->
+            %{
+              required: required,
+              delivery: delivery,
+              pickup: pickup,
+              service: service,
+              window: window,
+              release: 0,
+              prize: prize
+            }
+          end
+        ),
+      vehicle_types: [
+        %{
+          name: "shared",
+          profile: 0,
+          reload_depots: [],
+          capacity: [23, 21],
+          max_distance: :infinity,
+          tw_late: :infinity,
+          tw_early: 0,
+          start_late: nil,
+          num_available: 1,
+          depot: 0,
+          max_reloads: 0,
+          fixed_cost: 0,
+          unit_duration_cost: 0
+        }
+      ],
+      coordinates: List.duplicate({0, 0}, 9),
+      shipments: [{5, 2, [3, 0]}, {7, 6, [1, 0]}, {1, 0, [2, 2]}],
+      same_vehicle_groups: [],
+      forbidden: [[]],
+      locks: [%{client: 1, vehicle_type: 0, price: 0}, %{client: 4, vehicle_type: 0, price: 5000}]
+    }
+
+    test "inserting a delivery does not eject the member a required group keeps" do
+      {:ok, problem_data} = Model.to_problem_data(ModelSpec.build(@ejection_spec))
+
+      {:ok, cost_evaluator} =
+        Native.create_cost_evaluator(load_penalties: [20.0, 20.0], tw_penalty: 20.0, dist_penalty: 20.0)
+
+      {:ok, start} = Native.create_solution_from_routes_with_types(problem_data, [{0, [8, 5, 2, 6, 7]}])
+      start_cost = Native.solution_penalised_cost(start, cost_evaluator)
+
+      for seed <- 1..4 do
+        {:ok, searched} = Native.local_search_search_only(start, problem_data, cost_evaluator, seed: seed)
+
+        assert Native.solution_is_group_feasible(searched)
+        assert Native.solution_penalised_cost(searched, cost_evaluator) <= start_cost
+      end
     end
   end
 

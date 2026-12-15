@@ -1,6 +1,7 @@
 defmodule ExVrp.SameVehicleGroupTest do
   use ExUnit.Case, async: true
 
+  alias ExVrp.Fuzz.ModelSpec
   alias ExVrp.Model
   alias ExVrp.Native
   alias ExVrp.SameVehicleGroup
@@ -915,6 +916,73 @@ defmodule ExVrp.SameVehicleGroupTest do
         assert Solution.group_feasible?(result.best),
                "seed #{seed}: SVG members should be on the same vehicle"
       end
+    end
+  end
+
+  describe "a group spread over two shifts of one named vehicle" do
+    @describetag :nif_required
+
+    # Found by ExVrp.SolverInvariantsPropertyTest and shrunk. The group's two
+    # members are shipment deliveries, so they move with their pickups; with
+    # both on shifts of the "shared" vehicle, carrying one pair to the unnamed
+    # vehicle split the group, because only a partner on the same route
+    # counted as riding together.
+    @shifts_spec %{
+      dims: 1,
+      num_depots: 1,
+      num_profiles: 1,
+      clients:
+        Enum.map([{0, false, 0}, {0, true, 0}, {0, true, 0}, {4, true, 0}, {6, true, 0}, {2, true, 20}], fn
+          {delivery, required, service} ->
+            %{
+              service: service,
+              required: required,
+              release: 0,
+              window: nil,
+              delivery: [delivery],
+              pickup: [0],
+              prize: 0
+            }
+        end),
+      coordinates: [{0, 36}, {50, 6}, {10, 19}, {38, 39}, {28, 0}, {8, 0}, {0, 4}],
+      shipments: [{3, 2, [3]}, {5, 4, [0]}],
+      groups: [],
+      same_vehicle_groups: [[2, 4]],
+      forbidden: [[]],
+      locks: [%{client: 2, price: 0, vehicle_type: 0}, %{client: 3, price: 5000, vehicle_type: 1}],
+      vehicle_types:
+        Enum.map([{"", 8}, {"shared", 0}], fn {name, capacity} ->
+          %{
+            name: name,
+            profile: 0,
+            reload_depots: [],
+            max_reloads: :infinity,
+            unit_duration_cost: 0,
+            fixed_cost: 0,
+            capacity: [capacity],
+            max_distance: :infinity,
+            tw_late: :infinity,
+            tw_early: 0,
+            start_late: nil,
+            num_available: 3,
+            depot: 0
+          }
+        end)
+    }
+
+    test "local search keeps it on that vehicle" do
+      {:ok, problem_data} = Model.to_problem_data(ModelSpec.build(@shifts_spec))
+      {:ok, cost_evaluator} = Native.create_cost_evaluator(load_penalties: [20.0], tw_penalty: 20.0, dist_penalty: 20.0)
+
+      split =
+        for seed <- 1..40,
+            {:ok, start} = Native.create_random_solution(problem_data, seed: seed),
+            Native.solution_is_group_feasible(start),
+            {:ok, searched} = Native.local_search_search_only(start, problem_data, cost_evaluator, seed: seed),
+            not Native.solution_is_group_feasible(searched),
+            do: seed
+
+      assert split == []
     end
   end
 end

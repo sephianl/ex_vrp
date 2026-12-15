@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.24.5
+
+### Fixed
+
+Six search bugs, each found by the new solver fuzz tests (`ExVrp.SolverInvariantsPropertyTest`)
+and each pinned by its own regression test.
+
+- **A new trip no longer lands a client on a profile that forbids it, or away from its
+  same-vehicle group.** When no regular insertion improves, inserting a client with a prize tries
+  a new trip on a route that can reload. That loop picked its route without the reachability and
+  same-vehicle checks every other candidate in `Solution::insert` makes. Perturbation inserts
+  through it, so a solve could return a feasible solution that visits a forbidden location, which
+  `Model.set_forbidden/2` promises never happens.
+- **Local search drops a member of an optional client group when that improves.** The group
+  operator only ever swaps members and never removes the last one, and the optional-client
+  operator skipped every group member, so a perturbation that inserted one left it in for good,
+  whatever it cost. Members of an optional group are now removed like any optional client, as
+  PyVRP 0.14 does; members of a required group still are not.
+- **Replacing a client in place no longer swaps out the member a required group keeps.** The
+  replace path tested `required` but not the group, so it could drop a required group's only
+  member for a cheaper client. That costs nothing in the penalised cost, so the search then had to
+  put the member back elsewhere, ending costlier than it started. PyVRP 0.13.4 guards the same
+  path (#1045); the guard had never been ported.
+- **Inserting a shipment delivery no longer ejects the member a required group keeps.** The
+  ejecting insertion had the same gap as the replace path, and with the group operator putting the
+  member back and the optional removal taking the delivery out again, the search went round in a
+  circle until its caps stopped it on a costlier solution. All three paths now ask one
+  `inRequiredGroup` rule.
+- **A same-vehicle group spread over shifts of one named vehicle stays on that vehicle.** Moves
+  counted a partner as riding along only on the same route, not on another shift of the same
+  vehicle, so carrying a client (or a shipment pair, or a tail) to a differently named vehicle
+  split the group and cost its 500,000 penalty. Both the per-client check and the tail-swap check
+  now treat routes of one named vehicle as one vehicle.
+- **The last-resort multi-trip pass counts vehicle lock prices.** It prices a new trip as prize
+  against distance on purpose, but a lock price is no travel estimate, and leaving it out put
+  locked clients on the wrong vehicle for a fraction of their price.
+
 ## 0.24.1
 
 ### Fixed

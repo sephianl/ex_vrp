@@ -310,4 +310,37 @@ defmodule ExVrp.VehicleLockTest do
       assert Solution.lock_cost(result.best) == @group_price
     end
   end
+
+  describe "locks in the last-resort multi-trip pass" do
+    alias ExVrp.Native
+
+    @describetag :nif_required
+
+    # Client 2 is optional, near the depot, and locked to vehicle type 1, which
+    # cannot carry it. Its prize beats the trip's distance, so only its lock
+    # price can keep the multi-trip pass from adding it as a new trip.
+    defp locked_far_off_model do
+      matrix = [[0, 5, 5], [5, 0, 5], [5, 5, 0]]
+
+      Model.new()
+      |> Model.add_depot([])
+      |> Model.add_client(delivery: [10])
+      |> Model.add_client(delivery: [10], required: false, prize: 100)
+      |> Model.add_vehicle_type(num_available: 1, capacity: [10], reload_depots: [0])
+      |> Model.add_vehicle_type(num_available: 1, capacity: [0])
+      |> Model.set_distance_matrices([matrix])
+      |> Model.set_duration_matrices([matrix])
+      |> Model.set_vehicle_locks([%{location: 2, vehicle_type: 1, price: 5_000}])
+    end
+
+    test "a lock price above the prize keeps the client out" do
+      {:ok, problem_data} = Model.to_problem_data(locked_far_off_model())
+
+      {:ok, cost_evaluator} = Native.create_cost_evaluator(load_penalties: [20.0], tw_penalty: 20.0, dist_penalty: 20.0)
+      {:ok, start} = Native.create_solution_from_routes_with_types(problem_data, [{0, [1]}])
+      {:ok, searched} = Native.local_search_search_only(start, problem_data, cost_evaluator, seed: 1)
+
+      assert Native.solution_routes(searched) == [[1]]
+    end
+  end
 end

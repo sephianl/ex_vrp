@@ -105,6 +105,11 @@ class LocalSearch
     bool wouldViolateSameVehicle(Route::Node const *U,
                                  Route const *targetRoute) const;
 
+    // Whether two routes are driven by the same vehicle: they are one route,
+    // or their vehicle types share a non-empty name (shifts of one vehicle).
+    // A same-vehicle group may spread over such routes.
+    bool sameVehicle(Route const *route, Route const *other) const;
+
     // Checks if the other half of U's or V's shipment, which a move between
     // their routes may carry along, would violate same-vehicle constraints.
     [[gnu::noinline]] bool
@@ -182,6 +187,12 @@ class LocalSearch
     // Checks if swapping tails at U and V would split any SVG group.
     bool wouldTailSwapSplitSVG(Route::Node const *U,
                                Route::Node const *V) const;
+
+    // Checks whether the clients in the tail behind split, which a tail swap
+    // carries to the route of otherSplit, leave a group partner behind on a
+    // vehicle they rode before the swap and do not ride after it.
+    bool tailLeavesPartnerBehind(Route::Node const *split,
+                                 Route::Node const *otherSplit) const;
 
     // Updates solution state after an improving local search move.
     void update(Route *U, Route *V);

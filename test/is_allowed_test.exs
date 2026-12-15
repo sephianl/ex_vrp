@@ -422,6 +422,37 @@ defmodule ExVrp.IsAllowedTest do
       assert violations(multi_trip_model([[], [1]]), [[], [1]], 1..12) == []
     end
 
+    # Solution::insert, which perturbation calls, opens a new trip for a client
+    # with a prize when no regular insertion improves, and that loop chose its
+    # route without asking the profile. Here the reload-capable vehicle is the
+    # cheap one and may not visit client 2, so the new trip is the cheapest
+    # place for it and only the predicate keeps it off.
+    defp new_trip_model do
+      matrix = [
+        [0, 50, 52],
+        [50, 0, 14],
+        [52, 14, 0]
+      ]
+
+      doubled = Enum.map(matrix, fn row -> Enum.map(row, &(2 * &1)) end)
+
+      Model.new()
+      |> Model.add_depot([])
+      |> Model.add_client(delivery: [3])
+      |> Model.add_client(delivery: [0], prize: 300)
+      |> Model.add_vehicle_type(num_available: 1, capacity: [1000], profile: 1, unit_duration_cost: 1)
+      |> Model.add_vehicle_type(num_available: 1, capacity: [1000], profile: 0, reload_depots: [0])
+      |> Model.set_distance_matrices([matrix, doubled])
+      |> Model.set_duration_matrices([matrix, doubled])
+      |> Model.set_forbidden([[2], []])
+    end
+
+    test "perturbation does not open a new trip for a client on a profile that forbids it" do
+      solutions = local_search_from(new_trip_model(), [{0, [1, 2]}])
+
+      assert native_violations(solutions, [[], [2]]) == []
+    end
+
     test "multi-trip still serves everything when nothing is forbidden" do
       {:ok, result} = solve(multi_trip_model([]))
 
