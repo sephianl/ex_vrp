@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.24.4
+
+### Fixed
+
+- **A route's schedule ends inside the vehicle's time window.** The schedule's end-depot entry
+  used only the depot's own window, while the route is priced with the vehicle's. A route back
+  after the vehicle's `:time_windows` close reported no time warp at the end depot, so the
+  schedule's time warps summed to less than `ExVrp.Route.time_warp/1`. A route that time warps
+  back before the window opens now waits there, matching `end_time/1`. Found by the new route
+  evaluation property test, which holds every route statistic to an oracle that walks the route
+  clock forward.
+
 ## 0.24.1
 
 ### Fixed
