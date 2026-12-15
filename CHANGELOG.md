@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.25.0
+
+### Changed
+
+- **The search tries an unplanned client again after any move, not once per search.** An
+  unrouted client got one insertion attempt per local search: when it found no room, a later
+  move that freed time or capacity on a route never brought it back, until the next ILS
+  iteration perturbed the solution. It is now retested whenever the solution has changed since
+  its last test, as PyVRP does since #1224. The once-only rule guarded against an
+  insert/remove oscillation, which needs inexact deltas to happen; only forbidden windows price
+  inexactly here, so the guard now covers just the client this search took off a route with
+  forbidden windows, which stays out until the next solution is loaded, as before. On a seeded
+  detour that only fits an optional client once another move shortens it, main leaves the client
+  out on 7 of 30 seeds and this change on none (`optional_client_retest_test.exs`).
+
 ## 0.24.1
 
 ### Fixed

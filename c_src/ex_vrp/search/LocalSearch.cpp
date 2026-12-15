@@ -217,16 +217,7 @@ void LocalSearch::search(CostEvaluator const &costEvaluator, Reach reach)
 
             // First test removing or inserting U. Particularly relevant if not
             // all clients are required (e.g., when prize collecting).
-            // Only test if solution changed since last test (prevents
-            // oscillation)
-            bool shouldTest = (lastTested == -1);  // First time
-            if (!shouldTest && U->route())
-            {
-                // For routed clients, check if route was updated
-                shouldTest = (lastUpdated[U->route()->idx()] > lastTested);
-            }
-
-            if (shouldTest)
+            if (optionalMovesMayImprove(U, lastTested))
                 applyOptionalClientMoves(U, costEvaluator);
 
             // Evaluate moves involving the client's group, if it is in any.
@@ -889,6 +880,19 @@ void LocalSearch::applyEmptyRouteMoves(Route::Node *U,
     }
 }
 
+bool LocalSearch::optionalMovesMayImprove(Route::Node const *U,
+                                          int lastTested) const
+{
+    if (lastTested == -1)
+        return true;
+
+    if (U->route())
+        return lastUpdated[U->route()->idx()] > lastTested;
+
+    return static_cast<int>(numUpdates_) > lastTested
+           && !removedFromForbiddenWindowRoute_[U->client()];
+}
+
 void LocalSearch::applyOptionalClientMoves(Route::Node *U,
                                            CostEvaluator const &costEvaluator)
 {
@@ -936,7 +940,10 @@ void LocalSearch::applyOptionalClientMoves(Route::Node *U,
         // re-insertion recreates the same situation — causing an
         // infinite oscillation.  Skip re-insertion entirely.
         if (!vt.forbiddenWindows.empty())
+        {
+            removedFromForbiddenWindowRoute_[U->client()] = true;
             return;
+        }
     }
 
     if (U->route())
@@ -1995,6 +2002,9 @@ void LocalSearch::loadSolution(ex_vrp::Solution const &solution)
     std::fill(lastTestedNodes.begin(), lastTestedNodes.end(), -1);
     std::fill(lastTestedRoutes.begin(), lastTestedRoutes.end(), -1);
     std::fill(lastUpdated.begin(), lastUpdated.end(), 0);
+    std::fill(removedFromForbiddenWindowRoute_.begin(),
+              removedFromForbiddenWindowRoute_.end(),
+              false);
     searchSpace_.markAllPromising();
     numUpdates_ = 0;
 
@@ -2068,6 +2078,7 @@ LocalSearch::LocalSearch(ProblemData const &data,
       lastTestedNodes(data.numLocations()),
       lastTestedRoutes(data.numVehicles()),
       lastUpdated(data.numVehicles()),
+      removedFromForbiddenWindowRoute_(data.numLocations(), false),
       clientToSameVehicleGroups_(data.numLocations()),
       inSameVehicleGroup_(data.numLocations(), false)
 {

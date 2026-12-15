@@ -47,6 +47,17 @@ class LocalSearch
     std::vector<int> lastTestedRoutes;  // tracks route operator evaluation
     std::vector<int> lastUpdated;       // tracks when routes were last modified
 
+    // Clients this search removed from a route with forbidden windows. Their
+    // removal and reinsertion are both priced without the windows, so both can
+    // look improving; they stay out until the next solution is loaded.
+    std::vector<char> removedFromForbiddenWindowRoute_;
+
+    // Whether to test inserting or removing U, which was last tested at update
+    // lastTested: a routed U after its route changed, an unrouted U after any
+    // change to the solution.
+    [[nodiscard]] bool optionalMovesMayImprove(Route::Node const *U,
+                                               int lastTested) const;
+
     // Maps each client to the same-vehicle groups it belongs to.
     std::vector<std::vector<size_t>> clientToSameVehicleGroups_;
 
