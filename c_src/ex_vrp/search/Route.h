@@ -2704,22 +2704,22 @@ std::pair<Cost, Duration> Route::Proposal<Segments...>::foldDuration() const
                 // to end the segment within the depot's time windows to
                 // properly account for any release time on our segment.
                 //
-                // If the segment comes from a route (other.route() != nullptr),
-                // its duration() already includes the depot's service time.
-                // If not (e.g., ReloadDepotSegment), we need to add it here.
-                if (other.route() == nullptr)
-                {
-                    ProblemData::Depot const &depot
-                        = data.location(other.template last<WithBreaks>());
-                    DurationSegment const depotDS(
-                        depot.serviceDuration,
-                        0,
-                        0,
-                        std::numeric_limits<Duration>::max(),
-                        0);
-                    ds = DurationSegment::merge(edgeDur, depotDS, ds);
-                    edgeDur = 0;  // we are already there!
-                }
+                // The edge into the depot is merged before finalising, so the
+                // release time holds the vehicle at the depot, not at the
+                // trip's first stop. If the segment comes from a route
+                // (other.route() != nullptr), its duration() already includes
+                // the depot's service time. If not (e.g., ReloadDepotSegment),
+                // we need to add it here.
+                ProblemData::Depot const &depot
+                    = data.location(other.template last<WithBreaks>());
+                DurationSegment const depotDS(
+                    other.route() == nullptr ? depot.serviceDuration : 0,
+                    0,
+                    0,
+                    std::numeric_limits<Duration>::max(),
+                    0);
+                ds = DurationSegment::merge(edgeDur, depotDS, ds);
+                edgeDur = 0;  // we are already there!
                 ds = ds.finaliseFront();
             }
 

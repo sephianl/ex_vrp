@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.24.6
+
+### Fixed
+
+- **A release time on a later trip holds the vehicle at the reload depot, not at the trip's first
+  stop.** When a move's proposal joined a route segment ending at a reload depot to what follows,
+  it finalised the next trip before adding the travel out of the depot, so a release time
+  started the clock at the first stop and the lateness that travel causes went unpriced. Inserting
+  or moving a client with a release time to the start of a later trip looked better than it was.
+  The edge is now merged before finalising, as for a bare reload depot.
+- **Exchange no longer moves a segment that starts at a reload depot.** A reload depot carries
+  the trip number of the trip after it, so a segment starting at one passed the depot check, and
+  the depot node ended up in another route while its own route still owned it. The search never
+  starts a segment at a depot; the NIF's `exchange*_evaluate_nif` could.
+- **RelocateWithDepot evaluates to 0 when it finds no move.** It returned `INT64_MAX` (its
+  untouched best move) for a client right after a reload depot, and its evaluation of a client
+  against itself read an invalid segment and could crash the VM.
+- **`relocate_with_depot_apply_nif` hands a relocated client to its new route**, as the other
+  operators' apply NIFs do. Its old route kept owning it, so collecting that route freed a node
+  the new route still held.
+
+Found by `test/operator_delta_property_test.exs`, which holds every operator and primitive the
+NIF exposes to its evaluation: the change in penalised cost from applying the move, priced
+through the non-search `Route`, on random plans and on every combination of boundary values.
+Without the 0.24.2 fix below it also fails: a move's proposal (finalised at the front) and the
+route it produces (finalised at the back) disagree on the double-counted release time.
+
 ## 0.24.2
 
 ### Fixed

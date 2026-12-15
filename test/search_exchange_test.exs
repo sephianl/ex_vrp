@@ -1350,6 +1350,37 @@ defmodule ExVrp.SearchExchangeTest do
     end
   end
 
+  describe "segments that start at a reload depot" do
+    test "are not exchanged, so a reload depot never moves to another route" do
+      {:ok, problem_data} =
+        Model.new()
+        |> Model.add_depot([])
+        |> Model.add_client(delivery: [1])
+        |> Model.add_client(delivery: [1])
+        |> Model.add_client(delivery: [1])
+        |> Model.add_client(delivery: [1])
+        |> Model.add_vehicle_type(num_available: 2, capacity: [5], reload_depots: [0])
+        |> Model.set_euclidean_matrices([{0, 0}, {1, 0}, {2, 0}, {3, 0}, {4, 0}])
+        |> Model.to_problem_data()
+
+      {:ok, cost_evaluator} = Native.create_cost_evaluator(load_penalties: [10.0], tw_penalty: 1.0, dist_penalty: 1.0)
+      route1 = Native.make_search_route_nif(problem_data, [1, 2], 0, 0)
+      route2 = Native.make_search_route_nif(problem_data, [3, 0, 4], 1, 0)
+      u = Native.search_route_get_node_nif(route1, 1)
+      reload_depot = Native.search_route_get_node_nif(route2, 2)
+
+      operators = [
+        {&Native.create_exchange11_nif/1, &Native.exchange11_evaluate_nif/4},
+        {&Native.create_exchange21_nif/1, &Native.exchange21_evaluate_nif/4},
+        {&Native.create_exchange22_nif/1, &Native.exchange22_evaluate_nif/4}
+      ]
+
+      for {create, evaluate} <- operators do
+        assert evaluate.(create.(problem_data), u, reload_depot, cost_evaluator) == 0
+      end
+    end
+  end
+
   defp apply_exchange_evaluate(op, node1, node2, cost_evaluator) do
     cond do
       is_tuple(op) and elem(op, 0) == :exchange10 ->

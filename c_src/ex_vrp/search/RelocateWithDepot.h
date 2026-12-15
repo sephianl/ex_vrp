@@ -57,6 +57,9 @@ class RelocateWithDepot : public NodeOperator
     // n(V). This is a pure depot insertion without relocating any client.
     void evalInPlaceDepot(Route::Node *V, CostEvaluator const &costEvaluator);
 
+    // The best evaluated move's cost, or 0 when no move was evaluated.
+    Cost bestCost() const;
+
 public:
     Cost evaluate(Route::Node *U,
                   Route::Node *V,

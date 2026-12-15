@@ -97,6 +97,7 @@ bool Exchange<N, M>::containsDepot(Route::Node *node, size_t segLength) const
 
     return first == 0                               // contains start depot
            || last >= route.size() - 1              // contains end depot
+           || node->isReloadDepot()                 // starts at reload depot
            || node->trip() != route[last]->trip();  // contains reload depot
 }
 
