@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.25.0
+
+### Changed
+
+- **`RelocateShipment` skips a move whose pickup alone does not improve (PyVRP #1228).** Before
+  pricing the delivery's positions on V's route, it prices taking the pair off U's route and
+  putting only the pickup after V, V's load left as it is. Inserting the delivery as well adds
+  distance, duration and load, so on a matrix that obeys the triangle inequality a move that
+  fails this test cannot improve either, and its delivery positions go unpriced. U's side of the
+  move is priced once per (U, V) pair instead of once per delivery position, load included, so a
+  move that takes an overloaded route's pair elsewhere still passes. On a matrix that breaks the
+  triangle inequality the bound can skip a move that would have improved; upstream measured
+  1.5–4.5× more iterations on pickup-and-delivery instances for that trade.
+
 ## 0.24.1
 
 ### Fixed
