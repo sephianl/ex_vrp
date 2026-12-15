@@ -1,4 +1,6 @@
 [
+  # Tools whose package we do not use (doctor, knigge, gettext) stay out of the summary.
+  skipped: false,
   tools: [
     {:sobelow, "mix sobelow --exit --skip"},
     {:ex_dna, "mix ex_dna"},

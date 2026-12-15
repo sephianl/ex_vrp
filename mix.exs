@@ -45,7 +45,19 @@ defmodule ExVrp.MixProject do
       dialyzer: [
         plt_add_apps: [:mix, :inets, :ssl, :public_key]
       ],
-      aliases: aliases()
+      aliases: aliases(),
+      usage_rules: usage_rules()
+    ]
+  end
+
+  # `mix usage_rules.sync` links the rules our dependencies ship from AGENTS.md and copies the
+  # skills they ship into .claude/skills; `mix check` fails when either is stale. The rules this
+  # package ships for its users are `usage-rules.md`, not this.
+  defp usage_rules do
+    [
+      file: "AGENTS.md",
+      usage_rules: [{~r/.*/, link: :markdown}],
+      skills: [package_skills: [~r/.*/]]
     ]
   end
 
@@ -127,6 +139,8 @@ defmodule ExVrp.MixProject do
       {:ex_doc, ">= 0.0.0", only: [:dev, :test], runtime: false},
       {:sobelow, ">= 0.0.0", only: [:dev, :test], runtime: false},
       {:mix_audit, ">= 0.0.0", only: [:dev, :test], runtime: false},
+      # In :test as well, so `mix check` finds it and checks AGENTS.md and .claude/skills.
+      {:usage_rules, "~> 1.3", only: [:dev, :test], runtime: false},
 
       # Formatting
       {:styler, "~> 1.4", only: [:dev, :test], runtime: false}
