@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.24.7
+
+### Fixed
+
+- **A client group is always mutually exclusive, and `Model.validate/1` says so.** The solver
+  supports no other kind of group (`ProblemData::ClientGroup` fixes it, as in PyVRP), and the NIF
+  never passed `mutually_exclusive` on. Yet `ClientGroup.new/1` defaulted a required group to
+  `mutually_exclusive: false`, and `validate/1` accepted it. Such a model solved as "exactly one of
+  these": a required group of three prize-carrying clients came back with one visited. The
+  default is now `true` for every group, and `validate/1` rejects `false` with
+  `"Group i is not mutually exclusive; ..."`. Zelo builds every group with
+  `mutually_exclusive: true` and is unaffected. Found by the neighbourhood property test.
+
 ## 0.24.1
 
 ### Fixed
