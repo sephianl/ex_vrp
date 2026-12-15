@@ -675,6 +675,11 @@ theorem num_available_lists (d : Dispatcher) (model : Term) :
   unfold Lists Elixir.ExVrp.Model.«validate_vehicle_num_available/2»
   lists_step
 
+theorem vehicle_time_windows_lists (d : Dispatcher) (model : Term) :
+    Lists (fun errors => Elixir.ExVrp.Model.«validate_vehicle_time_windows/2» d errors model) := by
+  unfold Lists Elixir.ExVrp.Model.«validate_vehicle_time_windows/2»
+  lists_step
+
 theorem vehicle_capacity_lists (d : Dispatcher) (model : Term) :
     Lists (fun errors => Elixir.ExVrp.Model.«validate_vehicle_capacity/2» d errors model) := by
   unfold Lists Elixir.ExVrp.Model.«validate_vehicle_capacity/2»
@@ -735,6 +740,7 @@ theorem validate_late {n : Nat} {model v : Term}
   obtain ⟨_, h9, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
   obtain ⟨_, h10, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
   obtain ⟨_, h11, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨_, h11t, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
   obtain ⟨_, h12, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
   obtain ⟨_, h13, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
   obtain ⟨_, h14, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
@@ -764,6 +770,7 @@ theorem validate_late {n : Nat} {model v : Term}
   have l := client_release_times_lists _ _ _ _ l h9
   have l := depot_time_windows_lists _ _ _ _ l h10
   have l := num_available_lists _ _ _ _ l h11
+  have l := vehicle_time_windows_lists _ _ _ _ l h11t
   have l := vehicle_capacity_lists _ _ _ _ l h12
   have l := depot_indices_lists _ _ _ _ l h13
   have l := reload_depots_lists _ _ _ _ l h14

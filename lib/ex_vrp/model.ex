@@ -722,6 +722,7 @@ defmodule ExVrp.Model do
     |> validate_client_release_times(model)
     |> validate_depot_time_windows(model)
     |> validate_vehicle_num_available(model)
+    |> validate_vehicle_time_windows(model)
     |> validate_vehicle_capacity(model)
     |> validate_vehicle_depot_indices(model)
     |> validate_vehicle_reload_depots(model)
@@ -777,12 +778,12 @@ defmodule ExVrp.Model do
   end
 
   defp validate_capacity_dimensions(errors, %{clients: clients, vehicle_types: vehicle_types}) do
-    dims = length(hd(vehicle_types).capacity)
+    dims = dimension_count(hd(vehicle_types).capacity)
 
     invalid_indices =
       clients
       |> Enum.with_index()
-      |> Enum.filter(fn {c, _idx} -> length(c.delivery) != dims or length(c.pickup) != dims end)
+      |> Enum.filter(fn {c, _idx} -> dimension_count(c.delivery) != dims or dimension_count(c.pickup) != dims end)
       |> Enum.map(fn {_client, i} -> i end)
 
     case invalid_indices do
@@ -790,6 +791,12 @@ defmodule ExVrp.Model do
       _indices -> ["Clients #{inspect(invalid_indices)} have mismatched capacity dimensions" | errors]
     end
   end
+
+  defp dimension_count(amounts) when is_list(amounts), do: length(amounts)
+  defp dimension_count(_not_a_list), do: :not_a_list
+
+  defp any_negative?(amounts) when is_list(amounts), do: Enum.any?(amounts, &(&1 < 0))
+  defp any_negative?(_not_a_list), do: true
 
   defp validate_client_time_windows(errors, %{clients: clients}) do
     invalid =
@@ -821,7 +828,7 @@ defmodule ExVrp.Model do
     invalid =
       clients
       |> Enum.with_index()
-      |> Enum.filter(fn {c, _idx} -> Enum.any?(c.delivery, &(&1 < 0)) or Enum.any?(c.pickup, &(&1 < 0)) end)
+      |> Enum.filter(fn {c, _idx} -> any_negative?(c.delivery) or any_negative?(c.pickup) end)
       |> Enum.map(fn {_client, i} -> i end)
 
     case invalid do
@@ -869,11 +876,51 @@ defmodule ExVrp.Model do
     end
   end
 
+  defp validate_vehicle_time_windows(errors, %{vehicle_types: vehicle_types, depots: depots}) do
+    invalid =
+      vehicle_types
+      |> Enum.with_index()
+      |> Enum.reject(fn {vt, _idx} -> vehicle_time_windows_fit?(vt, depots) end)
+      |> Enum.map(fn {_vt, i} -> i end)
+
+    case invalid do
+      [] ->
+        errors
+
+      _indices ->
+        [
+          "Vehicle types need tw_early <= start_late <= tw_late, and a time window that overlaps " <>
+            "those of their start and end depots, at indices #{inspect(invalid)}"
+          | errors
+        ]
+    end
+  end
+
+  defp vehicle_time_windows_fit?(vt, depots) do
+    ordered_start?(vt.tw_early, latest_start(vt), vt.tw_late) and overlaps_depot?(vt, vt.start_depot, depots) and
+      overlaps_depot?(vt, vt.end_depot, depots)
+  end
+
+  defp overlaps_depot?(vt, depot, depots) when is_integer(depot) and depot >= 0,
+    do: depots |> Enum.fetch(depot) |> overlaps_fetched_depot?(vt)
+
+  defp overlaps_depot?(_vt, _invalid_depot, _depots), do: true
+
+  defp overlaps_fetched_depot?({:ok, %{tw_early: depot_early, tw_late: depot_late}}, vt),
+    do: depot_early <= vt.tw_late and depot_late >= vt.tw_early
+
+  defp overlaps_fetched_depot?(_missing_depot, _vt), do: true
+
+  defp latest_start(%{start_late: nil, tw_late: tw_late}), do: tw_late
+  defp latest_start(%{start_late: start_late}), do: start_late
+
+  defp ordered_start?(tw_early, start_late, tw_late), do: tw_early <= start_late and start_late <= tw_late
+
   defp validate_vehicle_capacity(errors, %{vehicle_types: vehicle_types}) do
     invalid =
       vehicle_types
       |> Enum.with_index()
-      |> Enum.filter(fn {vt, _idx} -> Enum.any?(vt.capacity, &(&1 < 0)) end)
+      |> Enum.filter(fn {vt, _idx} -> any_negative?(vt.capacity) end)
       |> Enum.map(fn {_vt, i} -> i end)
 
     case invalid do
@@ -937,11 +984,7 @@ defmodule ExVrp.Model do
     invalid =
       vehicle_types
       |> Enum.with_index()
-      |> Enum.filter(fn {vt, _idx} ->
-        Enum.any?(vt.forbidden_windows, fn {s, e} ->
-          s >= e or s < vt.tw_early or e > vt.tw_late
-        end)
-      end)
+      |> Enum.filter(fn {vt, _idx} -> invalid_forbidden_windows?(vt.forbidden_windows, vt) end)
       |> Enum.map(fn {_vt, i} -> i end)
 
     case invalid do
@@ -955,6 +998,14 @@ defmodule ExVrp.Model do
         ]
     end
   end
+
+  defp invalid_forbidden_windows?(windows, vt) when is_list(windows),
+    do: Enum.any?(windows, &invalid_forbidden_window?(&1, vt))
+
+  defp invalid_forbidden_windows?(_not_a_list, _vt), do: true
+
+  defp invalid_forbidden_window?({start, stop}, vt), do: start >= stop or start < vt.tw_early or stop > vt.tw_late
+  defp invalid_forbidden_window?(_not_a_window, _vt), do: true
 
   defp validate_penalties(errors, %{penalties: []}), do: errors
 

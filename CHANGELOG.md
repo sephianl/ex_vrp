@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.24.4
+
+### Fixed
+
+- **`Model.validate/1` refuses what the C++ refuses, so `to_problem_data/1` returns an error
+  instead of raising.** A property test that holds the two sides to each other
+  (`test/model_validation_agreement_test.exs`, every combination of boundary values plus random
+  models) found these, each accepted by `validate/1` and then refused by the C++ with an
+  `ArgumentError`, or wrapped around without a word:
+  - a negative number in any time, cost, load or limit (`tw_early: -1`, `fixed_cost: -1`,
+    `max_duration: -1`, ...), and a float, string or other term where a number belongs, which
+    `ExVrp.Magnitudes` skipped; it now requires a non-negative integer everywhere, with
+    `:infinity` (or `nil` where that is the default) only for a limit;
+  - `INT64_MAX` in a cost, unit cost, penalty or matrix cell, read as "no limit" and so never
+    bounded: a unit overtime cost or a distance cell of `INT64_MAX` gave a negative cost. Only a
+    limit may be `INT64_MAX` now, and not a limit between breaks or on a duty, which
+    `ExVrp.Breaks` reads as a number;
+  - a vehicle with `tw_early > start_late` or `start_late > tw_late`, or whose time window does
+    not overlap its start or end depot's;
+  - a client's `delivery` or `pickup`, a vehicle's `capacity`, or its `forbidden_windows` (or
+    one window in them) that is not a list (a pair), on which `validate/1` itself raised.
+
 ## 0.24.1
 
 ### Fixed

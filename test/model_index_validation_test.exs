@@ -128,6 +128,35 @@ defmodule ExVrp.ModelIndexValidationTest do
     end
   end
 
+  describe "vehicle time windows the C++ refuses" do
+    test "a latest start outside the vehicle's window", %{model: model, vehicle_type: vt} do
+      for {tw_early, start_late, tw_late} <- [{500, 100, 1000}, {0, 2000, 1000}] do
+        vt = %{vt | tw_early: tw_early, start_late: start_late, tw_late: tw_late}
+        assert_error(%{model | vehicle_types: [vt]}, "tw_early <= start_late <= tw_late")
+      end
+    end
+
+    test "a window that misses its depot's", %{model: model, vehicle_type: vt} do
+      [depot] = model.depots
+      model = %{model | depots: [%{depot | tw_early: 0, tw_late: 0}]}
+      assert_error(%{model | vehicle_types: [%{vt | tw_early: 1000}]}, "overlaps those of their start and end depots")
+    end
+  end
+
+  describe "list fields of a struct that are not lists are errors, not crashes" do
+    test "a client's delivery or pickup", %{model: model, clients: [first, second]} do
+      for field <- [:delivery, :pickup] do
+        assert {:error, _reasons} = Model.validate(%{model | clients: [Map.put(first, field, 5), second]})
+      end
+    end
+
+    test "a vehicle's forbidden windows, or one that is not a pair", %{model: model, vehicle_type: vt} do
+      for windows <- [5, [5], [{1}]] do
+        assert_error(%{model | vehicle_types: [%{vt | forbidden_windows: windows}]}, "forbidden windows invalid")
+      end
+    end
+  end
+
   describe "the NIF on an index validate/1 would reject" do
     test "raises for a fractional same-vehicle group member", %{model: model} do
       model = %{model | same_vehicle_groups: [%SameVehicleGroup{clients: [1.5, 2]}]}

@@ -16,8 +16,16 @@ defmodule ExVrp.Magnitudes do
       extended drive cost times the largest time. A route's distance or duration is at most
       that many legs, services and waits, so its cost stays below 2^62.
 
-  A limit without bound is `:infinity` or `INT64_MAX`, which the NIF turns `:infinity` into
-  and the C++ handles as its own case; neither is bounded. Penalties for infeasibility
+  Every number it reads must be a non-negative integer: the C++ refuses a negative one with an
+  `ArgumentError` from `to_problem_data/1`, and the NIF reads a float or another term as
+  something it was not. Only a limit (`@limits`: a latest time, a horizon, a maximum, a
+  capacity) may be left without bound, as `:infinity` or `INT64_MAX`, which the NIF turns
+  `:infinity` into and the C++ handles as its own case, or as `nil` where the field has no
+  default; neither is bounded. Anything else at `INT64_MAX`, such as a cost or a matrix cell,
+  is a number like any other and is bounded. So are the limits between breaks and on a duty
+  (`@limits_read_as_numbers_in_elixir`): `ExVrp.Breaks` and `ExVrp.Rests` read only `:infinity`
+  as no limit there, so at `INT64_MAX` they would size a break pool for a limit the C++ ignores.
+  Penalties for infeasibility
   saturate in the C++ (`MAX_PENALTY`), so they need no bound here. Production data sits far
   below both bounds: its largest number is a prize near 2^34, and its largest unit cost
   product near 2^43.
@@ -53,6 +61,24 @@ defmodule ExVrp.Magnitudes do
   @duty_rule_times [:rest_duration, :max_duty, :max_drive, :duty_carry_in, :drive_carry_in, :duty_after_end]
   @vehicle_type_distances [:max_distance, :max_distance_per_trip]
   @vehicle_type_time_unit_costs [:unit_duration_cost, :unit_overtime_cost]
+  @vehicle_type_counts [:max_reloads]
+
+  @limits [
+    :tw_late,
+    :shift_duration,
+    :max_drive,
+    :max_drive_between_breaks,
+    :max_work_between_breaks,
+    :start_late,
+    :max_duration,
+    :overtime_start,
+    :max_duty,
+    :max_distance,
+    :max_distance_per_trip,
+    :capacity,
+    :max_reloads
+  ]
+  @limits_read_as_numbers_in_elixir [:max_drive_between_breaks, :max_work_between_breaks, :max_duty]
 
   @doc "The largest finite number a model may hold."
   @spec max_value() :: pos_integer()
@@ -72,18 +98,47 @@ defmodule ExVrp.Magnitudes do
     times = times(model)
     distance_unit_costs = fields(model.vehicle_types, [:unit_distance_cost])
     time_unit_costs = time_unit_costs(model)
+    counts = fields(model.vehicle_types, @vehicle_type_counts)
+    named_values = Enum.concat([distances, times, loads(model), costs(model), distance_unit_costs, time_unit_costs])
+
+    named_values
+    |> Enum.concat(counts)
+    |> malformed_names()
+    |> bound_errors(named_values, model)
+  end
+
+  def validate(errors, %Model{}), do: errors
+
+  defp bound_errors([], named_values, model) do
+    distances = bounded(distances(model))
+    times = bounded(times(model))
+    distance_unit_costs = bounded(fields(model.vehicle_types, [:unit_distance_cost]))
+    time_unit_costs = bounded(time_unit_costs(model))
     stops = num_stops(model)
 
     Enum.concat([
-      oversized_errors(
-        Enum.concat([distances, times, loads(model), costs(model), distance_unit_costs, time_unit_costs])
-      ),
+      oversized_errors(bounded(named_values)),
       unit_cost_product_errors("distance", largest(distance_unit_costs), largest(distances), stops),
       unit_cost_product_errors("time", largest(time_unit_costs), largest(times), stops)
     ])
   end
 
-  def validate(errors, %Model{}), do: errors
+  defp bound_errors(malformed, _named_values, _model),
+    do: ["Values of #{inspect(malformed)} must be non-negative integers, or :infinity for a limit"]
+
+  defp malformed_names(named_values) do
+    named_values
+    |> Enum.reject(fn {name, value} -> non_negative_integer?(value) or unbounded_limit?(name, value) end)
+    |> Enum.map(fn {name, _value} -> name end)
+    |> Enum.uniq()
+  end
+
+  defp bounded(named_values), do: Enum.reject(named_values, fn {name, value} -> unbounded_limit?(name, value) end)
+
+  defp non_negative_integer?(value), do: is_integer(value) and value >= 0
+
+  defp unbounded_limit?(name, @int64_max), do: name in @limits and name not in @limits_read_as_numbers_in_elixir
+  defp unbounded_limit?(name, value), do: name in @limits and value in [:infinity, nil]
 
   defp oversized_errors(named_values) do
     named_values
@@ -169,8 +224,7 @@ defmodule ExVrp.Magnitudes do
 
   defp named(name, values) when is_list(values), do: Enum.flat_map(values, &named(name, &1))
   defp named(name, {first, last}), do: named(name, [first, last])
-  defp named(name, value) when is_integer(value) and value != @int64_max, do: [{name, value}]
-  defp named(_name, _infinite_or_absent), do: []
+  defp named(name, value), do: [{name, value}]
 
   defp largest(named_values), do: Enum.reduce(named_values, 0, fn {_name, value}, acc -> max(acc, value) end)
 end
