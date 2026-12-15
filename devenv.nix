@@ -79,7 +79,12 @@ in
 
     prettier = {
       enable = !config.devenv.isTesting;
-      excludes = [ "^\\.claude/" ];
+      # `mix usage_rules.sync` writes AGENTS.md's dependency block and .claude/skills, and
+      # `mix check` compares them against what it would write.
+      excludes = [
+        "^\\.claude/"
+        "^AGENTS\\.md$"
+      ];
     };
     nixfmt.enable = !config.devenv.isTesting;
     clang-format.enable = !config.devenv.isTesting;
