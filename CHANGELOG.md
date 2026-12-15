@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.24.3
+
+### Fixed
+
+- **`ExVrp.Neighbourhood` ranks the right mutually exclusive clients last.** The NIF that hands it
+  each group's members added the number of depots to indices that were already locations, so the
+  Elixir neighbourhood pushed the clients one location past each group to the end of the lists
+  and left the group's own members as ordinary neighbours. The solver's own neighbourhood
+  (`build_neighbours` in the NIF) reads the groups directly and was never affected.
+
 ## 0.24.1
 
 ### Fixed
