@@ -59,6 +59,36 @@ defmodule ExVrp.MagnitudesTest do
     assert_error(%{model | vehicle_types: [%{vt | unit_duration_cost: Magnitudes.max_value()}]}, "exceeds 2^60")
   end
 
+  test "a negative, fractional or non-number amount is refused, not raised on by the NIF", ctx do
+    %{model: model, vehicle_type: vt, clients: [first, second]} = ctx
+
+    for value <- [-1, 1.5, :soon, "5"] do
+      assert_error(%{model | vehicle_types: [%{vt | fixed_cost: value}]}, "must be non-negative integers")
+      assert_error(%{model | vehicle_types: [%{vt | max_duration: value}]}, "must be non-negative integers")
+      assert_error(%{model | clients: [%{first | prize: value}, second]}, "must be non-negative integers")
+    end
+  end
+
+  test "INT64_MAX leaves a limit open, but is a number like any other for a cost or a cell", ctx do
+    %{model: model, vehicle_type: vt} = ctx
+    int_max = 9_223_372_036_854_775_807
+
+    assert Model.validate(%{model | vehicle_types: [%{vt | max_duration: int_max}]}) == :ok
+    assert_error(%{model | vehicle_types: [%{vt | unit_overtime_cost: int_max}]}, "exceed 2^44")
+    assert_error(Model.set_penalties(model, [[0, int_max, 0]]), "exceed 2^44")
+
+    assert_error(
+      %{model | distance_matrices: [Matrix.from_lists([[0, int_max, 1], [1, 0, 1], [1, 1, 0]])]},
+      "exceed 2^44"
+    )
+  end
+
+  test "a limit between breaks at INT64_MAX is refused, as ExVrp.Breaks would read it as a limit", ctx do
+    %{model: model, vehicle_type: vt} = ctx
+    vt = %{vt | max_drive_between_breaks: 9_223_372_036_854_775_807, break_duration: 1, max_drive: 100}
+    assert_error(%{model | vehicle_types: [vt]}, "exceed 2^44")
+  end
+
   defp assert_error(model, fragment) do
     assert {:error, errors} = Model.validate(model)
     assert Enum.any?(errors, &String.contains?(&1, fragment)), inspect(errors)

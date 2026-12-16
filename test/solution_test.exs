@@ -331,7 +331,7 @@ defmodule ExVrp.SolutionTest do
       assert last_visit.end_service <= 100
     end
 
-    test "vehicle outside depot window raises error" do
+    test "vehicle outside depot window is refused" do
       # Vehicle window [0, 500] but depot only open [600, 1000] — no overlap
       model =
         Model.new()
@@ -340,9 +340,8 @@ defmodule ExVrp.SolutionTest do
         |> Model.add_vehicle_type(num_available: 1, capacity: [100], time_windows: [{0, 500}])
         |> Model.set_euclidean_matrices([{0, 0}, {10, 0}])
 
-      assert_raise ArgumentError, ~r/no overlapping time windows/, fn ->
-        Solver.solve(model, stop: ExVrp.StoppingCriteria.max_iterations(50))
-      end
+      assert {:error, [message]} = Solver.solve(model, stop: ExVrp.StoppingCriteria.max_iterations(50))
+      assert message =~ "no overlapping time windows"
     end
 
     test "depot without explicit time windows uses defaults" do
