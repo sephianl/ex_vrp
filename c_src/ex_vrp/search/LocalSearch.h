@@ -52,12 +52,6 @@ class LocalSearch
     // look improving; they stay out until the next solution is loaded.
     std::vector<char> removedFromForbiddenWindowRoute_;
 
-    // Whether to test inserting or removing U, which was last tested at update
-    // lastTested: a routed U after its route changed, an unrouted U after any
-    // change to the solution.
-    [[nodiscard]] bool optionalMovesMayImprove(Route::Node const *U,
-                                               int lastTested) const;
-
     // Maps each client to the same-vehicle groups it belongs to.
     std::vector<std::vector<size_t>> clientToSameVehicleGroups_;
 
@@ -185,6 +179,17 @@ class LocalSearch
 
     // Checks if U is hard to place (reachable from very few profiles).
     bool isHardToPlace(Route::Node const *U) const;
+
+    // Whether to test inserting or removing U, which was last tested at update
+    // lastTested: a routed U after its route changed, an unrouted U after a
+    // route it could be inserted into changed.
+    [[nodiscard]] bool optionalMovesMayImprove(Route::Node const *U,
+                                               int lastTested) const;
+
+    // Whether a route the insertion of unrouted U looks at, one holding a
+    // neighbour of U or U's shipment partner, changed after update lastTested.
+    [[nodiscard]] bool insertionRoutesChanged(Route::Node const *U,
+                                              int lastTested) const;
 
     // Tries to unite same-vehicle group members that are on different routes.
     void applySameVehicleRepair(Route::Node *U,

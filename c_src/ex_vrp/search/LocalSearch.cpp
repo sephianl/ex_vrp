@@ -889,8 +889,27 @@ bool LocalSearch::optionalMovesMayImprove(Route::Node const *U,
     if (U->route())
         return lastUpdated[U->route()->idx()] > lastTested;
 
-    return static_cast<int>(numUpdates_) > lastTested
-           && !removedFromForbiddenWindowRoute_[U->client()];
+    if (static_cast<int>(numUpdates_) <= lastTested
+        || removedFromForbiddenWindowRoute_[U->client()])
+        return false;
+
+    return insertionRoutesChanged(U, lastTested);
+}
+
+bool LocalSearch::insertionRoutesChanged(Route::Node const *U,
+                                         int lastTested) const
+{
+    auto const changed = [&](Route const *route)
+    { return route && lastUpdated[route->idx()] > lastTested; };
+
+    if (U->partner() && changed(U->partner()->route()))
+        return true;
+
+    for (auto const vClient : searchSpace_.neighboursOf(U->client()))
+        if (changed(solution_.nodes[vClient].route()))
+            return true;
+
+    return false;
 }
 
 void LocalSearch::applyOptionalClientMoves(Route::Node *U,

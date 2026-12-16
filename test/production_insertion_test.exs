@@ -30,7 +30,7 @@ defmodule ExVrp.ProductionInsertionTest do
     "ins_insertion_0830_strict" => 79,
     "ins_insertion_0830_extra_truck" => :all,
     "ins_insertion_0830_tight_free" => 85,
-    "ins_insertion_0830_tight_strict" => 84,
+    "ins_insertion_0830_tight_strict" => 85,
     "ins_insertion_0830_tight_extra_truck" => :all
   }
 
