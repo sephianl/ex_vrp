@@ -1,5 +1,66 @@
 # Changelog
 
+## 0.26.0
+
+### Changed
+
+- **The solver builds its neighbourhood without a proximity matrix.** It used to fill two
+  location-by-location matrices of doubles, edge cost and shortest duration, before picking each
+  client's nearest: 1.5 GB at 10,000 clients, inside the solve budget. It now prices client pairs
+  in blocks of 256 by 256 and keeps each client's nearest in a bounded heap, after PyVRP's
+  streaming neighbourhood. The lists are identical, order and ties included: checked against the
+  old code on every A/B corpus entry, the curated and VRPLIB files, 140 random models (ties, groups,
+  asymmetric matrices, several profiles and vehicle types) and the 2,000 and 10,000 stop delivery
+  instances. `test/neighbourhood_differential_test.exs` now also holds them to a proximity
+  computed from the model on models past 256 clients, with a group whose members sit in
+  different blocks. At 10,000 clients the build takes 2.9–3.6 s instead of 8.6–8.9 s and its
+  peak memory drops from 1.5 GB to under 20 MB; at 2,000 clients 150–185 ms instead of
+  220–230 ms. Production sizes stay within a few milliseconds either way.
+
+### Fixed
+
+- **`Model.validate/1` refuses what the C++ refuses, so `to_problem_data/1` returns an error
+  instead of raising.** A property test that holds the two sides to each other
+  (`test/model_validation_agreement_test.exs`, every combination of boundary values plus random
+  models) found these, each accepted by `validate/1` and then refused by the C++ with an
+  `ArgumentError`, or wrapped around without a word:
+  - a negative number in any time, cost, load or limit (`tw_early: -1`, `fixed_cost: -1`,
+    `max_duration: -1`, ...), and a float, string or other term where a number belongs, which
+    `ExVrp.Magnitudes` skipped; it now requires a non-negative integer everywhere, with
+    `:infinity` (or `nil` where that is the default) only for a limit;
+  - `INT64_MAX` in a cost, unit cost, penalty or matrix cell, read as "no limit" and so never
+    bounded: a unit overtime cost or a distance cell of `INT64_MAX` gave a negative cost. Only a
+    limit may be `INT64_MAX` now, and not a limit between breaks or on a duty, which
+    `ExVrp.Breaks` reads as a number;
+  - a vehicle with `tw_early > start_late` or `start_late > tw_late`, or whose time window does
+    not overlap its start or end depot's;
+  - a client's `delivery` or `pickup`, a vehicle's `capacity`, or its `forbidden_windows` (or
+    one window in them) that is not a list (a pair), on which `validate/1` itself raised.
+- **A release time on a later trip holds the vehicle at the reload depot, not at the trip's first
+  stop.** When a move's proposal joined a route segment ending at a reload depot to what follows,
+  it finalised the next trip before adding the travel out of the depot, so a release time
+  started the clock at the first stop and the lateness that travel causes went unpriced. Inserting
+  or moving a client with a release time to the start of a later trip looked better than it was.
+  The edge is now merged before finalising, as for a bare reload depot.
+- **The `exchange*_evaluate_nif` functions refuse a segment that starts at a reload depot.** A
+  reload depot carries the trip number of the trip after it, so such a segment passed Exchange's
+  depot check, and applying the move put the depot node in another route while its own route
+  still owned it. The search never starts a segment at a depot, so the check stays in the NIF and
+  Exchange's own check, which runs on every evaluation, is unchanged.
+- **RelocateWithDepot evaluates to 0 when it finds no move.** It returned `INT64_MAX` (its
+  untouched best move) for a client right after a reload depot, and its evaluation of a client
+  against itself read an invalid segment and could crash the VM.
+- **`relocate_with_depot_apply_nif` hands a relocated client to its new route**, as the other
+  operators' apply NIFs do. Its old route kept owning it, so collecting that route freed a node
+  the new route still held.
+
+The last four were found by `test/operator_delta_property_test.exs`, which holds every operator
+and primitive the NIF exposes to its evaluation: the change in penalised cost from applying the
+move, priced through the non-search `Route`, on random plans and on every combination of boundary
+values. Without 0.25.0's release-time fix it also fails: a move's proposal (finalised at the
+front) and the route it produces (finalised at the back) disagree on the double-counted release
+time.
+
 ## 0.25.0
 
 ### Changed

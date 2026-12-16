@@ -23,6 +23,7 @@
 #include "ex_vrp/search/primitives.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -4164,11 +4165,200 @@ FINE_NIF(problem_data_groups_nif, 0);
 // LocalSearch
 // -----------------------------------------------------------------------------
 
+namespace
+{
+using NeighbourCandidate = std::pair<double, size_t>;
+
+constexpr size_t PROXIMITY_BLOCK = 256;
+
 /**
- * Compute proximity-based neighbours matching PyVRP's compute_neighbours.
+ * What the clients' proximities read: per client location, the distinct
+ * (unit costs, distance row, duration row) its vehicle types price edges with
+ * and the distinct duration rows over all profiles; and per location, time
+ * window and service duration. Depot entries stay empty.
+ */
+struct ProximityInputs
+{
+    std::vector<
+        std::vector<std::tuple<Cost, Cost, Distance const *, Duration const *>>>
+        costRows;
+    std::vector<std::vector<Duration const *>> durationRows;
+    std::vector<double> early;
+    std::vector<double> late;
+    std::vector<double> service;
+};
+
+ProximityInputs proximity_inputs(ProblemData const &data)
+{
+    std::set<std::tuple<Cost, Cost, size_t>> edgeCostTypes;
+    for (auto const &vt : data.vehicleTypes())
+        edgeCostTypes.insert(
+            {vt.unitDistanceCost, vt.unitDurationCost, vt.profile});
+
+    auto const numLocs = data.numLocations();
+    ProximityInputs inputs;
+    inputs.costRows.resize(numLocs);
+    inputs.durationRows.resize(numLocs);
+    inputs.early.resize(numLocs);
+    inputs.late.resize(numLocs);
+    inputs.service.resize(numLocs);
+
+    for (size_t loc = data.numDepots(); loc != numLocs; ++loc)
+    {
+        for (auto const &[unitDist, unitDur, profile] : edgeCostTypes)
+            push_distinct(inputs.costRows[loc],
+                          {unitDist,
+                           unitDur,
+                           data.distanceMatrix(profile).row(loc),
+                           data.durationMatrix(profile).row(loc)});
+
+        inputs.durationRows[loc]
+            = distinct_rows(data.numProfiles(),
+                            [&](size_t profile)
+                            { return data.durationMatrix(profile).row(loc); });
+
+        ProblemData::Client const &client = data.location(loc);
+        inputs.early[loc] = static_cast<double>(client.twEarly.get());
+        inputs.late[loc] = static_cast<double>(client.twLate.get());
+        inputs.service[loc] = static_cast<double>(client.serviceDuration.get());
+    }
+
+    return inputs;
+}
+
+/**
+ * Fills `tile` (rows by PROXIMITY_BLOCK columns) with the directed proximity
+ * from each location in [rowBegin, rowEnd) to each in [colBegin, colEnd),
+ * following Vidal et al. (2013): the cheapest edge cost over all vehicle
+ * types, plus the weighted minimum wait and time warp over the shortest
+ * duration of any profile. Each row is filled one matrix row at a time, so the
+ * inner loops read contiguous memory.
  *
- * Proximity is based on Vidal et al. (2013) hybrid genetic algorithm paper.
- * This considers edge costs, time window penalties, and prizes.
+ * Unlike PyVRP, prizes are left out: a prize is a property of the destination
+ * alone, so within one prize class it shifts every candidate equally, while
+ * across classes a gap far above any edge cost (Zelo's zone-restricted clients
+ * carry 3.3x the prize of the rest, a gap of ~8e9 against ~1e8 edges) pushes
+ * every high-prize client into every neighbour list, wherever it is.
+ */
+void fill_proximity_tile(ProximityInputs const &inputs,
+                         size_t rowBegin,
+                         size_t rowEnd,
+                         size_t colBegin,
+                         size_t colEnd,
+                         double weightWaitTime,
+                         double weightTimeWarp,
+                         std::vector<double> &tile)
+{
+    std::array<double, PROXIMITY_BLOCK> minDur{};
+    auto const width = colEnd - colBegin;
+
+    for (size_t from = rowBegin; from != rowEnd; ++from)
+    {
+        auto *proximity = tile.data() + (from - rowBegin) * PROXIMITY_BLOCK;
+        std::fill(proximity, proximity + width, 0.0);
+
+        auto const &costRows = inputs.costRows[from];
+        for (size_t idx = 0; idx != costRows.size(); ++idx)
+        {
+            auto const &[unitDist, unitDur, distRow, durRow] = costRows[idx];
+            auto const distCost = static_cast<double>(unitDist.get());
+            auto const durCost = static_cast<double>(unitDur.get());
+            auto const cost = [&](size_t col)
+            {
+                auto const to = colBegin + col;
+                return distCost * static_cast<double>(distRow[to].get())
+                       + durCost * static_cast<double>(durRow[to].get());
+            };
+
+            if (idx == 0)
+                for (size_t col = 0; col != width; ++col)
+                    proximity[col] = cost(col);
+            else
+                for (size_t col = 0; col != width; ++col)
+                    proximity[col] = std::min(proximity[col], cost(col));
+        }
+
+        auto const &durationRows = inputs.durationRows[from];
+        for (size_t col = 0; col != width; ++col)
+            minDur[col]
+                = static_cast<double>(durationRows[0][colBegin + col].get());
+        for (auto const *durRow : durationRows)
+            for (size_t col = 0; col != width; ++col)
+                minDur[col] = std::min(
+                    minDur[col],
+                    static_cast<double>(durRow[colBegin + col].get()));
+
+        auto const fromEarly = inputs.early[from];
+        auto const fromLate = inputs.late[from];
+        auto const fromService = inputs.service[from];
+        for (size_t col = 0; col != width; ++col)
+        {
+            auto const to = colBegin + col;
+            double const minWait
+                = inputs.early[to] - minDur[col] - fromService - fromLate;
+            if (minWait > 0)
+                proximity[col] += weightWaitTime * minWait;
+
+            double const minTimeWarp
+                = fromEarly + fromService + minDur[col] - inputs.late[to];
+            if (minTimeWarp > 0)
+                proximity[col] += weightTimeWarp * minTimeWarp;
+        }
+    }
+}
+
+constexpr size_t NO_EXCLUSIVE_GROUP = std::numeric_limits<size_t>::max();
+
+/**
+ * Per location, the mutually exclusive group its client belongs to, or
+ * NO_EXCLUSIVE_GROUP.
+ */
+std::vector<size_t> exclusive_groups(ProblemData const &data)
+{
+    std::vector<size_t> groups(data.numLocations(), NO_EXCLUSIVE_GROUP);
+    for (size_t idx = 0; idx != data.numGroups(); ++idx)
+        if (data.group(idx).mutuallyExclusive)
+            for (auto const client : data.group(idx))
+                groups[client] = idx;
+
+    return groups;
+}
+
+/**
+ * Offers a candidate to a max-heap that keeps the `capacity` smallest
+ * (proximity, location) pairs offered so far. Equal proximities order by
+ * location, so the heap ends with exactly the pairs a full sort puts first.
+ */
+void offer_neighbour(std::vector<NeighbourCandidate> &heap,
+                     size_t capacity,
+                     NeighbourCandidate const &candidate)
+{
+    if (heap.size() < capacity)
+    {
+        heap.push_back(candidate);
+        std::push_heap(heap.begin(), heap.end());
+    }
+    else if (capacity != 0 && candidate < heap.front())
+    {
+        std::pop_heap(heap.begin(), heap.end());
+        heap.back() = candidate;
+        std::push_heap(heap.begin(), heap.end());
+    }
+}
+}  // namespace
+
+/**
+ * Compute proximity-based neighbours matching PyVRP's compute_neighbours: each
+ * client's `numNeighbours` nearest other clients by proximity, nearest first,
+ * equal proximities by location. Depots and breaks neither have nor are
+ * neighbours, and clients of one mutually exclusive group rank behind every
+ * other client for each other, since only one of them is ever visited.
+ *
+ * Client locations are visited in square blocks: each pair of blocks fills one
+ * tile of proximities per direction, then offers every pair in it to both
+ * clients' bounded heaps. Memory grows with the number of clients times
+ * `numNeighbours` instead of with its square, and both tiles' matrix rows stay
+ * in cache while they are read.
  */
 ex_vrp::search::SearchSpace::Neighbours
 build_neighbours(ProblemData const &data,
@@ -4177,208 +4367,90 @@ build_neighbours(ProblemData const &data,
                  double weightTimeWarp = 1.0,
                  bool symmetricProximity = true)
 {
-    size_t const numLocs = data.numLocations();
-    size_t const numDepots = data.numDepots();
-    size_t const numClients = data.numClients();
+    auto const numLocs = data.numLocations();
+    auto const numDepots = data.numDepots();
     ex_vrp::search::SearchSpace::Neighbours neighbours(numLocs);
 
-    // Step 1: Collect unique (unitDistCost, unitDurCost, profile) combinations
-    std::set<std::tuple<Cost, Cost, size_t>> uniqueEdgeCosts;
-    for (auto const &vt : data.vehicleTypes())
+    auto const inputs = proximity_inputs(data);
+    auto const exclusiveGroup = exclusive_groups(data);
+
+    std::vector<bool> isCandidate(numLocs, false);
+    size_t numCandidates = 0;
+    for (size_t loc = numDepots; loc != numLocs; ++loc)
     {
-        uniqueEdgeCosts.insert(
-            {vt.unitDistanceCost, vt.unitDurationCost, vt.profile});
+        isCandidate[loc] = !data.isBreak(loc);
+        numCandidates += isCandidate[loc];
     }
 
-    // Step 2: Compute minimum edge cost matrix across all vehicle types, row
-    // by row over the distinct rows those types read
-    std::vector<std::vector<double>> edgeCosts(
-        numLocs, std::vector<double>(numLocs, 0.0));
-    for (size_t i = 0; i < numLocs; ++i)
-    {
-        std::vector<std::tuple<Cost, Cost, Distance const *, Duration const *>>
-            costRows;
-        for (auto const &[unitDist, unitDur, profile] : uniqueEdgeCosts)
-            push_distinct(costRows,
-                          {unitDist,
-                           unitDur,
-                           data.distanceMatrix(profile).row(i),
-                           data.durationMatrix(profile).row(i)});
+    auto const capacity = std::min(numNeighbours, numCandidates - 1);
+    std::vector<std::vector<NeighbourCandidate>> heaps(numLocs);
 
-        bool first = true;
-        for (auto const &[unitDist, unitDur, distRow, durRow] : costRows)
+    std::vector<double> forward(PROXIMITY_BLOCK * PROXIMITY_BLOCK);
+    std::vector<double> backward(PROXIMITY_BLOCK * PROXIMITY_BLOCK);
+
+    auto const offerPair
+        = [&](size_t first, double outgoing, size_t second, double incoming)
+    {
+        if (!isCandidate[first] || !isCandidate[second])
+            return;
+
+        if (symmetricProximity)
+            outgoing = incoming = std::min(outgoing, incoming);
+
+        if (exclusiveGroup[first] != NO_EXCLUSIVE_GROUP
+            && exclusiveGroup[first] == exclusiveGroup[second])
+            outgoing = incoming = std::numeric_limits<double>::max();
+
+        offer_neighbour(heaps[first], capacity, {outgoing, second});
+        offer_neighbour(heaps[second], capacity, {incoming, first});
+    };
+
+    for (size_t rowBegin = numDepots; rowBegin < numLocs;
+         rowBegin += PROXIMITY_BLOCK)
+        for (size_t colBegin = rowBegin; colBegin < numLocs;
+             colBegin += PROXIMITY_BLOCK)
         {
-            for (size_t j = 0; j < numLocs; ++j)
-            {
-                double cost = static_cast<double>(unitDist.get())
-                                  * static_cast<double>(distRow[j].get())
-                              + static_cast<double>(unitDur.get())
-                                    * static_cast<double>(durRow[j].get());
-                if (first)
-                {
-                    edgeCosts[i][j] = cost;
-                }
-                else
-                {
-                    edgeCosts[i][j] = std::min(edgeCosts[i][j], cost);
-                }
-            }
-            first = false;
-        }
-    }
+            auto const rowEnd = std::min(rowBegin + PROXIMITY_BLOCK, numLocs);
+            auto const colEnd = std::min(colBegin + PROXIMITY_BLOCK, numLocs);
+            auto const diagonal = rowBegin == colBegin;
 
-    // Step 3: Compute minimum duration matrix across all profiles (store as
-    // double), row by row over the distinct rows they read
-    std::vector<std::vector<double>> minDuration(numLocs,
-                                                 std::vector<double>(numLocs));
-    for (size_t i = 0; i < numLocs; ++i)
-    {
-        auto const durationRows
-            = distinct_rows(data.numProfiles(),
-                            [&](size_t profile)
-                            { return data.durationMatrix(profile).row(i); });
+            fill_proximity_tile(inputs,
+                                rowBegin,
+                                rowEnd,
+                                colBegin,
+                                colEnd,
+                                weightWaitTime,
+                                weightTimeWarp,
+                                forward);
 
-        for (size_t j = 0; j < numLocs; ++j)
-        {
-            double minDur = static_cast<double>(durationRows[0][j].get());
-            for (auto const *durRow : durationRows)
-                minDur = std::min(minDur, static_cast<double>(durRow[j].get()));
+            auto const &reverse = diagonal ? forward : backward;
+            if (!diagonal)
+                fill_proximity_tile(inputs,
+                                    colBegin,
+                                    colEnd,
+                                    rowBegin,
+                                    rowEnd,
+                                    weightWaitTime,
+                                    weightTimeWarp,
+                                    backward);
 
-            minDuration[i][j] = minDur;
-        }
-    }
-
-    // Step 4: Extract client time windows and service durations (store as
-    // double) Clients start at index numDepots in location array
-    std::vector<double> early(numLocs, 0.0);
-    std::vector<double> late(numLocs, 0.0);
-    std::vector<double> service(numLocs, 0.0);
-
-    auto const &clients = data.clients();
-    for (size_t c = 0; c < numClients; ++c)
-    {
-        size_t loc = numDepots + c;
-        early[loc] = static_cast<double>(clients[c].twEarly.get());
-        late[loc] = static_cast<double>(clients[c].twLate.get());
-        service[loc] = static_cast<double>(clients[c].serviceDuration.get());
-    }
-
-    // Step 5: Add time window penalties. Unlike PyVRP, prizes are left out:
-    // a prize is a property of j alone, so within one prize class it shifts
-    // every candidate equally, while across classes a gap far above any edge
-    // cost (Zelo's zone-restricted clients carry 3.3x the prize of the rest,
-    // a gap of ~8e9 against ~1e8 edges) pushes every high-prize client into
-    // every neighbour list, wherever it is.
-    // min_wait[i][j] = early[j] - minDuration[i][j] - service[i] - late[i]
-    // min_tw[i][j] = early[i] + service[i] + minDuration[i][j] - late[j]
-    for (size_t i = 0; i < numLocs; ++i)
-    {
-        for (size_t j = 0; j < numLocs; ++j)
-        {
-            // Wait time penalty (arriving too early at j)
-            double minWait
-                = early[j] - minDuration[i][j] - service[i] - late[i];
-            if (minWait > 0)
-            {
-                edgeCosts[i][j] += weightWaitTime * minWait;
-            }
-
-            // Time warp penalty (arriving too late at j)
-            double minTw = early[i] + service[i] + minDuration[i][j] - late[j];
-            if (minTw > 0)
-            {
-                edgeCosts[i][j] += weightTimeWarp * minTw;
-            }
-        }
-    }
-
-    // Step 6: Symmetrize proximity if requested
-    if (symmetricProximity)
-    {
-        for (size_t i = 0; i < numLocs; ++i)
-        {
-            for (size_t j = i + 1; j < numLocs; ++j)
-            {
-                double minVal = std::min(edgeCosts[i][j], edgeCosts[j][i]);
-                edgeCosts[i][j] = minVal;
-                edgeCosts[j][i] = minVal;
-            }
-        }
-    }
-
-    // Step 7: Handle mutually exclusive groups - high proximity for same-group
-    // clients
-    for (auto const &group : data.groups())
-    {
-        if (group.mutuallyExclusive)
-        {
-            auto const &groupClients = group.clients();
-            for (size_t ci : groupClients)
-            {
-                for (size_t cj : groupClients)
-                {
-                    if (ci != cj)
-                    {
-                        // Use max double (not infinity) to order before depots
-                        edgeCosts[ci][cj] = std::numeric_limits<double>::max();
-                    }
-                }
-            }
-        }
-    }
-
-    // Step 8: Set diagonal and depot entries to infinity
-    for (size_t i = 0; i < numLocs; ++i)
-    {
-        edgeCosts[i][i] = std::numeric_limits<double>::infinity();  // Self
-    }
-    for (size_t d = 0; d < numDepots; ++d)
-    {
-        for (size_t j = 0; j < numLocs; ++j)
-        {
-            edgeCosts[d][j]
-                = std::numeric_limits<double>::infinity();  // Depots have no
-                                                            // neighbours
-            edgeCosts[j][d]
-                = std::numeric_limits<double>::infinity();  // Clients don't
-                                                            // neighbour depots
-        }
-    }
-
-    // Step 9: For each client, find k nearest by proximity
-    size_t k = std::min(numNeighbours, numClients - 1);
-    // Breaks have no location, so they neither have nor are neighbours. They
-    // are skipped here rather than priced at infinity in step 8, since k can
-    // exceed the number of finite candidates.
-    for (size_t i = numDepots; i < numLocs; ++i)
-    {
-        if (data.isBreak(i))
-            continue;
-
-        std::vector<std::pair<double, size_t>> proximities;
-        for (size_t j = numDepots; j < numLocs; ++j)
-        {
-            if (i != j && !data.isBreak(j))
-            {
-                proximities.emplace_back(edgeCosts[i][j], j);
-            }
+            for (size_t row = rowBegin; row != rowEnd; ++row)
+                for (size_t col = std::max(row + 1, colBegin); col < colEnd;
+                     ++col)
+                    offerPair(row,
+                              forward[(row - rowBegin) * PROXIMITY_BLOCK
+                                      + (col - colBegin)],
+                              col,
+                              reverse[(col - colBegin) * PROXIMITY_BLOCK
+                                      + (row - rowBegin)]);
         }
 
-        // Partial sort: only sort the first k elements - O(n log k) instead of
-        // O(n log n)
-        if (!proximities.empty())
-        {
-            size_t k_actual = std::min(k, proximities.size());
-            std::partial_sort(proximities.begin(),
-                              proximities.begin()
-                                  + static_cast<std::ptrdiff_t>(k_actual),
-                              proximities.end());
-
-            for (size_t n = 0; n < k_actual; ++n)
-            {
-                neighbours[i].push_back(proximities[n].second);
-            }
-        }
+    for (size_t loc = numDepots; loc != numLocs; ++loc)
+    {
+        auto &heap = heaps[loc];
+        std::sort_heap(heap.begin(), heap.end());
+        for (auto const &[proximity, neighbour] : heap)
+            neighbours[loc].push_back(neighbour);
     }
 
     return neighbours;
@@ -6103,6 +6175,22 @@ create_exchange33_nif([[maybe_unused]] ErlNifEnv *env,
 
 FINE_NIF(create_exchange33_nif, 0);
 
+// The search never starts an Exchange segment at a reload depot, so Exchange's
+// own depot check, kept cheap for the search, lets such a segment through: a
+// reload depot carries the next trip's number. The NIF can hand it one, so it
+// refuses that move here.
+template <size_t N, size_t M>
+int64_t evaluate_exchange(search::Exchange<N, M> &op,
+                          search::Route::Node *U,
+                          search::Route::Node *V,
+                          CostEvaluator const &costEvaluator)
+{
+    if (U->isReloadDepot() || (M > 0 && V->isReloadDepot()))
+        return 0;
+
+    return static_cast<int64_t>(op.evaluate(U, V, costEvaluator));
+}
+
 // Exchange10 evaluate
 int64_t exchange10_evaluate_nif(
     [[maybe_unused]] ErlNifEnv *env,
@@ -6111,8 +6199,10 @@ int64_t exchange10_evaluate_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource,
     fine::ResourcePtr<CostEvaluatorResource> evaluator_resource)
 {
-    return static_cast<int64_t>(op_resource->op->evaluate(
-        u_resource->node, v_resource->node, evaluator_resource->evaluator));
+    return evaluate_exchange(*op_resource->op,
+                             u_resource->node,
+                             v_resource->node,
+                             evaluator_resource->evaluator);
 }
 
 FINE_NIF(exchange10_evaluate_nif, 0);
@@ -6143,8 +6233,10 @@ int64_t exchange11_evaluate_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource,
     fine::ResourcePtr<CostEvaluatorResource> evaluator_resource)
 {
-    return static_cast<int64_t>(op_resource->op->evaluate(
-        u_resource->node, v_resource->node, evaluator_resource->evaluator));
+    return evaluate_exchange(*op_resource->op,
+                             u_resource->node,
+                             v_resource->node,
+                             evaluator_resource->evaluator);
 }
 
 FINE_NIF(exchange11_evaluate_nif, 0);
@@ -6175,8 +6267,10 @@ int64_t exchange20_evaluate_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource,
     fine::ResourcePtr<CostEvaluatorResource> evaluator_resource)
 {
-    return static_cast<int64_t>(op_resource->op->evaluate(
-        u_resource->node, v_resource->node, evaluator_resource->evaluator));
+    return evaluate_exchange(*op_resource->op,
+                             u_resource->node,
+                             v_resource->node,
+                             evaluator_resource->evaluator);
 }
 
 FINE_NIF(exchange20_evaluate_nif, 0);
@@ -6207,8 +6301,10 @@ int64_t exchange21_evaluate_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource,
     fine::ResourcePtr<CostEvaluatorResource> evaluator_resource)
 {
-    return static_cast<int64_t>(op_resource->op->evaluate(
-        u_resource->node, v_resource->node, evaluator_resource->evaluator));
+    return evaluate_exchange(*op_resource->op,
+                             u_resource->node,
+                             v_resource->node,
+                             evaluator_resource->evaluator);
 }
 
 FINE_NIF(exchange21_evaluate_nif, 0);
@@ -6239,8 +6335,10 @@ int64_t exchange22_evaluate_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource,
     fine::ResourcePtr<CostEvaluatorResource> evaluator_resource)
 {
-    return static_cast<int64_t>(op_resource->op->evaluate(
-        u_resource->node, v_resource->node, evaluator_resource->evaluator));
+    return evaluate_exchange(*op_resource->op,
+                             u_resource->node,
+                             v_resource->node,
+                             evaluator_resource->evaluator);
 }
 
 FINE_NIF(exchange22_evaluate_nif, 0);
@@ -6271,8 +6369,10 @@ int64_t exchange30_evaluate_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource,
     fine::ResourcePtr<CostEvaluatorResource> evaluator_resource)
 {
-    return static_cast<int64_t>(op_resource->op->evaluate(
-        u_resource->node, v_resource->node, evaluator_resource->evaluator));
+    return evaluate_exchange(*op_resource->op,
+                             u_resource->node,
+                             v_resource->node,
+                             evaluator_resource->evaluator);
 }
 
 FINE_NIF(exchange30_evaluate_nif, 0);
@@ -6303,8 +6403,10 @@ int64_t exchange31_evaluate_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource,
     fine::ResourcePtr<CostEvaluatorResource> evaluator_resource)
 {
-    return static_cast<int64_t>(op_resource->op->evaluate(
-        u_resource->node, v_resource->node, evaluator_resource->evaluator));
+    return evaluate_exchange(*op_resource->op,
+                             u_resource->node,
+                             v_resource->node,
+                             evaluator_resource->evaluator);
 }
 
 FINE_NIF(exchange31_evaluate_nif, 0);
@@ -6335,8 +6437,10 @@ int64_t exchange32_evaluate_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource,
     fine::ResourcePtr<CostEvaluatorResource> evaluator_resource)
 {
-    return static_cast<int64_t>(op_resource->op->evaluate(
-        u_resource->node, v_resource->node, evaluator_resource->evaluator));
+    return evaluate_exchange(*op_resource->op,
+                             u_resource->node,
+                             v_resource->node,
+                             evaluator_resource->evaluator);
 }
 
 FINE_NIF(exchange32_evaluate_nif, 0);
@@ -6367,8 +6471,10 @@ int64_t exchange33_evaluate_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource,
     fine::ResourcePtr<CostEvaluatorResource> evaluator_resource)
 {
-    return static_cast<int64_t>(op_resource->op->evaluate(
-        u_resource->node, v_resource->node, evaluator_resource->evaluator));
+    return evaluate_exchange(*op_resource->op,
+                             u_resource->node,
+                             v_resource->node,
+                             evaluator_resource->evaluator);
 }
 
 FINE_NIF(exchange33_evaluate_nif, 0);
@@ -6517,6 +6623,11 @@ fine::Atom relocate_with_depot_apply_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource)
 {
     op_resource->op->apply(u_resource->node, v_resource->node);
+    if (u_resource->parentRoute && v_resource->parentRoute)
+    {
+        reconcile_route_ownership(u_resource->parentRoute,
+                                  v_resource->parentRoute);
+    }
     return fine::Atom("ok");
 }
 

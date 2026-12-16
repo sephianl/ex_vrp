@@ -58,6 +58,26 @@ defmodule ExVrp.PrimitivesTest do
       assert delta2 == 605
     end
 
+    test "a release time after a reload depot holds the vehicle at the depot, not at the first stop" do
+      {:ok, problem_data} =
+        Model.new()
+        |> Model.add_depot([])
+        |> Model.add_client(delivery: [1])
+        |> Model.add_client(delivery: [1], release_time: 16)
+        |> Model.add_client(delivery: [1], tw_early: 0, tw_late: 10)
+        |> Model.add_vehicle_type(num_available: 1, capacity: [5], reload_depots: [0])
+        |> Model.set_euclidean_matrices([{0, 0}, {1, 0}, {1, 0}, {1, 0}])
+        |> Model.to_problem_data()
+
+      {:ok, cost_evaluator} = Native.create_cost_evaluator(load_penalties: [1.0], tw_penalty: 1.0, dist_penalty: 1.0)
+      route = Native.make_search_route_nif(problem_data, [1, 0, 3], 0, 0)
+      reload_depot = Native.search_route_get_node_nif(route, 2)
+      released_late = Native.create_search_node_nif(problem_data, 2)
+
+      assert Native.insert_cost_nif(released_late, reload_depot, problem_data, cost_evaluator) ==
+               Native.search_route_time_warp_nif(Native.make_search_route_nif(problem_data, [1, 0, 2, 3], 0, 0))
+    end
+
     test "insert_cost with time warp (PyVRP parity)" do
       {:ok, problem_data, cost_evaluator} = ok_small_setup()
 

@@ -2699,28 +2699,22 @@ std::pair<Cost, Duration> Route::Proposal<Segments...>::foldDuration() const
 
             if (other.endsAtReloadDepot())
             {
-                // The other segment ends at a reload depot, so we go there and
-                // finalise the current segment. We first travel there. We need
-                // to end the segment within the depot's time windows to
-                // properly account for any release time on our segment.
-                //
-                // If the segment comes from a route (other.route() != nullptr),
-                // its duration() already includes the depot's service time.
-                // If not (e.g., ReloadDepotSegment), we need to add it here.
+                // Travel to the reload depot and finalise there, so a release
+                // time on ds holds the vehicle at the depot. A segment from a
+                // route already includes the depot's service duration; a bare
+                // reload depot (route() == nullptr) does not, so add it here.
+                Duration service = 0;
                 if (other.route() == nullptr)
                 {
                     ProblemData::Depot const &depot
                         = data.location(other.template last<WithBreaks>());
-                    DurationSegment const depotDS(
-                        depot.serviceDuration,
-                        0,
-                        0,
-                        std::numeric_limits<Duration>::max(),
-                        0);
-                    ds = DurationSegment::merge(edgeDur, depotDS, ds);
-                    edgeDur = 0;  // we are already there!
+                    service = depot.serviceDuration;
                 }
-                ds = ds.finaliseFront();
+                DurationSegment const depotDS(
+                    service, 0, 0, std::numeric_limits<Duration>::max(), 0);
+                ds = DurationSegment::merge(edgeDur, depotDS, ds)
+                         .finaliseFront();
+                edgeDur = 0;  // we are already there!
             }
 
             ds = DurationSegment::merge(

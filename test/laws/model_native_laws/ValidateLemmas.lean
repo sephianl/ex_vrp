@@ -67,7 +67,7 @@ theorem validate_tail {d : Dispatcher} {model v : Term}
   obtain rfl := empty accepted
   refine ⟨structured, listed, ?_⟩
   unfold Elixir.ExVrp.Model.«content_errors/1» at contents
-  iterate 22 (obtain ⟨_, -, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents)
+  iterate 23 (obtain ⟨_, -, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents)
   obtain ⟨e23, grouped, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
   obtain ⟨e24, members, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
   obtain ⟨e25, same_vehicle, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
@@ -90,7 +90,7 @@ theorem validate_vehicle_types {d : Dispatcher} {model v : Term}
   obtain ⟨structured, listed, errors, contents, -⟩ := validate_contents validated
   refine ⟨structured, listed, ?_⟩
   unfold Elixir.ExVrp.Model.«content_errors/1» at contents
-  iterate 12 (obtain ⟨_, -, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents)
+  iterate 13 (obtain ⟨_, -, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents)
   obtain ⟨e13, depots, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
   obtain ⟨e14, reloads, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
   obtain ⟨e15, profiles, _⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents

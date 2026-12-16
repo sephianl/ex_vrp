@@ -17,7 +17,9 @@ defmodule ExVrp.NeighbourhoodDifferentialTest do
   than itself, proximities in ascending order, and the same proximities as the k smallest.
 
   The random properties draw small models over every input proximity reads, plus models of over
-  51 clients so the solver's 50-neighbour cut has to choose. The exhaustive test walks every
+  51 clients so the solver's 50-neighbour cut has to choose, and models of over 256 clients with
+  a group whose members sit in different blocks of the solver's 256-by-256 pricing. The
+  exhaustive test walks every
   combination of boundary values: windows at zero, at the horizon, closed (early equal to late)
   and open (`:infinity`), service at zero and at the horizon, all-zero and all-horizon matrices,
   zero unit costs, two profiles, and with and without a group.
@@ -47,6 +49,12 @@ defmodule ExVrp.NeighbourhoodDifferentialTest do
   property "both neighbourhoods are valid nearest-k lists when the cut has to choose" do
     check all(spec <- spec_gen(52..58), max_runs: 10) do
       assert_valid_neighbourhoods(spec)
+    end
+  end
+
+  property "both neighbourhoods are valid nearest-k lists across the solver's blocks of 256 clients" do
+    check all(spec <- spec_gen(257..300), max_runs: 3) do
+      assert_valid_neighbourhoods(%{spec | group: {:exclusive, [1, length(spec.clients)]}})
     end
   end
 
