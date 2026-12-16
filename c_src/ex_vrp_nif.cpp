@@ -6589,6 +6589,11 @@ fine::Atom relocate_with_depot_apply_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource)
 {
     op_resource->op->apply(u_resource->node, v_resource->node);
+    if (u_resource->parentRoute && v_resource->parentRoute)
+    {
+        reconcile_route_ownership(u_resource->parentRoute,
+                                  v_resource->parentRoute);
+    }
     return fine::Atom("ok");
 }
 

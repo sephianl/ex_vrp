@@ -160,6 +160,9 @@ ex_vrp::Cost RelocateWithDepot::evaluate(Route::Node *U,
     auto const *uRoute = U->route();
     auto const *vRoute = V->route();
 
+    if (U == V)  // relocating U after itself is not a move
+        return 0;
+
     if (vRoute->empty())  // if V's empty, Exchange<1, 0> suffices
         return 0;
 
@@ -182,7 +185,7 @@ ex_vrp::Cost RelocateWithDepot::evaluate(Route::Node *U,
         if (!V->isReloadDepot() && !U->isReloadDepot())
             evalInPlaceDepot(V, costEvaluator);
 
-        return move_.cost;
+        return bestCost();
     }
 
     Cost fixedCost = 0;
@@ -201,7 +204,12 @@ ex_vrp::Cost RelocateWithDepot::evaluate(Route::Node *U,
         // might be OK to ensure the vehicle returns empty.
         evalDepotAfter(fixedCost, U, V, costEvaluator);
 
-    return move_.cost;
+    return bestCost();
+}
+
+ex_vrp::Cost RelocateWithDepot::bestCost() const
+{
+    return move_.cost == std::numeric_limits<Cost>::max() ? 0 : move_.cost;
 }
 
 bool RelocateWithDepot::keepsShipments(Route::Node *U, Route::Node *V) const

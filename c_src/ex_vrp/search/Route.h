@@ -110,6 +110,19 @@ template <class Tuple> auto constexpr reverse(Tuple &&tuple)
     auto constexpr indices = std::make_index_sequence<size>{};
     return reverse_impl(tuple, indices);
 }
+
+// Travels from the reload depot that ends the segment on the left into ds,
+// then finalises ds, so a release time on ds holds the vehicle at the depot,
+// not at the trip's first stop. A segment that is not part of a route (a bare
+// reload depot) does not carry the depot's service duration yet, so
+// addService adds it here. Out of line: only multi-trip proposals get here,
+// and the fold stays small enough to inline everywhere else.
+[[gnu::noinline]] DurationSegment
+finaliseAtReloadDepot(ProblemData const &data,
+                      size_t depot,
+                      bool addService,
+                      DurationSegment const &ds,
+                      Duration edgeDur);
 }  // namespace detail
 
 /**
@@ -2699,28 +2712,13 @@ std::pair<Cost, Duration> Route::Proposal<Segments...>::foldDuration() const
 
             if (other.endsAtReloadDepot())
             {
-                // The other segment ends at a reload depot, so we go there and
-                // finalise the current segment. We first travel there. We need
-                // to end the segment within the depot's time windows to
-                // properly account for any release time on our segment.
-                //
-                // If the segment comes from a route (other.route() != nullptr),
-                // its duration() already includes the depot's service time.
-                // If not (e.g., ReloadDepotSegment), we need to add it here.
-                if (other.route() == nullptr)
-                {
-                    ProblemData::Depot const &depot
-                        = data.location(other.template last<WithBreaks>());
-                    DurationSegment const depotDS(
-                        depot.serviceDuration,
-                        0,
-                        0,
-                        std::numeric_limits<Duration>::max(),
-                        0);
-                    ds = DurationSegment::merge(edgeDur, depotDS, ds);
-                    edgeDur = 0;  // we are already there!
-                }
-                ds = ds.finaliseFront();
+                ds = detail::finaliseAtReloadDepot(
+                    data,
+                    other.template last<WithBreaks>(),
+                    other.route() == nullptr,
+                    ds,
+                    edgeDur);
+                edgeDur = 0;  // we are already there!
             }
 
             ds = DurationSegment::merge(

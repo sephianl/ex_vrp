@@ -89,6 +89,49 @@ defmodule ExVrp.RelocateWithDepotTest do
       # Route1 should now be empty
       assert Native.search_route_num_clients_nif(route1) == 0
     end
+
+    test "the target route owns a relocated client once its old route is collected" do
+      {:ok, problem_data} = ok_small_multiple_trips()
+      target = relocate_across_routes(problem_data)
+
+      :erlang.garbage_collect()
+      Native.search_route_update_nif(target)
+
+      assert Native.search_route_num_clients_nif(target) == 4
+      assert Native.search_node_client_nif(Native.search_route_get_node_nif(target, 2)) == 3
+    end
+
+    test "relocating a client after itself is not a move" do
+      {:ok, problem_data} = ok_small_multiple_trips()
+      route = Native.make_search_route_nif(problem_data, [1, 2], 0, 0)
+      op = Native.create_relocate_with_depot_nif(problem_data)
+      {:ok, cost_eval} = Native.create_cost_evaluator(load_penalties: [500.0], tw_penalty: 0.0, dist_penalty: 0.0)
+
+      for idx <- [1, 2] do
+        node = Native.search_route_get_node_nif(route, idx)
+        assert Native.relocate_with_depot_evaluate_nif(op, node, node, cost_eval) == 0
+      end
+    end
+
+    test "a client right after a reload depot has no move there, and evaluates to 0" do
+      {:ok, problem_data} =
+        Model.new()
+        |> Model.add_depot([])
+        |> Model.add_client(delivery: [1])
+        |> Model.add_client(delivery: [1])
+        |> Model.add_vehicle_type(num_available: 1, capacity: [5], reload_depots: [0])
+        |> Model.set_euclidean_matrices([{0, 0}, {1, 0}, {2, 0}])
+        |> Model.to_problem_data()
+
+      route = Native.make_search_route_nif(problem_data, [1, 0, 2], 0, 0)
+      op = Native.create_relocate_with_depot_nif(problem_data)
+      {:ok, cost_eval} = Native.create_cost_evaluator(load_penalties: [10.0], tw_penalty: 0.0, dist_penalty: 0.0)
+
+      reload_depot = Native.search_route_get_node_nif(route, 2)
+      client_after_reload = Native.search_route_get_node_nif(route, 3)
+
+      assert Native.relocate_with_depot_evaluate_nif(op, client_after_reload, reload_depot, cost_eval) == 0
+    end
   end
 
   describe "RelocateWithDepot depot placement (PyVRP parity)" do
@@ -404,6 +447,19 @@ defmodule ExVrp.RelocateWithDepotTest do
   end
 
   # Helper function to create OkSmall multiple trips instance
+  defp relocate_across_routes(problem_data) do
+    source = Native.make_search_route_nif(problem_data, [3], 0, 0)
+    target = Native.make_search_route_nif(problem_data, [1, 2, 4], 1, 0)
+    op = Native.create_relocate_with_depot_nif(problem_data)
+    {:ok, cost_eval} = Native.create_cost_evaluator(load_penalties: [500.0], tw_penalty: 0.0, dist_penalty: 0.0)
+    u = Native.search_route_get_node_nif(source, 1)
+    v = Native.search_route_get_node_nif(target, 1)
+
+    assert Native.relocate_with_depot_evaluate_nif(op, u, v, cost_eval) < 0
+    :ok = Native.relocate_with_depot_apply_nif(op, u, v)
+    target
+  end
+
   defp ok_small_multiple_trips do
     # Depot at (2334, 726)
     # Clients at (226, 1297), (590, 530), (435, 718), (1191, 639)
