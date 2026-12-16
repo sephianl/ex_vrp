@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.24.6
+## Unreleased
 
 ### Fixed
 
@@ -24,10 +24,30 @@
 Found by `test/operator_delta_property_test.exs`, which holds every operator and primitive the
 NIF exposes to its evaluation: the change in penalised cost from applying the move, priced
 through the non-search `Route`, on random plans and on every combination of boundary values.
-Without the 0.24.2 fix below it also fails: a move's proposal (finalised at the front) and the
-route it produces (finalised at the back) disagree on the double-counted release time.
+Without 0.25.0's release-time fix it also fails: a move's proposal (finalised at the front) and
+the route it produces (finalised at the back) disagree on the double-counted release time.
 
-## 0.24.2
+## 0.25.0
+
+### Changed
+
+- **A client group is always mutually exclusive, and `Model.validate/1` says so.** The solver
+  supports no other kind of group (`ProblemData::ClientGroup` fixes it, as in PyVRP), and the NIF
+  never passed `mutually_exclusive` on. Yet `ClientGroup.new/1` defaulted a required group to
+  `mutually_exclusive: false`, and `validate/1` accepted it. Such a model solved as "exactly one of
+  these": a required group of three prize-carrying clients came back with one visited. The
+  default is now `true` for every group, and `validate/1` rejects `false` with
+  `"Group i is not mutually exclusive; ..."`. Zelo builds every group with
+  `mutually_exclusive: true` and is unaffected. Found by the neighbourhood property test.
+- **`RelocateShipment` skips a move whose pickup alone does not improve (PyVRP #1228).** Before
+  pricing the delivery's positions on V's route, it prices taking the pair off U's route and
+  putting only the pickup after V, V's load left as it is. Inserting the delivery as well adds
+  distance, duration and load, so on a matrix that obeys the triangle inequality a move that
+  fails this test cannot improve either, and its delivery positions go unpriced. U's side of the
+  move is priced once per (U, V) pair instead of once per delivery position, load included, so a
+  move that takes an overloaded route's pair elsewhere still passes. On a matrix that breaks the
+  triangle inequality the bound can skip a move that would have improved; upstream measured
+  1.5–4.5× more iterations on pickup-and-delivery instances for that trade.
 
 ### Fixed
 
@@ -37,6 +57,18 @@ route it produces (finalised at the back) disagree on the double-counted release
   also charged as excess duration. A segment finalised at the front, which carries that wait in
   its own time warp, already priced it once; both now agree. Only routes that are infeasible
   anyway are affected. Ported from PyVRP #1225.
+- **`ExVrp.Neighbourhood` ranks the right mutually exclusive clients last.** The NIF that hands it
+  each group's members added the number of depots to indices that were already locations, so the
+  Elixir neighbourhood pushed the clients one location past each group to the end of the lists
+  and left the group's own members as ordinary neighbours. The solver's own neighbourhood
+  (`build_neighbours` in the NIF) reads the groups directly and was never affected.
+- **A route's schedule ends inside the vehicle's time window.** The schedule's end-depot entry
+  used only the depot's own window, while the route is priced with the vehicle's. A route back
+  after the vehicle's `:time_windows` close reported no time warp at the end depot, so the
+  schedule's time warps summed to less than `ExVrp.Route.time_warp/1`. A route that time warps
+  back before the window opens now waits there, matching `end_time/1`. Found by the new route
+  evaluation property test, which holds every route statistic to an oracle that walks the route
+  clock forward.
 
 ## 0.24.1
 

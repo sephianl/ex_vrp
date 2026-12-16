@@ -10,9 +10,10 @@ defmodule ExVrp.ClientGroup do
 
   ## Mutually Exclusive Groups
 
-  When `required: false`, the group is automatically marked as mutually
-  exclusive, meaning at most one client from the group can be visited.
-  This matches PyVRP's semantics.
+  Every group is mutually exclusive: the solver visits at most one of its
+  clients, and exactly one when the group is `required`. This matches PyVRP,
+  whose solver supports no other kind of group, so `Model.validate/1`
+  rejects a group built with `mutually_exclusive: false`.
 
   ## Example
 
@@ -31,7 +32,7 @@ defmodule ExVrp.ClientGroup do
 
   defstruct clients: [],
             required: true,
-            mutually_exclusive: false,
+            mutually_exclusive: true,
             name: ""
 
   @doc """
@@ -41,8 +42,9 @@ defmodule ExVrp.ClientGroup do
 
   ## Options
 
-  - `:required` - Whether at least one client must be visited (default: `true`)
-  - `:mutually_exclusive` - Whether only one client can be visited (default: `not required`)
+  - `:required` - Whether one client must be visited (default: `true`)
+  - `:mutually_exclusive` - Whether at most one client can be visited (default: `true`; the
+    solver supports nothing else, and `Model.validate/1` rejects `false`)
   - `:name` - Group name for identification (default: `""`)
 
   ## Examples
@@ -51,18 +53,15 @@ defmodule ExVrp.ClientGroup do
       %ExVrp.ClientGroup{clients: [], required: false, mutually_exclusive: true, name: ""}
 
       iex> ExVrp.ClientGroup.new(required: true, name: "priority")
-      %ExVrp.ClientGroup{clients: [], required: true, mutually_exclusive: false, name: "priority"}
+      %ExVrp.ClientGroup{clients: [], required: true, mutually_exclusive: true, name: "priority"}
 
   """
   @spec new(keyword()) :: t()
   def new(opts \\ []) do
-    required = Keyword.get(opts, :required, true)
-    mutually_exclusive = Keyword.get(opts, :mutually_exclusive, not required)
-
     %__MODULE__{
       clients: [],
-      required: required,
-      mutually_exclusive: mutually_exclusive,
+      required: Keyword.get(opts, :required, true),
+      mutually_exclusive: Keyword.get(opts, :mutually_exclusive, true),
       name: Keyword.get(opts, :name, "")
     }
   end

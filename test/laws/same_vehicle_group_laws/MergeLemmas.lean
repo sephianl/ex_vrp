@@ -201,16 +201,6 @@ theorem place_ok (m : Nat) {U : Term → Prop} {group : Term} (grouped : Group U
           rcases List.mem_append.1 mem with mem | mem
           · exact joined_held c mem
           · exact group_held c mem) []
-    have found : (entries.find? fun entry =>
-        Term.equalExact (Term.fuel (.atom "clients") entry.1) (.atom "clients") entry.1).isSome := by
-      have lookup := clients
-      unfold Term.mapLookup at lookup
-      cases search : entries.find? fun entry =>
-          Term.equalExact (Term.fuel (.atom "clients") entry.1) (.atom "clients") entry.1 with
-      | none =>
-        rw [search] at lookup
-        simp at lookup
-      | some e => simp
     obtain ⟨rs, inserted, perm⟩ :=
       insert_at_ok (.map (Term.mapPut (.atom "clients") (Term.list unique) entries)) apart natural
     have merged_clients : Term.mapLookup (Term.mapPut (.atom "clients") (Term.list unique) entries) (.atom "clients") =
@@ -223,10 +213,8 @@ theorem place_ok (m : Nat) {U : Term → Prop} {group : Term} (grouped : Group U
       fun g i mem c client => ?_, _, perm, fun x client => ?_⟩
     · simp only [Elixir.ExVrp.SameVehicleGroup.«place_merged/3», keys_of_group group_struct group_clients]
       simp [Elixir.Enum.«flat_map/2», joined_ok, Elixir.Enum.«uniq/1», Elixir.Enum.«uniq_by/2», unique_ok,
-        Erlang.maps.«update/3»]
-      split
-      · exact inserted
-      · contradiction
+        Erlang.maps.«update/3», clients]
+      exact inserted
     · intro r mem
       rcases List.mem_cons.1 (perm.subset mem) with rfl | mem
       · exact ⟨_, unique, rfl, by simp [Term.mapLookup_mapPut, struct], merged_clients, unique_held⟩

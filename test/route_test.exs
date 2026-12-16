@@ -245,6 +245,39 @@ defmodule ExVrp.RouteTest do
     end
   end
 
+  describe "Route.schedule/1 at the end depot" do
+    defp one_client_route(client_options, time_window) do
+      {:ok, problem_data} =
+        Model.new()
+        |> Model.add_depot([])
+        |> Model.add_client([delivery: [1]] ++ client_options)
+        |> Model.add_vehicle_type(num_available: 1, capacity: [10], time_windows: [time_window])
+        |> Model.set_distance_matrices([[[0, 3], [3, 0]]])
+        |> Model.set_duration_matrices([[[0, 3], [3, 0]]])
+        |> Model.to_problem_data()
+
+      {:ok, solution} = ExVrp.Native.create_solution_from_routes_with_types(problem_data, [{0, [1]}])
+      solution
+    end
+
+    test "a return after the vehicle's window closes is time warp there" do
+      solution = one_client_route([], {0, 4})
+      [_start, _client, end_depot] = schedule = ExVrp.Native.solution_route_schedule(solution, 0)
+
+      assert end_depot == {0, 1, 4, 4, 0, 2}
+      assert schedule |> Enum.map(&elem(&1, 5)) |> Enum.sum() == ExVrp.Native.solution_route_time_warp(solution, 0)
+    end
+
+    test "a return before the vehicle's window opens waits there" do
+      solution = one_client_route([tw_early: 0, tw_late: 0], {10, 100})
+
+      [_start, _client, {_depot, _trip, start, _end, wait, _time_warp}] =
+        ExVrp.Native.solution_route_schedule(solution, 0)
+
+      assert {start, wait} == {ExVrp.Native.solution_route_end_time(solution, 0), 7}
+    end
+  end
+
   describe "route access via solution" do
     setup do
       model =

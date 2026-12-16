@@ -338,8 +338,9 @@ defmodule ExVrp.Model do
 
   ## Options
 
-  - `:required` - Whether at least one client must be visited (default: `true`)
-  - `:mutually_exclusive` - Whether only one client can be visited (default: `not required`)
+  - `:required` - Whether one client must be visited (default: `true`)
+  - `:mutually_exclusive` - Whether at most one client can be visited (default: `true`; the
+    solver supports nothing else, and `validate/1` rejects `false`)
   - `:name` - Group name for identification (default: `""`)
 
   ## Example
@@ -1235,7 +1236,10 @@ defmodule ExVrp.Model do
         Enum.any?(group.clients, &(client_at.(&1).group != idx)) ->
           ["Group #{idx} lists a client that is not in it" | acc]
 
-        group.mutually_exclusive and Enum.any?(group.clients, &client_at.(&1).required) ->
+        group.mutually_exclusive != true ->
+          ["Group #{idx} is not mutually exclusive; the solver supports only mutually exclusive groups" | acc]
+
+        Enum.any?(group.clients, &client_at.(&1).required) ->
           ["Group #{idx}: required client in mutually exclusive group" | acc]
 
         true ->
