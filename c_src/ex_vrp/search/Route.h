@@ -1827,10 +1827,13 @@ Cost Route::SegmentBetween::penalty(size_t profile, size_t vehicleType) const
     // SegmentBetween is the segment type that crosses routes, and therefore
     // profiles and vehicle types, so it is the one that must be able to
     // recompute. Note the inclusive bound: penalties are node-additive. A
-    // vehicle type change only matters when some location is locked, so an
-    // instance without locks keeps the prefix-sum fast path across types.
+    // vehicle type change only matters when some location is locked and the
+    // type leaves its lock group, so an instance without locks, or a move
+    // within a lock group, keeps the prefix-sum fast path across types.
     auto const lockChanges
-        = route_.data.hasVehicleLocks() && vehicleType != route_.vehicleType();
+        = route_.data.hasVehicleLocks()
+          && route_.data.lockGroup(vehicleType)
+                 != route_.data.lockGroup(route_.vehicleType());
 
     // Profiles that differ only in a depot row charge the same penalties, so
     // the prefix sums still hold across them.

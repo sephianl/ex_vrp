@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.26.0
+
+### Added
+
+- **`Model.set_vehicle_lock_groups/2` lets a lock hold a client on a group of vehicle types.**
+  A client locked to a vehicle type is served free by every type in that type's group and pays
+  its lock's price only on a type outside it. Groups are disjoint, non-empty lists of vehicle
+  type indices; a type in no group is its own, so a model without groups prices locks exactly as
+  before. Zelo gives every driver and vehicle pair its own vehicle type, because their shifts
+  differ, and a lock to one of them also tied the load to that driver: grouping interchangeable
+  vehicles lets the solver hand a docked load to another driver free. A move between types of
+  one group keeps the search's prefix-sum penalty path.
+
 ## 0.25.0
 
 ### Changed

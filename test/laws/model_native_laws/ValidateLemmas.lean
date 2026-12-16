@@ -48,36 +48,6 @@ theorem validate_contents {d : Dispatcher} {model v : Term}
       simp [Elixir.Kernel.«inspect/1», Lynx.Except.cutoff] at inspected
   · simp at validated
 
-/-- What `validate/1` accepting a model says about its last checks: each returned, and the last
-one found no error. -/
-theorem validate_tail {d : Dispatcher} {model v : Term}
-    (validated : Elixir.ExVrp.Model.«validate/1» d model = .ok v)
-    (accepted : Erlang.erlang.«==/2» v (.atom "ok") = .ok Term.true) :
-    Term.getMapKeys [.atom "__struct__"] model = [.atom "Elixir.ExVrp.Model"] ∧
-      Elixir.ExVrp.Model.«non_list_fields/1» d model = .ok .nil ∧
-      ∃ e22 e23 e24 e25 e26 e27 e28,
-        Elixir.ExVrp.Model.«validate_client_groups/2» d e22 model = .ok e23 ∧
-        Elixir.ExVrp.Model.«validate_client_group_membership/2» d e23 model = .ok e24 ∧
-        Elixir.ExVrp.Model.«validate_same_vehicle_groups/2» d e24 model = .ok e25 ∧
-        Elixir.ExVrp.Shipment.«validate/2» d e25 model = .ok e26 ∧
-        Elixir.ExVrp.Model.«validate_penalties/2» d e26 model = .ok e27 ∧
-        Elixir.ExVrp.Model.«validate_vehicle_locks/2» d e27 model = .ok e28 ∧
-        Elixir.ExVrp.Model.«validate_forbidden/2» d e28 model = .ok .nil := by
-  obtain ⟨structured, listed, errors, contents, empty⟩ := validate_contents validated
-  obtain rfl := empty accepted
-  refine ⟨structured, listed, ?_⟩
-  unfold Elixir.ExVrp.Model.«content_errors/1» at contents
-  iterate 22 (obtain ⟨_, -, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents)
-  obtain ⟨e23, grouped, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-  obtain ⟨e24, members, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-  obtain ⟨e25, same_vehicle, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-  obtain ⟨e26, shipped, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-  obtain ⟨e27, penalised, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-  obtain ⟨e28, locked, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-  obtain ⟨e29, forbidden, bounded⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-  obtain rfl := magnitudes_keeps bounded
-  exact ⟨_, _, _, _, _, _, _, grouped, members, same_vehicle, shipped, penalised, locked, forbidden⟩
-
 /-- What `validate/1` accepting a model says about its vehicle type index checks: each returned. -/
 theorem validate_vehicle_types {d : Dispatcher} {model v : Term}
     (validated : Elixir.ExVrp.Model.«validate/1» d model = .ok v) :
@@ -278,5 +248,65 @@ theorem forbidden_step {n : Nat} {errors model : Term}
                 simp at within
                 exact within
   | _ => simp [Term.getMapKeys] at structured
+
+theorem append_nil {left right : Term} (appended : Erlang.erlang.«++/2» left right = .ok .nil) :
+    left = .nil ∧ right = .nil := by
+  cases left with
+  | nil => exact ⟨rfl, by simpa [Erlang.erlang.«++/2»] using appended⟩
+  | cons head tail =>
+    unfold Erlang.erlang.«++/2» at appended
+    cases rest : Erlang.erlang.«++/2» tail right <;> simp [rest] at appended
+  | _ => simp [Erlang.erlang.«++/2»] at appended
+
+/-- `validate_vehicle_lock_groups/2` only adds errors: it finds none only when it was handed none. -/
+theorem lock_groups_keeps {d : Dispatcher} {errors model result : Term}
+    (validated : Elixir.ExVrp.Model.«validate_vehicle_lock_groups/2» d errors model = .ok result)
+    (empty : result = .nil) : errors = .nil := by
+  unfold Elixir.ExVrp.Model.«validate_vehicle_lock_groups/2» at validated
+  simp only [] at validated
+  split at validated
+  · simp at validated
+    rw [validated]
+    exact empty
+  · split at validated
+    · iterate 11 (obtain ⟨_, _, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated)
+      obtain ⟨_, appended, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated
+      subst empty
+      obtain rfl := (append_nil validated).2
+      exact (append_nil appended).2
+    · simp at validated
+
+/-- What `validate/1` accepting a model says about its last checks: each returned, and the last
+one found no error. -/
+theorem validate_tail {d : Dispatcher} {model v : Term}
+    (validated : Elixir.ExVrp.Model.«validate/1» d model = .ok v)
+    (accepted : Erlang.erlang.«==/2» v (.atom "ok") = .ok Term.true) :
+    Term.getMapKeys [.atom "__struct__"] model = [.atom "Elixir.ExVrp.Model"] ∧
+      Elixir.ExVrp.Model.«non_list_fields/1» d model = .ok .nil ∧
+      ∃ e22 e23 e24 e25 e26 e27 e28,
+        Elixir.ExVrp.Model.«validate_client_groups/2» d e22 model = .ok e23 ∧
+        Elixir.ExVrp.Model.«validate_client_group_membership/2» d e23 model = .ok e24 ∧
+        Elixir.ExVrp.Model.«validate_same_vehicle_groups/2» d e24 model = .ok e25 ∧
+        Elixir.ExVrp.Shipment.«validate/2» d e25 model = .ok e26 ∧
+        Elixir.ExVrp.Model.«validate_penalties/2» d e26 model = .ok e27 ∧
+        Elixir.ExVrp.Model.«validate_vehicle_locks/2» d e27 model = .ok e28 ∧
+        Elixir.ExVrp.Model.«validate_forbidden/2» d e28 model = .ok .nil := by
+  obtain ⟨structured, listed, errors, contents, empty⟩ := validate_contents validated
+  obtain rfl := empty accepted
+  refine ⟨structured, listed, ?_⟩
+  unfold Elixir.ExVrp.Model.«content_errors/1» at contents
+  iterate 22 (obtain ⟨_, -, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents)
+  obtain ⟨e23, grouped, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e24, members, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e25, same_vehicle, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e26, shipped, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e27, penalised, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e28, locked, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e29, lock_grouped, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e30, forbidden, bounded⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain rfl := magnitudes_keeps bounded
+  obtain rfl := forbidden_keeps forbidden rfl
+  obtain rfl := lock_groups_keeps lock_grouped rfl
+  exact ⟨_, _, _, _, _, _, _, grouped, members, same_vehicle, shipped, penalised, locked, forbidden⟩
 
 end Elixir.ExVrp.ModelNativeLawsTest
