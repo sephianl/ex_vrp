@@ -172,6 +172,19 @@ defmodule ExVrp.NeighbourhoodTest do
       refute Enum.any?(solver, &(far in &1))
     end
 
+    test "mutually exclusive clients rank each other last, in both implementations" do
+      {:ok, problem_data} = create_line_problem_with_exclusive_pair()
+      params = NeighbourhoodParams.new(num_neighbours: 4)
+
+      elixir = Neighbourhood.compute_neighbours(problem_data, params)
+      solver = ExVrp.Native.build_neighbours_nif(problem_data)
+
+      assert Enum.at(elixir, 2) == [1, 4, 5, 3]
+      assert Enum.take(Enum.at(elixir, 3), -1) == [2]
+      assert Enum.take(Enum.at(solver, 2), -1) == [3]
+      assert Enum.take(Enum.at(solver, 3), -1) == [2]
+    end
+
     test "multiple routing profiles" do
       {:ok, problem_data} = create_multi_profile_problem()
 
@@ -248,6 +261,21 @@ defmodule ExVrp.NeighbourhoodTest do
     |> Model.add_client(delivery: [10])
     |> Model.add_vehicle_type(num_available: 1, capacity: [100])
     |> Model.set_euclidean_matrices([{0, 0}, {10, 0}, {20, 0}, {30, 0}, {40, 0}])
+    |> Model.to_problem_data()
+  end
+
+  defp create_line_problem_with_exclusive_pair do
+    # 5 clients on a line at x = 1..5; the ones at locations 2 and 3 are alternatives
+    {model, group} = Model.add_client_group(Model.add_depot(Model.new(), []), required: false)
+
+    model
+    |> Model.add_client(delivery: [1])
+    |> Model.add_client(delivery: [1], group: group, required: false, prize: 10)
+    |> Model.add_client(delivery: [1], group: group, required: false, prize: 10)
+    |> Model.add_client(delivery: [1])
+    |> Model.add_client(delivery: [1])
+    |> Model.add_vehicle_type(num_available: 1, capacity: [100])
+    |> Model.set_euclidean_matrices(Enum.map(0..5, &{&1, 0}))
     |> Model.to_problem_data()
   end
 

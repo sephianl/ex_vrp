@@ -165,6 +165,22 @@ defmodule ExVrp.DurationSegmentTest do
       assert DurationSegment.start_late(segment) == 110
       assert DurationSegment.time_warp(segment) == 10
     end
+
+    test "release time warp is not net duration that counts against the maximum duration" do
+      segment = DurationSegment.new(10, 0, 0, 5, 20)
+
+      assert DurationSegment.time_warp(segment, 5) == 15
+    end
+
+    test "a maximum duration prices release time warp as finalising at the front does" do
+      segment = DurationSegment.new(10, 0, 0, 5, 20)
+      finalised = DurationSegment.finalise_front(segment)
+
+      for max_duration <- [0, 5, 10, 100] do
+        assert DurationSegment.time_warp(segment, max_duration) ==
+                 DurationSegment.time_warp(finalised, max_duration)
+      end
+    end
   end
 
   describe "finalise_front" do

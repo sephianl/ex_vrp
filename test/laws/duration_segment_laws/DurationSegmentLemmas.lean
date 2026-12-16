@@ -94,9 +94,8 @@ def Dur.total (s : Dur) : Int := s.cumDuration + s.duration + max (s.startEarlyA
 
 /-- `DurationSegment::timeWarp`. -/
 def Dur.timeWarp' (s : Dur) (maxDuration : Int) : Int :=
-  s.cumTimeWarp + s.timeWarp + max (s.releaseTime - s.startLate) 0 +
-    (if s.total - (s.cumTimeWarp + s.timeWarp) > maxDuration then
-      s.total - (s.cumTimeWarp + s.timeWarp) - maxDuration else 0)
+  let warp := s.cumTimeWarp + s.timeWarp + max (s.releaseTime - s.startLate) 0
+  warp + (if s.total - warp > maxDuration then s.total - warp - maxDuration else 0)
 
 theorem time_warp_term (s : Dur) (maxDuration : Int) :
     Elixir.ExVrp.Reference.DurationSegment.«time_warp/2» s.term (.integer maxDuration) =

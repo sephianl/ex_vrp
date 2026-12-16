@@ -34,6 +34,29 @@ class RelocateShipment : public NodeOperator
                            Route::Node const *W,
                            size_t delivery) const;
 
+    // Exact cost delta of taking the pickup U and its delivery off U's
+    // route, fixed cost included.
+    Cost removalCost(Route::Node const *U,
+                     Route::Node const *delivery,
+                     CostEvaluator const &costEvaluator) const;
+
+    // Whether the move would improve with the pickup alone directly after V,
+    // V's load left unchanged. Inserting the delivery as well adds distance,
+    // duration and load, so on a metric instance a move that fails this test
+    // cannot improve either, and its delivery positions go unpriced.
+    bool pickupAloneImproves(Route::Node const *U,
+                             Route::Node const *V,
+                             Cost removed,
+                             CostEvaluator const &costEvaluator) const;
+
+    // Cost delta of the move with the pickup directly after V and the
+    // delivery directly after W, given the removal delta.
+    Cost insertionCost(Route::Node const *U,
+                       Route::Node const *V,
+                       Route::Node const *W,
+                       Cost removed,
+                       CostEvaluator const &costEvaluator) const;
+
 public:
     RelocateShipment(ProblemData const &data,
                      SearchSpace::Neighbours const &neighbours)
