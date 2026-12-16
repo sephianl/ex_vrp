@@ -1270,6 +1270,10 @@ void ProblemData::validate() const
                 throw std::invalid_argument("Vehicle lock has invalid vehicle "
                                             "type.");
     }
+
+    if (!lockGroups_.empty() && lockGroups_.size() != numVehicleTypes())
+        throw std::invalid_argument("Lock group vector shape does not match "
+                                    "the number of vehicle types.");
 }
 
 ProblemData::ProblemData(std::vector<Client> clients,
@@ -1283,7 +1287,8 @@ ProblemData::ProblemData(std::vector<Client> clients,
                          std::vector<DynamicBitset> allowed,
                          std::vector<std::optional<VehicleLock>> locks,
                          std::vector<Profile> profiles,
-                         std::vector<Shipment> shipments)
+                         std::vector<Shipment> shipments,
+                         std::vector<size_t> lockGroups)
     : dists_(std::move(distMats)),
       durs_(std::move(durMats)),
       profiles_(normaliseProfiles(std::move(profiles), dists_.size())),
@@ -1300,6 +1305,7 @@ ProblemData::ProblemData(std::vector<Client> clients,
                                     clients_.size() + depots_.size())),
       penaltyClass_(penaltyClasses(penalties_)),
       locks_(std::move(locks)),
+      lockGroups_(std::move(lockGroups)),
       allowed_(normaliseAllowed(std::move(allowed),
                                 profiles_.size(),
                                 clients_.size() + depots_.size())),

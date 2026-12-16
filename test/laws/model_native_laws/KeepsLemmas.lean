@@ -758,7 +758,8 @@ theorem validate_late {n : Nat} {model v : Term}
   obtain ⟨e26, shipped, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
   obtain ⟨e27, penalised, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
   obtain ⟨e28, locked, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-  obtain ⟨e29, forbidden, bounded⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e29, lock_grouped, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e30, forbidden, bounded⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
   have l := has_depots_lists _ _ _ (by simp) h1
   have l := has_vehicle_types_lists _ _ _ l h2
   have l := has_distance_matrix_lists _ _ _ l h3
@@ -785,6 +786,7 @@ theorem validate_late {n : Nat} {model v : Term}
       (profiles_lists structured listed _ _ l21 profiles) grouped) members) same_vehicle
   obtain rfl := magnitudes_keeps bounded
   obtain rfl := forbidden_keeps forbidden rfl
+  obtain rfl := lock_groups_keeps lock_grouped rfl
   obtain rfl := locks_keeps _ _ _ _ locked rfl
   obtain rfl := penalties_keeps _ _ _ _ penalised rfl
   obtain rfl := shipments_keeps structured listed _ _ l25 shipped rfl

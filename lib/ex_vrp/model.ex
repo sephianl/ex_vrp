@@ -121,7 +121,8 @@ defmodule ExVrp.Model do
           profiles: [profile()],
           penalties: [[non_neg_integer()]],
           forbidden: [[non_neg_integer()]],
-          vehicle_locks: [map()]
+          vehicle_locks: [map()],
+          vehicle_lock_groups: [[non_neg_integer()]]
         }
 
   defstruct clients: [],
@@ -135,7 +136,8 @@ defmodule ExVrp.Model do
             profiles: [],
             penalties: [],
             forbidden: [],
-            vehicle_locks: []
+            vehicle_locks: [],
+            vehicle_lock_groups: []
 
   @list_fields [
     :clients,
@@ -149,7 +151,8 @@ defmodule ExVrp.Model do
     :profiles,
     :penalties,
     :forbidden,
-    :vehicle_locks
+    :vehicle_locks,
+    :vehicle_lock_groups
   ]
 
   @doc """
@@ -664,6 +667,23 @@ defmodule ExVrp.Model do
   def set_vehicle_locks(%__MODULE__{} = model, locks), do: %{model | vehicle_locks: locks}
 
   @doc """
+  Groups vehicle types for `set_vehicle_locks/2`: a client locked to a vehicle type is served free
+  by every vehicle type in that type's group, and pays its lock's price only on a type outside it.
+
+  Each group is a list of vehicle type indices; the groups must be disjoint and non-empty. A
+  vehicle type in no group is a group of its own, so without groups a lock is priced as
+  `set_vehicle_locks/2` describes. Useful when vehicle types differ only in what a lock should
+  ignore, such as identical vehicles whose drivers work different shifts.
+
+  ## Example
+
+      model
+      |> ExVrp.Model.set_vehicle_lock_groups([[0, 1], [2, 3]])
+  """
+  @spec set_vehicle_lock_groups(t(), [[non_neg_integer()]]) :: t()
+  def set_vehicle_lock_groups(%__MODULE__{} = model, groups), do: %{model | vehicle_lock_groups: groups}
+
+  @doc """
   Sets per-profile forbidden locations.
 
   One list per routing profile, each holding the location indices that
@@ -742,6 +762,7 @@ defmodule ExVrp.Model do
     |> Shipment.validate(model)
     |> validate_penalties(model)
     |> validate_vehicle_locks(model)
+    |> validate_vehicle_lock_groups(model)
     |> validate_forbidden(model)
     |> Magnitudes.validate(model)
   end
@@ -1100,6 +1121,40 @@ defmodule ExVrp.Model do
       ["vehicle lock on location #{inspect(loc)}: price must be a non-negative integer"]
     end
   end
+
+  defp validate_vehicle_lock_groups(errors, %{vehicle_lock_groups: []}), do: errors
+
+  defp validate_vehicle_lock_groups(errors, %{vehicle_lock_groups: groups, vehicle_types: vehicle_types}) do
+    num_vehicle_types = length(vehicle_types)
+
+    group_errors =
+      groups
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {group, index} -> lock_group_errors(group, index, num_vehicle_types) end)
+
+    repeat_errors =
+      groups
+      |> Enum.filter(&is_list/1)
+      |> List.flatten()
+      |> Enum.frequencies()
+      |> Enum.filter(fn {_vehicle_type, count} -> count > 1 end)
+      |> Enum.map(fn {vehicle_type, _count} ->
+        "vehicle type #{inspect(vehicle_type)} is in more than one lock group"
+      end)
+
+    group_errors ++ repeat_errors ++ errors
+  end
+
+  defp lock_group_errors([], index, _num_vehicle_types), do: ["lock group #{index} is empty"]
+
+  defp lock_group_errors(group, index, num_vehicle_types) when is_list(group) do
+    group
+    |> Enum.reject(&(non_neg_integer?(&1) and &1 < num_vehicle_types))
+    |> Enum.map(&"lock group #{index}: no vehicle type #{inspect(&1)}")
+  end
+
+  defp lock_group_errors(group, index, _num_vehicle_types),
+    do: ["lock group #{index} is not a list of vehicle type indices: #{inspect(group)}"]
 
   defp validate_lock_duplicates(errors, locks) do
     duplicate_errors =

@@ -226,6 +226,16 @@ locking to one vehicle means giving that vehicle its own vehicle type with `num_
 `location` is in matrix order, as for `set_penalties/2`. At most one lock per client; depots cannot
 be locked. `Solution.lock_cost/1` reports the lock share of `penalty_cost/1`.
 
+When several vehicle types should count as one for a lock, such as identical vehicles whose drivers
+work different shifts, group them:
+
+```elixir
+Model.set_vehicle_lock_groups(model, [[0, 1], [2, 3]])
+```
+
+A client locked to a type is then served free by every type in its group and pays only outside it.
+Groups are disjoint, non-empty lists of vehicle type indices; a type in no group is its own.
+
 Do not hold a client on a vehicle with a same-vehicle group spanning the whole route. Since 0.13.0
 the search around such a plan rarely places new optional clients; locks replace that trick.
 
