@@ -31,8 +31,9 @@
   whole, as `SwapTails` moves only a last trip.
 
   On the recorded 629-client production model with 31 vehicles and 5 drivers each (155 types),
-  the search runs about 1.15× slower per iteration than with one driver per vehicle, against
-  2.3× without the gates, and plans no worse over six seeds (laptop, 10,000 iterations).
+  the search takes 23.1 M instructions per iteration against 22.4 M with one driver per vehicle
+  (3% more, within the spread between seeds), and 53.2 M without the gates; over six seeds it
+  plans no worse (10,000 iterations, `perf stat -e instructions:u`).
 
 ## 0.26.0
 
