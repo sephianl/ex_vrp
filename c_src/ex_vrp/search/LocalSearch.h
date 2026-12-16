@@ -106,7 +106,7 @@ class LocalSearch
     // driver moves on, until a free driver is reached.
     struct Augment
     {
-        size_t type;  // the empty type that cannot open
+        size_t type = 0;  // the empty type that cannot open
         // Each route on the chain and the type it moves to, from the holder
         // of type outward.
         std::vector<std::pair<Route *, size_t>> links;
@@ -129,9 +129,9 @@ class LocalSearch
     // route's new type it holds, and that type.
     struct ChainStep
     {
-        Route *route;
-        size_t parent;
-        size_t heldType;
+        Route *route = nullptr;
+        size_t parent = 0;
+        size_t heldType = 0;
     };
 
     std::vector<ChainStep> chainSteps_;

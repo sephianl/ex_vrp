@@ -32,6 +32,12 @@ defmodule ExVrp.ExclusiveVehicleGroupTest do
     |> then(&(&1 && Enum.sort(Route.visits(&1))))
   end
 
+  # Every location `cost` from every other.
+  defp uniform_matrix(size, cost), do: for(i <- 1..size, do: for(j <- 1..size, do: cell(i, j, cost)))
+
+  defp cell(same, same, _cost), do: 0
+  defp cell(_from, _to, cost), do: cost
+
   defp warm_start(routes_by_type, num_types) do
     for type <- 0..(num_types - 1), do: Map.get(routes_by_type, type, [])
   end
@@ -151,7 +157,7 @@ defmodule ExVrp.ExclusiveVehicleGroupTest do
     # them. Each load is locked to its own vehicle at a price no detour is worth, and the locks are
     # grouped per vehicle, so a lock holds the load on its vehicle whichever driver drives it.
     defp shift_model(num_vehicles, load_b_required \\ true) do
-      matrix = for i <- 0..6, do: for(j <- 0..6, do: if(i == j, do: 0, else: 10))
+      matrix = uniform_matrix(7, 10)
 
       model =
         Enum.reduce(1..6, Model.add_depot(Model.new(), tw_late: 2_000), fn client, model ->
@@ -236,7 +242,7 @@ defmodule ExVrp.ExclusiveVehicleGroupTest do
       # vehicle 1; vehicle 0 is small and takes one client. Client 4 pays well and only fits on
       # vehicle 0, whose one driver is busy. Moving X to driver 1 alone costs more, and client 4
       # alone cannot open vehicle 0: only both at once pay.
-      matrix = for i <- 0..4, do: for(j <- 0..4, do: if(i == j, do: 0, else: 10))
+      matrix = uniform_matrix(5, 10)
 
       model =
         1..3
