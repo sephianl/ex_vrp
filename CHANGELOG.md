@@ -20,10 +20,19 @@
   operators, `Solution::insert` and its shipment and same-vehicle paths) on its type's groups
   being free; a move that empties the only route holding them may take them over. Two re-type
   moves run in the route phase: a whole route to an empty type that shares a group with it, and
-  two routes at once, which swaps the drivers of two loads. `Solution.num_exclusive_violations/1`
-  counts routes beyond one per group; such a solution is infeasible and priced like a split
-  same-vehicle group. A route with reloads is not re-typed whole, as `SwapTails` moves only a
-  last trip.
+  two routes at once, which swaps the drivers of two loads. A third move opens an empty type
+  that one route holds, moving that route on along a chain of up to four, an augmenting path:
+  a free vehicle whose drivers are all busy opens once one of them moves to another vehicle,
+  whose driver moves on, until a free driver is reached. Without it the search kept one vehicle
+  idle on half the seeds. Which empty types may open, and the chains, are worked out when a
+  route opens or closes, not per probe; every move is still checked against the solution.
+  `Solution.num_exclusive_violations/1` counts routes beyond one per group; such a solution is
+  infeasible and priced like a split same-vehicle group. A route with reloads is not re-typed
+  whole, as `SwapTails` moves only a last trip.
+
+  On the recorded 629-client production model with 31 vehicles and 5 drivers each (155 types),
+  the search runs about 1.15× slower per iteration than with one driver per vehicle, against
+  2.3× without the gates, and plans no worse over six seeds (laptop, 10,000 iterations).
 
 ## 0.26.0
 

@@ -229,5 +229,37 @@ defmodule ExVrp.ExclusiveVehicleGroupTest do
       assert Solution.lock_cost(result.best) == 0
       assert Solution.distance(result.best) == 80
     end
+
+    test "an idle vehicle opens once its only driver hands its load to a free one" do
+      # Types: 0 = driver 0 on vehicle 0, 1 = driver 0 on vehicle 1, 2 = driver 1 on vehicle 1, which
+      # costs twice as much per kilometre. Driver 0 drives load X (clients 1..3, a full vehicle) on
+      # vehicle 1; vehicle 0 is small and takes one client. Client 4 pays well and only fits on
+      # vehicle 0, whose one driver is busy. Moving X to driver 1 alone costs more, and client 4
+      # alone cannot open vehicle 0: only both at once pay.
+      matrix = for i <- 0..4, do: for(j <- 0..4, do: if(i == j, do: 0, else: 10))
+
+      model =
+        1..3
+        |> Enum.reduce(Model.add_depot(Model.new(), []), fn _client, model ->
+          Model.add_client(model, delivery: [1], required: true)
+        end)
+        |> Model.add_client(delivery: [1], required: false, prize: 10_000)
+        |> Model.add_vehicle_type(num_available: 1, capacity: [1], unit_distance_cost: 1)
+        |> Model.add_vehicle_type(num_available: 1, capacity: [3], unit_distance_cost: 1)
+        |> Model.add_vehicle_type(num_available: 1, capacity: [3], unit_distance_cost: 2)
+        |> Model.set_distance_matrices([matrix])
+        |> Model.set_duration_matrices([matrix])
+        |> Model.set_exclusive_vehicle_groups([[0, 1], [2], [0], [1, 2]])
+
+      {:ok, result} =
+        Solver.solve(model,
+          stop: StoppingCriteria.max_iterations(5),
+          initial_routes: warm_start(%{1 => [1, 2, 3]}, 3)
+        )
+
+      assert Solution.feasible?(result.best)
+      assert route_of_type(result.best, 0) == [4]
+      assert route_of_type(result.best, 2) == [1, 2, 3]
+    end
   end
 end
