@@ -253,7 +253,8 @@ defmodule ExVrp.NeighbourhoodDifferentialTest do
   end
 
   defp group_gen(count) do
-    members = map(uniq_list_of(integer(1..count), min_length: 2, max_length: min(count, 3)), &Enum.sort/1)
+    members =
+      map(uniq_list_of(integer(1..count), min_length: 2, max_length: min(count, 3), max_tries: 100), &Enum.sort/1)
 
     one_of([constant(:none), map(members, &{:exclusive, &1})])
   end
