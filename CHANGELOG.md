@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.24.2
+
+### Fixed
+
+- **A release time past a route's latest start no longer counts twice against `max_duration`.**
+  The wait for such a release time is time warp, but `DurationSegment::timeWarp` added it on top
+  without subtracting it from the net duration it holds to `max_duration`, so the same wait was
+  also charged as excess duration. A segment finalised at the front, which carries that wait in
+  its own time warp, already priced it once; both now agree. Only routes that are infeasible
+  anyway are affected. Ported from PyVRP #1225.
+
 ## 0.24.1
 
 ### Fixed
