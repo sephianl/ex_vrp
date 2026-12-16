@@ -6103,6 +6103,22 @@ create_exchange33_nif([[maybe_unused]] ErlNifEnv *env,
 
 FINE_NIF(create_exchange33_nif, 0);
 
+// The search never starts an Exchange segment at a reload depot, so Exchange's
+// own depot check, kept cheap for the search, lets such a segment through: a
+// reload depot carries the next trip's number. The NIF can hand it one, so it
+// refuses that move here.
+template <size_t N, size_t M>
+int64_t evaluate_exchange(search::Exchange<N, M> &op,
+                          search::Route::Node *U,
+                          search::Route::Node *V,
+                          CostEvaluator const &costEvaluator)
+{
+    if (U->isReloadDepot() || (M > 0 && V->isReloadDepot()))
+        return 0;
+
+    return static_cast<int64_t>(op.evaluate(U, V, costEvaluator));
+}
+
 // Exchange10 evaluate
 int64_t exchange10_evaluate_nif(
     [[maybe_unused]] ErlNifEnv *env,
@@ -6111,8 +6127,10 @@ int64_t exchange10_evaluate_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource,
     fine::ResourcePtr<CostEvaluatorResource> evaluator_resource)
 {
-    return static_cast<int64_t>(op_resource->op->evaluate(
-        u_resource->node, v_resource->node, evaluator_resource->evaluator));
+    return evaluate_exchange(*op_resource->op,
+                             u_resource->node,
+                             v_resource->node,
+                             evaluator_resource->evaluator);
 }
 
 FINE_NIF(exchange10_evaluate_nif, 0);
@@ -6143,8 +6161,10 @@ int64_t exchange11_evaluate_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource,
     fine::ResourcePtr<CostEvaluatorResource> evaluator_resource)
 {
-    return static_cast<int64_t>(op_resource->op->evaluate(
-        u_resource->node, v_resource->node, evaluator_resource->evaluator));
+    return evaluate_exchange(*op_resource->op,
+                             u_resource->node,
+                             v_resource->node,
+                             evaluator_resource->evaluator);
 }
 
 FINE_NIF(exchange11_evaluate_nif, 0);
@@ -6175,8 +6195,10 @@ int64_t exchange20_evaluate_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource,
     fine::ResourcePtr<CostEvaluatorResource> evaluator_resource)
 {
-    return static_cast<int64_t>(op_resource->op->evaluate(
-        u_resource->node, v_resource->node, evaluator_resource->evaluator));
+    return evaluate_exchange(*op_resource->op,
+                             u_resource->node,
+                             v_resource->node,
+                             evaluator_resource->evaluator);
 }
 
 FINE_NIF(exchange20_evaluate_nif, 0);
@@ -6207,8 +6229,10 @@ int64_t exchange21_evaluate_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource,
     fine::ResourcePtr<CostEvaluatorResource> evaluator_resource)
 {
-    return static_cast<int64_t>(op_resource->op->evaluate(
-        u_resource->node, v_resource->node, evaluator_resource->evaluator));
+    return evaluate_exchange(*op_resource->op,
+                             u_resource->node,
+                             v_resource->node,
+                             evaluator_resource->evaluator);
 }
 
 FINE_NIF(exchange21_evaluate_nif, 0);
@@ -6239,8 +6263,10 @@ int64_t exchange22_evaluate_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource,
     fine::ResourcePtr<CostEvaluatorResource> evaluator_resource)
 {
-    return static_cast<int64_t>(op_resource->op->evaluate(
-        u_resource->node, v_resource->node, evaluator_resource->evaluator));
+    return evaluate_exchange(*op_resource->op,
+                             u_resource->node,
+                             v_resource->node,
+                             evaluator_resource->evaluator);
 }
 
 FINE_NIF(exchange22_evaluate_nif, 0);
@@ -6271,8 +6297,10 @@ int64_t exchange30_evaluate_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource,
     fine::ResourcePtr<CostEvaluatorResource> evaluator_resource)
 {
-    return static_cast<int64_t>(op_resource->op->evaluate(
-        u_resource->node, v_resource->node, evaluator_resource->evaluator));
+    return evaluate_exchange(*op_resource->op,
+                             u_resource->node,
+                             v_resource->node,
+                             evaluator_resource->evaluator);
 }
 
 FINE_NIF(exchange30_evaluate_nif, 0);
@@ -6303,8 +6331,10 @@ int64_t exchange31_evaluate_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource,
     fine::ResourcePtr<CostEvaluatorResource> evaluator_resource)
 {
-    return static_cast<int64_t>(op_resource->op->evaluate(
-        u_resource->node, v_resource->node, evaluator_resource->evaluator));
+    return evaluate_exchange(*op_resource->op,
+                             u_resource->node,
+                             v_resource->node,
+                             evaluator_resource->evaluator);
 }
 
 FINE_NIF(exchange31_evaluate_nif, 0);
@@ -6335,8 +6365,10 @@ int64_t exchange32_evaluate_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource,
     fine::ResourcePtr<CostEvaluatorResource> evaluator_resource)
 {
-    return static_cast<int64_t>(op_resource->op->evaluate(
-        u_resource->node, v_resource->node, evaluator_resource->evaluator));
+    return evaluate_exchange(*op_resource->op,
+                             u_resource->node,
+                             v_resource->node,
+                             evaluator_resource->evaluator);
 }
 
 FINE_NIF(exchange32_evaluate_nif, 0);
@@ -6367,8 +6399,10 @@ int64_t exchange33_evaluate_nif(
     fine::ResourcePtr<SearchNodeResource> v_resource,
     fine::ResourcePtr<CostEvaluatorResource> evaluator_resource)
 {
-    return static_cast<int64_t>(op_resource->op->evaluate(
-        u_resource->node, v_resource->node, evaluator_resource->evaluator));
+    return evaluate_exchange(*op_resource->op,
+                             u_resource->node,
+                             v_resource->node,
+                             evaluator_resource->evaluator);
 }
 
 FINE_NIF(exchange33_evaluate_nif, 0);
