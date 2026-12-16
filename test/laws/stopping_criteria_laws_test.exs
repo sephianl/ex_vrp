@@ -50,7 +50,7 @@ defmodule ExVrp.StoppingCriteriaLawsTest do
       simp only [Lynx.apply, «max_iterations_counts_one_call:ensures/2»]
       unfold Elixir.ExVrp.StoppingCriteria.«should_stop?/2»
       simp [Lynx.Dispatcher.ofTable, Lynx.Dispatcher.step, Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms,
-        Erlang.maps.«update/3», Lynx.Term.mapPut]
+        Erlang.maps.«update/3», Lynx.Term.mapLookup, Lynx.Term.mapPut]
       """
 
     law no_improvement_counts_since_the_last_improvement(max, current, improved),
@@ -79,7 +79,7 @@ defmodule ExVrp.StoppingCriteriaLawsTest do
       unfold Elixir.ExVrp.StoppingCriteria.«should_stop?/2»
       rcases this with rfl | rfl <;>
       simp [Lynx.Dispatcher.ofTable, Lynx.Dispatcher.step, Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms,
-        Erlang.maps.«update/3», Lynx.Term.mapPut, Elixir.Map.«get/3»]
+        Erlang.maps.«update/3», Lynx.Term.mapLookup, Lynx.Term.mapPut, Elixir.Map.«get/3»]
       """
 
     law first_feasible_stops_on_a_finite_cost(best_cost),

@@ -63,10 +63,9 @@ defmodule ExVrp.Reference.DurationSegment do
          _drive} = segment,
         max_duration \\ @int_max
       ) do
-    total_time_warp = cum_time_warp + time_warp
+    total_time_warp = cum_time_warp + time_warp + max(release_time - start_late, 0)
 
-    total_time_warp + max(release_time - start_late, 0) +
-      excess(duration(segment) - total_time_warp, max_duration)
+    total_time_warp + excess(duration(segment) - total_time_warp, max_duration)
   end
 
   @spec drive(t()) :: integer()

@@ -44,61 +44,101 @@ ex_vrp::Cost RelocateShipment::evaluate(Route::Node *U,
     auto *delivery = U->partner();
     assert(delivery->route() == uRoute && U->idx() < delivery->idx());
 
-    Cost fixedCost = Cost(vRoute->empty()) * vRoute->fixedVehicleCost();
-    if (uRoute->numClients() == 2)
-        fixedCost -= uRoute->fixedVehicleCost();
+    auto const removed = removalCost(U, delivery, costEvaluator)
+                         + Cost(vRoute->empty()) * vRoute->fixedVehicleCost();
 
-    auto const bestFor = [&](auto const &uProposal)
+    if (!pickupAloneImproves(U, V, removed, costEvaluator))
+        return 0;
+
+    auto bestCost = std::numeric_limits<Cost>::max();
+    for (auto *W = V;; W = n(W))
     {
-        auto bestCost = std::numeric_limits<Cost>::max();
-        for (auto *W = V;; W = n(W))
+        if (deliveryMayFollow(V, W, delivery->client()))
         {
-            if (!deliveryMayFollow(V, W, delivery->client()))
-            {
-                if (n(W)->isDepot())
-                    return bestCost;
-
-                continue;
-            }
-
-            Cost deltaCost = fixedCost;
-            if (W == V)
-                costEvaluator.deltaCost(
-                    deltaCost,
-                    uProposal,
-                    Route::Proposal(vRoute->before(V->idx()),
-                                    ClientSegment(data, U->client()),
-                                    ClientSegment(data, delivery->client()),
-                                    vRoute->after(V->idx() + 1)));
-            else
-                costEvaluator.deltaCost(
-                    deltaCost,
-                    uProposal,
-                    Route::Proposal(vRoute->before(V->idx()),
-                                    ClientSegment(data, U->client()),
-                                    vRoute->between(V->idx() + 1, W->idx()),
-                                    ClientSegment(data, delivery->client()),
-                                    vRoute->after(W->idx() + 1)));
+            auto const deltaCost
+                = insertionCost(U, V, W, removed, costEvaluator);
 
             if (deltaCost < bestCost)
             {
                 bestCost = deltaCost;
                 deliveryAfter_ = W;
             }
-
-            if (n(W)->isDepot())
-                return bestCost;
         }
-    };
+
+        if (n(W)->isDepot())
+            return bestCost;
+    }
+}
+
+ex_vrp::Cost
+RelocateShipment::removalCost(Route::Node const *U,
+                              Route::Node const *delivery,
+                              CostEvaluator const &costEvaluator) const
+{
+    auto const *uRoute = U->route();
+    Cost deltaCost
+        = -Cost(uRoute->numClients() == 2) * uRoute->fixedVehicleCost();
 
     if (U->idx() + 1 == delivery->idx())
-        return bestFor(Route::Proposal(uRoute->before(U->idx() - 1),
-                                       uRoute->after(delivery->idx() + 1)));
+        costEvaluator.deltaCost<true>(
+            deltaCost,
+            Route::Proposal(uRoute->before(U->idx() - 1),
+                            uRoute->after(delivery->idx() + 1)));
+    else
+        costEvaluator.deltaCost<true>(
+            deltaCost,
+            Route::Proposal(uRoute->before(U->idx() - 1),
+                            uRoute->between(U->idx() + 1, delivery->idx() - 1),
+                            uRoute->after(delivery->idx() + 1)));
 
-    return bestFor(
-        Route::Proposal(uRoute->before(U->idx() - 1),
-                        uRoute->between(U->idx() + 1, delivery->idx() - 1),
-                        uRoute->after(delivery->idx() + 1)));
+    return deltaCost;
+}
+
+bool RelocateShipment::pickupAloneImproves(
+    Route::Node const *U,
+    Route::Node const *V,
+    Cost removed,
+    CostEvaluator const &costEvaluator) const
+{
+    auto const *vRoute = V->route();
+    Cost deltaCost = removed;
+    costEvaluator.deltaCost<false, true>(
+        deltaCost,
+        Route::Proposal(vRoute->before(V->idx()),
+                        ClientSegment(data, U->client()),
+                        vRoute->after(V->idx() + 1)));
+
+    return deltaCost < 0;
+}
+
+ex_vrp::Cost
+RelocateShipment::insertionCost(Route::Node const *U,
+                                Route::Node const *V,
+                                Route::Node const *W,
+                                Cost removed,
+                                CostEvaluator const &costEvaluator) const
+{
+    auto const *vRoute = V->route();
+    auto const delivery = U->partner()->client();
+    Cost deltaCost = removed;
+
+    if (W == V)
+        costEvaluator.deltaCost(
+            deltaCost,
+            Route::Proposal(vRoute->before(V->idx()),
+                            ClientSegment(data, U->client()),
+                            ClientSegment(data, delivery),
+                            vRoute->after(V->idx() + 1)));
+    else
+        costEvaluator.deltaCost(
+            deltaCost,
+            Route::Proposal(vRoute->before(V->idx()),
+                            ClientSegment(data, U->client()),
+                            vRoute->between(V->idx() + 1, W->idx()),
+                            ClientSegment(data, delivery),
+                            vRoute->after(W->idx() + 1)));
+
+    return deltaCost;
 }
 
 bool RelocateShipment::deliveryMayFollow(Route::Node const *V,
