@@ -114,7 +114,7 @@ defmodule ExVrp.BreakPoolLawsTest do
             simp [hhd, Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms]
             simp only [lookup_unfolded hc]
             simp [hn, list_duplicate, Elixir.Enum.«map/2», Elixir.Enum.«-map/2-lists^map/1-/2»,
-              Erlang.erlang.«is_function/2», Erlang.maps.«update/3»,
+              Erlang.erlang.«is_function/2», Erlang.maps.«update/3», Lynx.Term.mapLookup,
               Lynx.Term.mapPut, Lynx.Term.compareExact_atoms]
             rw [appended_prepend]
             apply pauses_all

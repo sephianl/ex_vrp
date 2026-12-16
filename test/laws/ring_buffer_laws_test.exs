@@ -78,7 +78,7 @@ defmodule ExVrp.RingBufferLawsTest do
       simp [«an_append_keeps_the_buffer_within_its_capacity:ensures/5», «valid?/1»,
         Elixir.ExVrp.RingBuffer.«append/2», Elixir.ExVrp.RingBuffer.«length/1», Elixir.List.«replace_at/3»,
         replaced, nonzero, notNeg, t0, t1, hm, hlen, le, Int.isLE_compare, Lynx.Term.getMapKeys,
-        Lynx.Term.compareExact_atoms, Erlang.maps.«update/3», Lynx.Term.mapPut,
+        Lynx.Term.compareExact_atoms, Erlang.maps.«update/3», Lynx.Term.mapLookup, Lynx.Term.mapPut,
         Erlang.erlang.«min/2»] <;> omega
       """
   end
