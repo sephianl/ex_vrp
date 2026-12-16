@@ -42,10 +42,11 @@
   started the clock at the first stop and the lateness that travel causes went unpriced. Inserting
   or moving a client with a release time to the start of a later trip looked better than it was.
   The edge is now merged before finalising, as for a bare reload depot.
-- **Exchange no longer moves a segment that starts at a reload depot.** A reload depot carries
-  the trip number of the trip after it, so a segment starting at one passed the depot check, and
-  the depot node ended up in another route while its own route still owned it. The search never
-  starts a segment at a depot; the NIF's `exchange*_evaluate_nif` could.
+- **The `exchange*_evaluate_nif` functions refuse a segment that starts at a reload depot.** A
+  reload depot carries the trip number of the trip after it, so such a segment passed Exchange's
+  depot check, and applying the move put the depot node in another route while its own route
+  still owned it. The search never starts a segment at a depot, so the check stays in the NIF and
+  Exchange's own check, which runs on every evaluation, is unchanged.
 - **RelocateWithDepot evaluates to 0 when it finds no move.** It returned `INT64_MAX` (its
   untouched best move) for a client right after a reload depot, and its evaluation of a client
   against itself read an invalid segment and could crash the VM.

@@ -95,12 +95,9 @@ bool Exchange<N, M>::containsDepot(Route::Node *node, size_t segLength) const
     auto const last = first + segLength - 1;
     auto const &route = *node->route();
 
-    // A reload depot carries the number of the trip after it, so comparing the
-    // node before the segment with its last node also catches a segment that
-    // starts at one.
-    return first == 0                   // contains start depot
-           || last >= route.size() - 1  // contains end depot
-           || route[first - 1]->trip() != route[last]->trip();
+    return first == 0                               // contains start depot
+           || last >= route.size() - 1              // contains end depot
+           || node->trip() != route[last]->trip();  // contains reload depot
 }
 
 template <size_t N, size_t M>
