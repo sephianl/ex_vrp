@@ -93,10 +93,11 @@ be dropped.
 
 ## Client groups express "one of these"
 
-A group with `required: false` becomes mutually exclusive by default (`mutually_exclusive` defaults
-to `not required`), meaning at most one member is visited — the way to model alternative time slots
-or alternative addresses for the same job. Members must be optional too: adding a `required: true`
-client to a mutually exclusive group raises `ArgumentError`.
+Every group is mutually exclusive: at most one member is visited, and exactly one when the group is
+`required` (the default) — the way to model alternative time slots or alternative addresses for the
+same job. The solver supports no other kind of group, so `Model.validate/1` rejects
+`mutually_exclusive: false`. Members must be optional: adding a `required: true` client to a group
+raises `ArgumentError`.
 
 ```elixir
 {model, group} = Model.add_client_group(model, required: false)
