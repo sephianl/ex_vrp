@@ -243,7 +243,7 @@ defmodule ExVrp.RouteOracle do
   defp excess(value, limit), do: max(value - limit, 0)
 
   defp excess_distance(spec, walk) do
-    per_trip = Enum.sum(Enum.map(Map.values(walk.trip_distances), &excess(&1, spec.vehicle.max_distance_per_trip)))
+    per_trip = Enum.sum_by(Map.values(walk.trip_distances), &excess(&1, spec.vehicle.max_distance_per_trip))
     excess(walk.distance, spec.vehicle.max_distance) + per_trip
   end
 
@@ -251,13 +251,13 @@ defmodule ExVrp.RouteOracle do
     spec.vehicle.capacity
     |> Enum.with_index()
     |> Enum.map(fn {capacity, dimension} ->
-      spec.trips |> Enum.map(&excess(peak_load(spec, &1, dimension), capacity)) |> Enum.sum()
+      Enum.sum_by(spec.trips, &excess(peak_load(spec, &1, dimension), capacity))
     end)
   end
 
   defp peak_load(spec, clients, dimension) do
     loads = Enum.map(clients, &load_change(client(spec, &1), dimension))
-    departure = loads |> Enum.map(&elem(&1, 0)) |> Enum.sum()
+    departure = Enum.sum_by(loads, &elem(&1, 0))
 
     loads
     |> Enum.scan(departure, fn {delivery, pickup}, load -> load - delivery + pickup end)
