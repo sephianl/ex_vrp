@@ -139,7 +139,7 @@ defmodule ExVrp.ModelIndexValidationTest do
     test "a window that misses its depot's", %{model: model, vehicle_type: vt} do
       [depot] = model.depots
       model = %{model | depots: [%{depot | tw_early: 0, tw_late: 0}]}
-      assert_error(%{model | vehicle_types: [%{vt | tw_early: 1000}]}, "overlaps those of their start and end depots")
+      assert_error(%{model | vehicle_types: [%{vt | tw_early: 1000}]}, "no overlapping time windows")
     end
   end
 

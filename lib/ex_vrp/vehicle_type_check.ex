@@ -1,7 +1,8 @@
 defmodule ExVrp.VehicleTypeCheck do
   @moduledoc """
-  The plumbing `ExVrp.Breaks.validate/2` and `ExVrp.Rests.validate/2` share: one error per check,
-  naming the vehicle types that fail it, and the limit predicates both apply.
+  The plumbing the vehicle type checks of `ExVrp.Model.validate/1`, `ExVrp.Breaks.validate/2` and
+  `ExVrp.Rests.validate/2` share: one error per check, naming the vehicle types that fail it, and
+  the limit predicates the break and rest checks apply.
   """
 
   alias ExVrp.VehicleType

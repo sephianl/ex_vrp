@@ -678,7 +678,7 @@ theorem num_available_lists (d : Dispatcher) (model : Term) :
 theorem vehicle_time_windows_lists (d : Dispatcher) (model : Term) :
     Lists (fun errors => Elixir.ExVrp.Model.«validate_vehicle_time_windows/2» d errors model) := by
   unfold Lists Elixir.ExVrp.Model.«validate_vehicle_time_windows/2»
-  lists_step
+  lists_step [(add_invalid_lists _ _ _ _)]
 
 theorem vehicle_capacity_lists (d : Dispatcher) (model : Term) :
     Lists (fun errors => Elixir.ExVrp.Model.«validate_vehicle_capacity/2» d errors model) := by

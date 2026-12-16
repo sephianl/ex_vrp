@@ -104,26 +104,36 @@ defmodule ExVrp.Magnitudes do
     named_values
     |> Enum.concat(counts)
     |> malformed_names()
-    |> bound_errors(named_values, model)
+    |> bound_errors(
+      %{
+        named_values: named_values,
+        distances: distances,
+        times: times,
+        distance_unit_costs: distance_unit_costs,
+        time_unit_costs: time_unit_costs
+      },
+      model
+    )
   end
 
   def validate(errors, %Model{}), do: errors
 
-  defp bound_errors([], named_values, model) do
-    distances = bounded(distances(model))
-    times = bounded(times(model))
-    distance_unit_costs = bounded(fields(model.vehicle_types, [:unit_distance_cost]))
-    time_unit_costs = bounded(time_unit_costs(model))
+  defp bound_errors([], values, model) do
     stops = num_stops(model)
 
     Enum.concat([
-      oversized_errors(bounded(named_values)),
-      unit_cost_product_errors("distance", largest(distance_unit_costs), largest(distances), stops),
-      unit_cost_product_errors("time", largest(time_unit_costs), largest(times), stops)
+      oversized_errors(bounded(values.named_values)),
+      unit_cost_product_errors(
+        "distance",
+        largest(bounded(values.distance_unit_costs)),
+        largest(bounded(values.distances)),
+        stops
+      ),
+      unit_cost_product_errors("time", largest(bounded(values.time_unit_costs)), largest(bounded(values.times)), stops)
     ])
   end
 
-  defp bound_errors(malformed, _named_values, _model),
+  defp bound_errors(malformed, _values, _model),
     do: ["Values of #{inspect(malformed)} must be non-negative integers, or :infinity for a limit"]
 
   defp malformed_names(named_values) do

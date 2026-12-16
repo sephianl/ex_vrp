@@ -102,6 +102,7 @@ defmodule ExVrp.Model do
   alias ExVrp.SameVehicleGroup
   alias ExVrp.Shipment
   alias ExVrp.VehicleType
+  alias ExVrp.VehicleTypeCheck
 
   @type profile :: %{
           matrix: non_neg_integer(),
@@ -878,29 +879,21 @@ defmodule ExVrp.Model do
   end
 
   defp validate_vehicle_time_windows(errors, %{vehicle_types: vehicle_types, depots: depots}) do
-    invalid =
-      vehicle_types
-      |> Enum.with_index()
-      |> Enum.reject(fn {vt, _idx} -> vehicle_time_windows_fit?(vt, depots) end)
-      |> Enum.map(fn {_vt, i} -> i end)
-
-    case invalid do
-      [] ->
-        errors
-
-      _indices ->
-        [
-          "Vehicle types need tw_early <= start_late <= tw_late, and a time window that overlaps " <>
-            "those of their start and end depots, at indices #{inspect(invalid)}"
-          | errors
-        ]
-    end
+    errors
+    |> VehicleTypeCheck.add_invalid(
+      vehicle_types,
+      &(not ordered_start?(&1.tw_early, latest_start(&1), &1.tw_late)),
+      "Vehicle types need tw_early <= start_late <= tw_late"
+    )
+    |> VehicleTypeCheck.add_invalid(
+      vehicle_types,
+      &(not overlaps_depots?(&1, depots)),
+      "Vehicle types and their start or end depot have no overlapping time windows"
+    )
   end
 
-  defp vehicle_time_windows_fit?(vt, depots) do
-    ordered_start?(vt.tw_early, latest_start(vt), vt.tw_late) and overlaps_depot?(vt, vt.start_depot, depots) and
-      overlaps_depot?(vt, vt.end_depot, depots)
-  end
+  defp overlaps_depots?(vt, depots),
+    do: overlaps_depot?(vt, vt.start_depot, depots) and overlaps_depot?(vt, vt.end_depot, depots)
 
   defp overlaps_depot?(vt, depot, depots) when is_integer(depot) and depot >= 0,
     do: depots |> Enum.fetch(depot) |> overlaps_fetched_depot?(vt)
