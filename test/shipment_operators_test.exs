@@ -128,4 +128,73 @@ defmodule ExVrp.ShipmentOperatorsTest do
     assert searched |> Native.solution_routes() |> Enum.map(&Enum.sort/1) |> Enum.sort() == [[1], [2, 3, 4]]
     assert_precedence(searched, model)
   end
+
+  test "RelocateShipment moves a pair off an overloaded route even when the distance grows" do
+    # Client 1 delivers 8 and picks up 8, so route 0 carries 8 throughout and the pair's 5 puts it
+    # 3 over capacity in any order. Route 1 is about 20 longer with the pair, so only the load the
+    # move takes off route 0 makes it improve.
+    model =
+      Model.new()
+      |> Model.add_depot([])
+      |> Model.add_client(delivery: [8], pickup: [8])
+      |> Model.add_client([])
+      |> Model.add_client([])
+      |> Model.add_client([])
+      |> Model.add_vehicle_type(num_available: 2, capacity: [10])
+      |> Model.set_euclidean_matrices([{0, 0}, {100, 0}, {-100, 0}, {10, 5}, {10, 6}])
+      |> Model.add_shipment(2, 3, [5])
+
+    {:ok, problem_data} = Model.to_problem_data(model)
+    {:ok, start} = Native.create_solution_from_routes(problem_data, [[3, 4, 1], [2]])
+    {:ok, cost_evaluator} = Native.create_cost_evaluator(load_penalties: [20.0], tw_penalty: 20.0, dist_penalty: 20.0)
+
+    {:ok, searched} =
+      Native.local_search_with_operators(start, problem_data, cost_evaluator,
+        node_operators: [:relocate_shipment],
+        exhaustive: true
+      )
+
+    assert searched |> Native.solution_routes() |> Enum.map(&Enum.sort/1) |> Enum.sort() == [[1], [2, 3, 4]]
+    assert_precedence(searched, model)
+  end
+
+  test "RelocateShipment skips a move whose pickup alone, with its goods riding back, does not improve" do
+    # The pickup (3) is 1000 from the depot and from client 2, and 10 from its delivery (4). Moving
+    # the pair to route 1 saves 90, but pricing the pickup alone on route 1 sends it back to the
+    # depot or on to client 2 first, so the move is never priced in full. On a matrix that obeys
+    # the triangle inequality this bound loses no improving move; here it does, by design.
+    far = 1_000
+
+    matrix = [
+      [0, 10, 10, 10, 10],
+      [10, 0, 10, 100, 10],
+      [10, 10, 0, 10, 10],
+      [far, 100, far, 0, 10],
+      [10, 10, 10, 10, 0]
+    ]
+
+    model =
+      Model.new()
+      |> Model.add_depot([])
+      |> Model.add_client([])
+      |> Model.add_client([])
+      |> Model.add_client([])
+      |> Model.add_client([])
+      |> Model.add_vehicle_type(num_available: 2, capacity: [10])
+      |> Model.set_distance_matrices([matrix])
+      |> Model.set_duration_matrices([matrix])
+      |> Model.add_shipment(2, 3, [5])
+
+    {:ok, problem_data} = Model.to_problem_data(model)
+    {:ok, start} = Native.create_solution_from_routes(problem_data, [[1, 3, 4], [2]])
+    {:ok, cost_evaluator} = Native.create_cost_evaluator(load_penalties: [20.0], tw_penalty: 20.0, dist_penalty: 20.0)
+
+    {:ok, searched} =
+      Native.local_search_with_operators(start, problem_data, cost_evaluator,
+        node_operators: [:relocate_shipment],
+        exhaustive: true
+      )
+
+    assert Native.solution_routes(searched) == [[1, 3, 4], [2]]
+  end
 end

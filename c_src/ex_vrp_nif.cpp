@@ -4151,15 +4151,8 @@ problem_data_groups_nif([[maybe_unused]] ErlNifEnv *env,
 
     for (auto const &group : groups)
     {
-        std::vector<int64_t> clients;
-        clients.reserve(group.clients().size());
-        for (auto client : group.clients())
-        {
-            // Client indices in groups are 0-indexed relative to clients,
-            // but we need location indices (offset by num_depots)
-            clients.push_back(static_cast<int64_t>(
-                client + problem_resource->data->numDepots()));
-        }
+        std::vector<int64_t> clients(group.clients().begin(),
+                                     group.clients().end());
         result.emplace_back(std::move(clients), group.mutuallyExclusive);
     }
 

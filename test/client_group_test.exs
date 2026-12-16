@@ -9,7 +9,7 @@ defmodule ExVrp.ClientGroupTest do
 
       assert group.clients == []
       assert group.required == true
-      assert group.mutually_exclusive == false
+      assert group.mutually_exclusive == true
       assert group.name == ""
     end
 
@@ -26,12 +26,20 @@ defmodule ExVrp.ClientGroupTest do
       assert group.name == "priority_customers"
     end
 
-    test "allows overriding mutually_exclusive independently" do
-      # Required group can still be mutually exclusive
-      group = ClientGroup.new(required: true, mutually_exclusive: true)
+    test "a group the solver cannot honour fails validation instead of solving as mutually exclusive" do
+      {model, group} =
+        ExVrp.Model.add_client_group(ExVrp.Model.add_depot(ExVrp.Model.new(), []), mutually_exclusive: false)
 
-      assert group.required == true
-      assert group.mutually_exclusive == true
+      model =
+        1..3
+        |> Enum.reduce(model, fn _client, acc ->
+          ExVrp.Model.add_client(acc, delivery: [1], group: group, required: false, prize: 100)
+        end)
+        |> ExVrp.Model.add_vehicle_type(num_available: 1, capacity: [100])
+        |> ExVrp.Model.set_euclidean_matrices(Enum.map(0..3, &{&1, 0}))
+
+      assert {:error, reasons} = ExVrp.Model.validate(model)
+      assert "Group 0 is not mutually exclusive; the solver supports only mutually exclusive groups" in reasons
     end
   end
 

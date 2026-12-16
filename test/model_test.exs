@@ -179,7 +179,7 @@ defmodule ExVrp.ModelTest do
 
       assert length(model.client_groups) == 1
       assert hd(model.client_groups).required == true
-      assert hd(model.client_groups).mutually_exclusive == false
+      assert hd(model.client_groups).mutually_exclusive == true
     end
 
     test "dynamic client assignment via add_client" do

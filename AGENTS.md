@@ -79,7 +79,6 @@ Requires C++20 compiler (gcc 11+ or clang 14+).
 - `:infinity` atoms → `INT64_MAX` in NIFs (for tw_late, shift_duration, max_distance, max_reloads)
 - All solver times are integers (not floats) — seconds or distance units
 - `cost()` returns `:infinity` for infeasible solutions; `penalised_cost()` always returns a number
-- Mneme (`auto_assert`) for new test assertions
 
 ### Code Style
 

@@ -285,8 +285,16 @@ void Route::makeSchedule(ProblemData const &data)
         now += durations(prevLoc, trip.endDepot());
     }
 
+    // The vehicle's own time window bounds its return as well, as it does in
+    // the duration segment the route is priced with.
     ProblemData::Depot const &end = data.location(endDepot_);
-    handle(end, endDepot_, numTrips(), 0);
+    struct
+    {
+        Duration twEarly;
+        Duration twLate;
+    } const endWindow{std::max(end.twEarly, vehData.twEarly),
+                      std::min(end.twLate, vehData.twLate)};
+    handle(endWindow, endDepot_, numTrips(), 0);
 }
 
 Route::Route(ProblemData const &data, Visits visits, size_t vehicleType)
