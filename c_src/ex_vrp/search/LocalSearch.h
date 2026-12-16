@@ -10,6 +10,7 @@
 #include "Route.h"
 #include "SearchSpace.h"
 #include "Solution.h"  // ex_vrp::search::Solution
+#include "SwapTails.h"
 
 #include <chrono>
 #include <functional>
@@ -61,6 +62,33 @@ class LocalSearch
         return inSameVehicleGroup_[U->client()]
                && wouldViolateSameVehicle(U, target);
     }
+
+    // Moves a whole route to an empty route of another vehicle type, for the
+    // re-type moves below. Its own instance, so its statistics stay apart
+    // from the node operator's.
+    SwapTails retypeOp_;
+
+    // For each vehicle type, the other vehicle types it shares an exclusive
+    // group with, ascending. Empty without exclusive groups.
+    std::vector<std::vector<size_t>> exclusiveNeighbours_;
+
+    // Scratch for the routes holding a vehicle type's exclusive groups.
+    std::vector<Route *> holders_;
+
+    // Hands U's whole load to a vehicle type it shares an exclusive group
+    // with: alone, when that type's groups are free once U is empty, or
+    // together with the one route V that holds them, whose load then moves to
+    // a third type in turn. With a vehicle type per driver and vehicle pair,
+    // the first changes the driver of a load to an idle one, the second swaps
+    // the drivers of two loads. No node move can do the second, since each
+    // half alone uses a driver the other still holds.
+    bool applyRetypeMoves(Route *U,
+                          int lastTested,
+                          CostEvaluator const &costEvaluator);
+
+    // Whether U's clients may all go to the vehicle type of route to: its
+    // profile reaches them, and no same-vehicle group is split.
+    bool mayRetype(Route const *U, Route const *to) const;
 
     size_t numUpdates_ = 0;         // modification counter
     bool searchCompleted_ = false;  // No further improving move found?

@@ -1538,6 +1538,12 @@ create_problem_data([[maybe_unused]] ErlNifEnv *env, fine::Term model_term)
     bool has_lock_groups
         = enif_get_map_value(env, model_term, key, &lock_groups_term);
 
+    // Get exclusive vehicle groups (optional)
+    ERL_NIF_TERM exclusive_groups_term;
+    key = enif_make_atom(env, "exclusive_vehicle_groups");
+    bool has_exclusive_groups
+        = enif_get_map_value(env, model_term, key, &exclusive_groups_term);
+
     // Get forbidden locations (optional)
     ERL_NIF_TERM forbidden_term;
     key = enif_make_atom(env, "forbidden");
@@ -1800,6 +1806,42 @@ create_problem_data([[maybe_unused]] ErlNifEnv *env, fine::Term model_term)
         }
     }
 
+    // Decode exclusive vehicle groups: lists of vehicle type indices, which
+    // may overlap. ProblemData refuses empty groups and bad indices.
+    std::vector<std::vector<size_t>> exclusive_groups;
+    if (has_exclusive_groups)
+    {
+        unsigned num_groups;
+        if (!enif_get_list_length(env, exclusive_groups_term, &num_groups))
+            throw std::invalid_argument(
+                "Expected list for exclusive_vehicle_groups");
+
+        exclusive_groups.reserve(num_groups);
+        tail = exclusive_groups_term;
+        for (unsigned idx = 0; idx < num_groups; idx++)
+        {
+            enif_get_list_cell(env, tail, &head, &tail);
+
+            std::vector<size_t> members;
+            ERL_NIF_TERM member_head, member_tail = head;
+            if (!enif_is_list(env, member_tail))
+                throw std::invalid_argument("Invalid exclusive vehicle group");
+
+            while (enif_get_list_cell(
+                env, member_tail, &member_head, &member_tail))
+            {
+                unsigned long member;
+                if (!enif_get_ulong(env, member_head, &member))
+                    throw std::invalid_argument(
+                        "Invalid exclusive vehicle group");
+
+                members.push_back(member);
+            }
+
+            exclusive_groups.push_back(std::move(members));
+        }
+    }
+
     // Decode forbidden: one list of location indices per profile, inverted
     // into an allowed-set bitset.
     std::vector<DynamicBitset> allowed;
@@ -1859,7 +1901,8 @@ create_problem_data([[maybe_unused]] ErlNifEnv *env, fine::Term model_term)
                                         std::move(locks),
                                         std::move(profiles),
                                         std::move(shipments),
-                                        std::move(lock_groups));
+                                        std::move(lock_groups),
+                                        std::move(exclusive_groups));
 
     return fine::Ok(fine::make_resource<ProblemDataResource>(problem_data));
 }
@@ -1954,6 +1997,19 @@ int64_t solution_num_same_vehicle_violations(
 }
 
 FINE_NIF(solution_num_same_vehicle_violations, 0);
+
+/**
+ * Number of routes beyond the one each exclusive vehicle group allows.
+ */
+int64_t solution_num_exclusive_violations(
+    [[maybe_unused]] ErlNifEnv *env,
+    fine::ResourcePtr<SolutionResource> solution_resource)
+{
+    return static_cast<int64_t>(
+        solution_resource->solution.numExclusiveViolations());
+}
+
+FINE_NIF(solution_num_exclusive_violations, 0);
 
 /**
  * Check if solution is complete.

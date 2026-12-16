@@ -276,6 +276,23 @@ theorem lock_groups_keeps {d : Dispatcher} {errors model result : Term}
       exact (append_nil appended).2
     · simp at validated
 
+/-- `validate_exclusive_vehicle_groups/2` only adds errors: it finds none only when it was handed
+none. -/
+theorem exclusive_groups_keeps {d : Dispatcher} {errors model result : Term}
+    (validated : Elixir.ExVrp.Model.«validate_exclusive_vehicle_groups/2» d errors model = .ok result)
+    (empty : result = .nil) : errors = .nil := by
+  unfold Elixir.ExVrp.Model.«validate_exclusive_vehicle_groups/2» at validated
+  simp only [] at validated
+  split at validated
+  · simp at validated
+    rw [validated]
+    exact empty
+  · split at validated
+    · repeat (obtain ⟨_, _, validated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 validated)
+      subst empty
+      exact (append_nil validated).2
+    · simp at validated
+
 /-- What `validate/1` accepting a model says about its last checks: each returned, and the last
 one found no error. -/
 theorem validate_tail {d : Dispatcher} {model v : Term}
@@ -303,9 +320,11 @@ theorem validate_tail {d : Dispatcher} {model v : Term}
   obtain ⟨e27, penalised, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
   obtain ⟨e28, locked, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
   obtain ⟨e29, lock_grouped, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
-  obtain ⟨e30, forbidden, bounded⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e30, exclusive, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e31, forbidden, bounded⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
   obtain rfl := magnitudes_keeps bounded
   obtain rfl := forbidden_keeps forbidden rfl
+  obtain rfl := exclusive_groups_keeps exclusive rfl
   obtain rfl := lock_groups_keeps lock_grouped rfl
   exact ⟨_, _, _, _, _, _, _, grouped, members, same_vehicle, shipped, penalised, locked, forbidden⟩
 

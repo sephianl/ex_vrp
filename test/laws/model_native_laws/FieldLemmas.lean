@@ -49,7 +49,7 @@ theorem fields_listed {depth : Nat} {entries : List (Term × Term)}
       (Term.list [.atom "clients", .atom "depots", .atom "vehicle_types", .atom "client_groups",
         .atom "same_vehicle_groups", .atom "shipments", .atom "distance_matrices",
         .atom "duration_matrices", .atom "profiles", .atom "penalties", .atom "forbidden",
-        .atom "vehicle_locks", .atom "vehicle_lock_groups"]) := by
+        .atom "vehicle_locks", .atom "vehicle_lock_groups", .atom "exclusive_vehicle_groups"]) := by
   unfold Elixir.ExVrp.Model.«non_list_fields/1» at listed
   simp only [pure_bind] at listed
   unfold Elixir.Enum.«reject/2» at listed

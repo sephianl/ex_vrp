@@ -12,6 +12,18 @@
   differ, and a lock to one of them also tied the load to that driver: grouping interchangeable
   vehicles lets the solver hand a docked load to another driver free. A move between types of
   one group keeps the search's prefix-sum penalty path.
+- **`Model.set_exclusive_vehicle_groups/2`: of the vehicle types in one group, a solution uses at
+  most one route.** Groups may overlap. With a vehicle type per driver and vehicle pair, in its
+  driver's group and its vehicle's group, each driver and each vehicle is used at most once and
+  the solver chooses the pairing, where Zelo used to weld a driver to a vehicle before the solve
+  and re-match them after it. The search gates every way into an empty route (the node
+  operators, `Solution::insert` and its shipment and same-vehicle paths) on its type's groups
+  being free; a move that empties the only route holding them may take them over. Two re-type
+  moves run in the route phase: a whole route to an empty type that shares a group with it, and
+  two routes at once, which swaps the drivers of two loads. `Solution.num_exclusive_violations/1`
+  counts routes beyond one per group; such a solution is infeasible and priced like a split
+  same-vehicle group. A route with reloads is not re-typed whole, as `SwapTails` moves only a
+  last trip.
 
 ## 0.26.0
 

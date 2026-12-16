@@ -122,7 +122,8 @@ defmodule ExVrp.Model do
           penalties: [[non_neg_integer()]],
           forbidden: [[non_neg_integer()]],
           vehicle_locks: [map()],
-          vehicle_lock_groups: [[non_neg_integer()]]
+          vehicle_lock_groups: [[non_neg_integer()]],
+          exclusive_vehicle_groups: [[non_neg_integer()]]
         }
 
   defstruct clients: [],
@@ -137,7 +138,8 @@ defmodule ExVrp.Model do
             penalties: [],
             forbidden: [],
             vehicle_locks: [],
-            vehicle_lock_groups: []
+            vehicle_lock_groups: [],
+            exclusive_vehicle_groups: []
 
   @list_fields [
     :clients,
@@ -152,7 +154,8 @@ defmodule ExVrp.Model do
     :penalties,
     :forbidden,
     :vehicle_locks,
-    :vehicle_lock_groups
+    :vehicle_lock_groups,
+    :exclusive_vehicle_groups
   ]
 
   @doc """
@@ -684,6 +687,29 @@ defmodule ExVrp.Model do
   def set_vehicle_lock_groups(%__MODULE__{} = model, groups), do: %{model | vehicle_lock_groups: groups}
 
   @doc """
+  Sets exclusive vehicle groups: of the vehicle types in one group, a solution uses at most one
+  route in total.
+
+  Each group is a non-empty list of distinct vehicle type indices, and groups may overlap. Give each
+  driver and vehicle pair its own vehicle type, put every type in its driver's group and in its
+  vehicle's group, and each driver and each vehicle is then used at most once, while the solver
+  chooses which driver takes which vehicle. Changing a load's driver is a move of its own, so it
+  costs only what the two drivers' types differ in: their shifts, costs and lock groups.
+
+  The search never shares a group. A solution handed to it that does, such as a warm start, is
+  infeasible and counts its surplus routes in `ExVrp.Solution.num_exclusive_violations/1`.
+
+  ## Example
+
+      # types 0..3 pair drivers 0 and 1 with vehicles 0 and 1: [driver, vehicle]
+      # 0 = [0, 0], 1 = [0, 1], 2 = [1, 0], 3 = [1, 1]
+      model
+      |> ExVrp.Model.set_exclusive_vehicle_groups([[0, 1], [2, 3], [0, 2], [1, 3]])
+  """
+  @spec set_exclusive_vehicle_groups(t(), [[non_neg_integer()]]) :: t()
+  def set_exclusive_vehicle_groups(%__MODULE__{} = model, groups), do: %{model | exclusive_vehicle_groups: groups}
+
+  @doc """
   Sets per-profile forbidden locations.
 
   One list per routing profile, each holding the location indices that
@@ -763,6 +789,7 @@ defmodule ExVrp.Model do
     |> validate_penalties(model)
     |> validate_vehicle_locks(model)
     |> validate_vehicle_lock_groups(model)
+    |> validate_exclusive_vehicle_groups(model)
     |> validate_forbidden(model)
     |> Magnitudes.validate(model)
   end
@@ -1155,6 +1182,41 @@ defmodule ExVrp.Model do
 
   defp lock_group_errors(group, index, _num_vehicle_types),
     do: ["lock group #{index} is not a list of vehicle type indices: #{inspect(group)}"]
+
+  defp validate_exclusive_vehicle_groups(errors, %{exclusive_vehicle_groups: []}), do: errors
+
+  defp validate_exclusive_vehicle_groups(errors, %{exclusive_vehicle_groups: groups, vehicle_types: vehicle_types}) do
+    num_vehicle_types = length(vehicle_types)
+
+    group_errors =
+      groups
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {group, index} -> exclusive_group_errors(group, index, num_vehicle_types) end)
+
+    group_errors ++ errors
+  end
+
+  defp exclusive_group_errors([], index, _num_vehicle_types), do: ["exclusive group #{index} is empty"]
+
+  defp exclusive_group_errors(group, index, num_vehicle_types) when is_list(group) do
+    index_errors =
+      group
+      |> Enum.reject(&(non_neg_integer?(&1) and &1 < num_vehicle_types))
+      |> Enum.map(&"exclusive group #{index}: no vehicle type #{inspect(&1)}")
+
+    repeat_errors =
+      group
+      |> Enum.frequencies()
+      |> Enum.filter(fn {_vehicle_type, count} -> count > 1 end)
+      |> Enum.map(fn {vehicle_type, _count} ->
+        "exclusive group #{index} lists vehicle type #{inspect(vehicle_type)} more than once"
+      end)
+
+    index_errors ++ repeat_errors
+  end
+
+  defp exclusive_group_errors(group, index, _num_vehicle_types),
+    do: ["exclusive group #{index} is not a list of vehicle type indices: #{inspect(group)}"]
 
   defp validate_lock_duplicates(errors, locks) do
     duplicate_errors =
