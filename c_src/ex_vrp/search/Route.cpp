@@ -13,6 +13,22 @@ using ex_vrp::DutyCost;
 using ex_vrp::DutySegment;
 using ex_vrp::search::Route;
 
+ex_vrp::DurationSegment
+ex_vrp::search::detail::finaliseAtReloadDepot(ProblemData const &data,
+                                              size_t depot,
+                                              bool addService,
+                                              DurationSegment const &ds,
+                                              Duration edgeDur)
+{
+    ProblemData::Depot const &reloadDepot = data.location(depot);
+    DurationSegment const depotDS(addService ? reloadDepot.serviceDuration : 0,
+                                  0,
+                                  0,
+                                  std::numeric_limits<Duration>::max(),
+                                  0);
+    return DurationSegment::merge(edgeDur, depotDS, ds).finaliseFront();
+}
+
 Route::Node::Node(size_t loc) : loc_(loc), idx_(0), trip_(0), route_(nullptr) {}
 
 void Route::Node::assign(Route *route, size_t idx, size_t trip)
