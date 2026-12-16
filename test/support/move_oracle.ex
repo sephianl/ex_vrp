@@ -53,6 +53,17 @@ defmodule ExVrp.MoveOracle do
         do: {route_idx, offset}
   end
 
+  @doc """
+  Every anchor position but a reload depot: what the search hands `SwapTails` as V, a client or
+  a start depot. `SwapTails::evaluate` asserts as much.
+  """
+  def anchor_positions_without_reload_depots(%{routes: routes} = plan) do
+    for {{_vehicle_type, visits}, route_idx} <- Enum.with_index(routes),
+        {location, offset} <- Enum.with_index([:start_depot | visits]),
+        location == :start_depot or location >= plan.num_depots,
+        do: {route_idx, offset}
+  end
+
   @doc "The clients no route of the plan visits."
   def unrouted_clients(%{routes: routes} = plan) do
     routed = MapSet.new(for {_vehicle_type, visits} <- routes, location <- visits, do: location)

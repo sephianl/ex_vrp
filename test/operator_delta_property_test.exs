@@ -84,7 +84,7 @@ defmodule ExVrp.OperatorDeltaPropertyTest do
     node_moves =
       for {name, operator} <- @node_operators,
           u <- MoveOracle.client_positions(plan),
-          v <- MoveOracle.anchor_positions(plan),
+          v <- anchor_positions(name, plan),
           failure = node_move_failure(plan, name, operator, u, v),
           do: failure
 
@@ -114,6 +114,9 @@ defmodule ExVrp.OperatorDeltaPropertyTest do
 
     inserts ++ removals ++ replacements
   end
+
+  defp anchor_positions(:swap_tails, plan), do: MoveOracle.anchor_positions_without_reload_depots(plan)
+  defp anchor_positions(_operator, plan), do: MoveOracle.anchor_positions(plan)
 
   defp route_indices(%{routes: routes}), do: Enum.to_list(0..(length(routes) - 1)//1)
 
