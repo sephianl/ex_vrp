@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **The solver builds its neighbourhood without a proximity matrix.** It used to fill two
+  location-by-location matrices of doubles, edge cost and shortest duration, before picking each
+  client's nearest: 1.5 GB at 10,000 clients, inside the solve budget. It now prices client pairs
+  in blocks of 256 by 256 and keeps each client's nearest in a bounded heap, after PyVRP's
+  streaming neighbourhood. The lists are identical, order and ties included: checked against the
+  old code on every A/B corpus entry, the curated and VRPLIB files, 140 random models (ties, groups,
+  asymmetric matrices, several profiles and vehicle types) and the 2,000 and 10,000 stop delivery
+  instances. `test/neighbourhood_differential_test.exs` now also holds them to a proximity
+  computed from the model on models past 256 clients, with a group whose members sit in
+  different blocks. At 10,000 clients the build takes 2.9–3.6 s instead of 8.6–8.9 s and its peak memory
+  drops from 1.5 GB to under 20 MB; at 2,000 clients 150–185 ms instead of 220–230 ms. Production
+  sizes stay within a few milliseconds either way.
+
 ## 0.25.0
 
 ### Changed
