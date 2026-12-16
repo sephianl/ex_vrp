@@ -58,8 +58,8 @@ defmodule ExVrp.ExclusiveVehicleGroupTest do
                |> Model.validate()
 
       assert "exclusive group 0 is empty" in errors
-      assert "exclusive group 1: no vehicle type 7" in errors
-      assert "exclusive group 2 lists vehicle type 1 more than once" in errors
+      assert "exclusive group 1 names a vehicle type that does not exist" in errors
+      assert "exclusive group 2 lists a vehicle type more than once" in errors
       assert "exclusive group 3 is not a list of vehicle type indices: :all" in errors
     end
   end

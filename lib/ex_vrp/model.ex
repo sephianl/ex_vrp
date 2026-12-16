@@ -1153,70 +1153,64 @@ defmodule ExVrp.Model do
 
   defp validate_vehicle_lock_groups(errors, %{vehicle_lock_groups: groups, vehicle_types: vehicle_types}) do
     num_vehicle_types = length(vehicle_types)
+    indexed_groups = Enum.with_index(groups)
 
-    group_errors =
-      groups
-      |> Enum.with_index()
-      |> Enum.flat_map(fn {group, index} -> lock_group_errors(group, index, num_vehicle_types) end)
+    # Shaped as validate_same_vehicle_groups/2, so ModelNativeLawsTest proves it the same way.
+    checked =
+      Enum.reduce(indexed_groups, errors, fn {group, idx}, acc ->
+        cond do
+          group == [] ->
+            ["lock group #{idx} is empty" | acc]
 
-    repeat_errors =
-      groups
-      |> Enum.filter(&is_list/1)
-      |> List.flatten()
-      |> Enum.frequencies()
-      |> Enum.filter(fn {_vehicle_type, count} -> count > 1 end)
-      |> Enum.map(fn {vehicle_type, _count} ->
-        "vehicle type #{inspect(vehicle_type)} is in more than one lock group"
+          not is_list(group) ->
+            ["lock group #{idx} is not a list of vehicle type indices: #{inspect(group)}" | acc]
+
+          not Enum.all?(group, &index?(&1, 0, num_vehicle_types)) ->
+            ["lock group #{idx} names a vehicle type that does not exist" | acc]
+
+          true ->
+            acc
+        end
       end)
 
-    group_errors ++ repeat_errors ++ errors
+    lock_group_repeats(groups) ++ checked
   end
 
-  defp lock_group_errors([], index, _num_vehicle_types), do: ["lock group #{index} is empty"]
-
-  defp lock_group_errors(group, index, num_vehicle_types) when is_list(group) do
-    group
-    |> Enum.reject(&(non_neg_integer?(&1) and &1 < num_vehicle_types))
-    |> Enum.map(&"lock group #{index}: no vehicle type #{inspect(&1)}")
+  defp lock_group_repeats(groups) do
+    groups
+    |> Enum.filter(&is_list/1)
+    |> List.flatten()
+    |> Enum.frequencies()
+    |> Enum.filter(fn {_vehicle_type, count} -> count > 1 end)
+    |> Enum.map(fn {vehicle_type, _count} -> "vehicle type #{inspect(vehicle_type)} is in more than one lock group" end)
   end
-
-  defp lock_group_errors(group, index, _num_vehicle_types),
-    do: ["lock group #{index} is not a list of vehicle type indices: #{inspect(group)}"]
 
   defp validate_exclusive_vehicle_groups(errors, %{exclusive_vehicle_groups: []}), do: errors
 
   defp validate_exclusive_vehicle_groups(errors, %{exclusive_vehicle_groups: groups, vehicle_types: vehicle_types}) do
     num_vehicle_types = length(vehicle_types)
+    indexed_groups = Enum.with_index(groups)
 
-    group_errors =
-      groups
-      |> Enum.with_index()
-      |> Enum.flat_map(fn {group, index} -> exclusive_group_errors(group, index, num_vehicle_types) end)
+    # Shaped as validate_same_vehicle_groups/2, so ModelNativeLawsTest proves it the same way.
+    Enum.reduce(indexed_groups, errors, fn {group, idx}, acc ->
+      cond do
+        group == [] ->
+          ["exclusive group #{idx} is empty" | acc]
 
-    group_errors ++ errors
+        not is_list(group) ->
+          ["exclusive group #{idx} is not a list of vehicle type indices: #{inspect(group)}" | acc]
+
+        not Enum.all?(group, &index?(&1, 0, num_vehicle_types)) ->
+          ["exclusive group #{idx} names a vehicle type that does not exist" | acc]
+
+        length(group) != length(Enum.uniq(group)) ->
+          ["exclusive group #{idx} lists a vehicle type more than once" | acc]
+
+        true ->
+          acc
+      end
+    end)
   end
-
-  defp exclusive_group_errors([], index, _num_vehicle_types), do: ["exclusive group #{index} is empty"]
-
-  defp exclusive_group_errors(group, index, num_vehicle_types) when is_list(group) do
-    index_errors =
-      group
-      |> Enum.reject(&(non_neg_integer?(&1) and &1 < num_vehicle_types))
-      |> Enum.map(&"exclusive group #{index}: no vehicle type #{inspect(&1)}")
-
-    repeat_errors =
-      group
-      |> Enum.frequencies()
-      |> Enum.filter(fn {_vehicle_type, count} -> count > 1 end)
-      |> Enum.map(fn {vehicle_type, _count} ->
-        "exclusive group #{index} lists vehicle type #{inspect(vehicle_type)} more than once"
-      end)
-
-    index_errors ++ repeat_errors
-  end
-
-  defp exclusive_group_errors(group, index, _num_vehicle_types),
-    do: ["exclusive group #{index} is not a list of vehicle type indices: #{inspect(group)}"]
 
   defp validate_lock_duplicates(errors, locks) do
     duplicate_errors =

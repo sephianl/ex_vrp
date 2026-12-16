@@ -43,7 +43,7 @@ defmodule ExVrp.VehicleLockGroupTest do
                |> Model.validate()
 
       assert "lock group 0 is empty" in errors
-      assert "lock group 1: no vehicle type 7" in errors
+      assert "lock group 1 names a vehicle type that does not exist" in errors
       assert "vehicle type 0 is in more than one lock group" in errors
       assert "lock group 3 is not a list of vehicle type indices: :all" in errors
     end

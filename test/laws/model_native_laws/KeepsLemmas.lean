@@ -391,6 +391,63 @@ theorem same_vehicle_keeps {n : Nat} {model : Term}
     unfold Elixir.ExVrp.Model.«-validate_same_vehicle_groups/2-fun-1-/4» at returned
     keeps_cases
 
+theorem exclusive_groups_keeps {n : Nat} {model : Term}
+    (structured : Term.getMapKeys [.atom "__struct__"] model = [.atom "Elixir.ExVrp.Model"])
+    (listed : Elixir.ExVrp.Model.«non_list_fields/1» (Dispatcher.ofTable Erlang.program.fun_table (n + 1))
+      model = .ok .nil) :
+    Keeps (fun errors => Elixir.ExVrp.Model.«validate_exclusive_vehicle_groups/2»
+      (Dispatcher.ofTable Erlang.program.fun_table (n + 1)) errors model) := by
+  intro errors result returned empty
+  simp only [] at returned
+  obtain ⟨entries, rfl, -⟩ := Term.getMapKeys_eq_cons structured
+  have all := fields_listed listed
+  simp only [AllElems] at all
+  obtain ⟨_, _, ⟨types, types_found, _⟩, _, _, _, _, _, _, _, _, _, _,
+    ⟨groups, found, groups_listed⟩, _⟩ := all
+  unfold Elixir.ExVrp.Model.«validate_exclusive_vehicle_groups/2» at returned
+  simp only [Term.getMapKeys_single, found, Option.toList, getMapKeys_two found types_found,
+    pure_bind] at returned
+  split at returned
+  · simp_all
+  · obtain ⟨_, _, returned⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 returned
+    obtain ⟨_, indexed, returned⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 returned
+    refine indexed_reduce_keeps (fun element acc result returned empty => ?_) groups_listed indexed returned empty
+    subst empty
+    simp only [Erlang.program.«Elixir.ExVrp.Model:-validate_exclusive_vehicle_groups/2-fun-1-/2».pure] at returned
+    unfold Elixir.ExVrp.Model.«-validate_exclusive_vehicle_groups/2-fun-1-/3» at returned
+    keeps_cases
+
+/-- `validate_vehicle_lock_groups/2` only adds errors: the groups' own faults in its reduce, and the
+types in several groups put in front of those. -/
+theorem lock_groups_keeps {n : Nat} {model : Term}
+    (structured : Term.getMapKeys [.atom "__struct__"] model = [.atom "Elixir.ExVrp.Model"])
+    (listed : Elixir.ExVrp.Model.«non_list_fields/1» (Dispatcher.ofTable Erlang.program.fun_table (n + 1))
+      model = .ok .nil) :
+    Keeps (fun errors => Elixir.ExVrp.Model.«validate_vehicle_lock_groups/2»
+      (Dispatcher.ofTable Erlang.program.fun_table (n + 1)) errors model) := by
+  intro errors result returned empty
+  simp only [] at returned
+  obtain ⟨entries, rfl, -⟩ := Term.getMapKeys_eq_cons structured
+  have all := fields_listed listed
+  simp only [AllElems] at all
+  obtain ⟨_, _, ⟨types, types_found, _⟩, _, _, _, _, _, _, _, _, _,
+    ⟨groups, found, groups_listed⟩, _⟩ := all
+  unfold Elixir.ExVrp.Model.«validate_vehicle_lock_groups/2» at returned
+  simp only [Term.getMapKeys_single, found, Option.toList, getMapKeys_two found types_found,
+    pure_bind] at returned
+  split at returned
+  · simp_all
+  · obtain ⟨_, _, returned⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 returned
+    obtain ⟨_, indexed, returned⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 returned
+    obtain ⟨checked, reduced, returned⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 returned
+    obtain ⟨_, _, returned⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 returned
+    refine indexed_reduce_keeps (fun element acc result returned empty => ?_) groups_listed indexed reduced
+      (append_keeps returned empty)
+    subst empty
+    simp only [Erlang.program.«Elixir.ExVrp.Model:-validate_vehicle_lock_groups/2-fun-1-/2».pure] at returned
+    unfold Elixir.ExVrp.Model.«-validate_vehicle_lock_groups/2-fun-1-/3» at returned
+    keeps_cases
+
 theorem shipments_keeps {n : Nat} {model : Term}
     (structured : Term.getMapKeys [.atom "__struct__"] model = [.atom "Elixir.ExVrp.Model"])
     (listed : Elixir.ExVrp.Model.«non_list_fields/1» (Dispatcher.ofTable Erlang.program.fun_table (n + 1))
@@ -787,8 +844,8 @@ theorem validate_late {n : Nat} {model v : Term}
       (profiles_lists structured listed _ _ l21 profiles) grouped) members) same_vehicle
   obtain rfl := magnitudes_keeps bounded
   obtain rfl := forbidden_keeps forbidden rfl
-  obtain rfl := exclusive_groups_keeps exclusive rfl
-  obtain rfl := lock_groups_keeps lock_grouped rfl
+  obtain rfl := exclusive_groups_keeps structured listed _ _ exclusive rfl
+  obtain rfl := lock_groups_keeps structured listed _ _ lock_grouped rfl
   obtain rfl := locks_keeps _ _ _ _ locked rfl
   obtain rfl := penalties_keeps _ _ _ _ penalised rfl
   obtain rfl := shipments_keeps structured listed _ _ l25 shipped rfl
@@ -798,5 +855,50 @@ theorem validate_late {n : Nat} {model v : Term}
   obtain rfl := profiles_keeps structured listed _ _ l21 profiles rfl
   obtain rfl := diagonals_keeps _ _ _ _ diagonals rfl
   exact ⟨_, _, dimensions, diagonals, profiles, penalised⟩
+
+/-- What `validate/1` accepting a model says about its last checks: each returned, and the last
+one found no error. Here rather than in `ValidateLemmas` because it steps back over the exclusive
+group check with `exclusive_groups_keeps`. -/
+theorem validate_tail {n : Nat} {model v : Term}
+    (validated : Elixir.ExVrp.Model.«validate/1» (Dispatcher.ofTable Erlang.program.fun_table (n + 1)) model =
+      .ok v)
+    (accepted : Erlang.erlang.«==/2» v (.atom "ok") = .ok Term.true) :
+    Term.getMapKeys [.atom "__struct__"] model = [.atom "Elixir.ExVrp.Model"] ∧
+      Elixir.ExVrp.Model.«non_list_fields/1» (Dispatcher.ofTable Erlang.program.fun_table (n + 1)) model =
+        .ok .nil ∧
+      ∃ e22 e23 e24 e25 e26 e27 e28,
+        Elixir.ExVrp.Model.«validate_client_groups/2» (Dispatcher.ofTable Erlang.program.fun_table (n + 1))
+          e22 model = .ok e23 ∧
+        Elixir.ExVrp.Model.«validate_client_group_membership/2»
+          (Dispatcher.ofTable Erlang.program.fun_table (n + 1)) e23 model = .ok e24 ∧
+        Elixir.ExVrp.Model.«validate_same_vehicle_groups/2»
+          (Dispatcher.ofTable Erlang.program.fun_table (n + 1)) e24 model = .ok e25 ∧
+        Elixir.ExVrp.Shipment.«validate/2» (Dispatcher.ofTable Erlang.program.fun_table (n + 1)) e25 model =
+          .ok e26 ∧
+        Elixir.ExVrp.Model.«validate_penalties/2» (Dispatcher.ofTable Erlang.program.fun_table (n + 1))
+          e26 model = .ok e27 ∧
+        Elixir.ExVrp.Model.«validate_vehicle_locks/2» (Dispatcher.ofTable Erlang.program.fun_table (n + 1))
+          e27 model = .ok e28 ∧
+        Elixir.ExVrp.Model.«validate_forbidden/2» (Dispatcher.ofTable Erlang.program.fun_table (n + 1))
+          e28 model = .ok .nil := by
+  obtain ⟨structured, listed, errors, contents, empty⟩ := validate_contents validated
+  obtain rfl := empty accepted
+  refine ⟨structured, listed, ?_⟩
+  unfold Elixir.ExVrp.Model.«content_errors/1» at contents
+  iterate 23 (obtain ⟨_, -, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents)
+  obtain ⟨e23, grouped, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e24, members, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e25, same_vehicle, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e26, shipped, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e27, penalised, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e28, locked, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e29, lock_grouped, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e30, exclusive, contents⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain ⟨e31, forbidden, bounded⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 contents
+  obtain rfl := magnitudes_keeps bounded
+  obtain rfl := forbidden_keeps forbidden rfl
+  obtain rfl := exclusive_groups_keeps structured listed _ _ exclusive rfl
+  obtain rfl := lock_groups_keeps structured listed _ _ lock_grouped rfl
+  exact ⟨_, _, _, _, _, _, _, grouped, members, same_vehicle, shipped, penalised, locked, forbidden⟩
 
 end Elixir.ExVrp.ModelNativeLawsTest
