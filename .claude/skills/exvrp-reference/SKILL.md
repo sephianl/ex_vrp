@@ -70,7 +70,7 @@ reproduce that cancel.
 | Breaks between limits      | `max_drive/work_between_breaks` + `break_duration`, pooled break clients | search: virtual breaks; `BreakRepair` places real ones |
 | Multi-trip                 | `reload_depots`, `max_reloads`, depot `reload_cost`                      | structure + cost                                       |
 | Optional clients           | `prize > 0`, `required: false`                                           | objective                                              |
-| At most / exactly one of   | ClientGroup (`required`, `mutually_exclusive`)                           | structure                                              |
+| At most / exactly one of   | ClientGroup (`required`; always mutually exclusive)                      | structure                                              |
 | Same vehicle               | SameVehicleGroup                                                         | feasibility (`isGroupFeas_`)                           |
 | Soft zone cost             | `Model.set_penalties/2` per (profile, location)                          | objective (penalty channel)                            |
 | Hard zone ban              | `Model.set_forbidden/2` per profile                                      | pruned in search                                       |
