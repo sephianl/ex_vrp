@@ -4150,8 +4150,6 @@ problem_data_groups_nif([[maybe_unused]] ErlNifEnv *env,
 
     for (auto const &group : groups)
     {
-        // Group members are already location indices (ProblemData::validate
-        // requires them in [numDepots, numLocations)).
         std::vector<int64_t> clients(group.clients().begin(),
                                      group.clients().end());
         result.emplace_back(std::move(clients), group.mutuallyExclusive);
