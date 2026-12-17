@@ -7,15 +7,15 @@ defmodule ExVrp.RouteEvaluationDifferentialTest do
   A route is built from explicit trips with `Native.create_solution_from_routes_with_types/2`, so
   the search plays no part: this is the evaluation every solution's distance, duration, time warp,
   schedule and load go through. Covered are client time windows (open-ended ones too), service,
-  release times, the vehicle's time window and latest start, `:max_duration`, `:max_distance`,
-  `:max_distance_per_trip`, two load dimensions with deliveries and pickups, multi-trip routes
-  through a reload depot with service, and two routing profiles.
+  release times, the vehicle's time window and latest start, the start and reload depots' time
+  windows, `:max_duration`, `:max_distance`, `:max_distance_per_trip`, two load dimensions with
+  deliveries and pickups, multi-trip routes through a reload depot with service, and two routing
+  profiles.
 
-  Two cases stay out of the generators, both known and tracked elsewhere: depot time windows,
-  which the search does not price yet, and release times combined with a finite `:max_duration`,
-  where the release time's warp is counted again against the duration cap (PyVRP #1225, fixed on
-  its own branch). Breaks, rests, forbidden windows and driving limits are left to their own
-  tests.
+  One case stays out of the generators, known and tracked elsewhere: release times combined with
+  a finite `:max_duration`, where the release time's warp is counted again against the duration
+  cap (PyVRP #1225, fixed on its own branch). Breaks, rests, forbidden windows and driving limits
+  are left to their own tests.
 
   The property draws random small routes; the exhaustive test crosses every boundary value of
   each dimension (zero, a window closed at its opening, an open window, a release at the window's
@@ -48,8 +48,12 @@ defmodule ExVrp.RouteEvaluationDifferentialTest do
 
   defp depots(spec) do
     Model.new()
-    |> Model.add_depot([])
-    |> Model.add_depot(service_duration: spec.reload_service)
+    |> Model.add_depot(tw_early: spec.start_depot.tw_early, tw_late: spec.start_depot.tw_late)
+    |> Model.add_depot(
+      service_duration: spec.reload_service,
+      tw_early: spec.reload_depot.tw_early,
+      tw_late: spec.reload_depot.tw_late
+    )
   end
 
   defp add_clients(model, clients), do: Enum.reduce(clients, model, &add_client/2)
@@ -134,7 +138,7 @@ defmodule ExVrp.RouteEvaluationDifferentialTest do
 
   test "every combination of boundary values evaluates as the oracle walks it" do
     failures =
-      (time_boundaries() ++ load_boundaries() ++ distance_boundaries())
+      (time_boundaries() ++ depot_boundaries() ++ load_boundaries() ++ distance_boundaries())
       |> Task.async_stream(&{&1, mismatches(&1)}, ordered: false, timeout: :infinity)
       |> Enum.reject(fn {:ok, {_spec, mismatch}} -> mismatch == [] end)
       |> Enum.map(fn {:ok, failure} -> failure end)
@@ -159,12 +163,16 @@ defmodule ExVrp.RouteEvaluationDifferentialTest do
           num_clients <- integer_with_bounds(1..4),
           clients <- list_of(client(horizon), length: num_clients),
           vehicle <- vehicle(horizon),
+          start_depot <- depot_window(horizon),
+          reload_depot <- depot_window(horizon),
           reload_service <- integer_with_bounds(0..div(horizon, 4)),
           trips <- trip_split(num_clients),
           distances <- matrices(num_clients, horizon),
           durations <- matrices(num_clients, horizon)
         ) do
       spec = %{
+        start_depot: start_depot,
+        reload_depot: reload_depot,
         reload_service: reload_service,
         clients: clients,
         vehicle: vehicle,
@@ -174,6 +182,7 @@ defmodule ExVrp.RouteEvaluationDifferentialTest do
       }
 
       spec
+      |> with_start_depot_overlapping_vehicle()
       |> without_release_against_duration_cap()
       |> without_exceeded_duration_cap()
     end
@@ -191,6 +200,20 @@ defmodule ExVrp.RouteEvaluationDifferentialTest do
       %{delivery: delivery, pickup: pickup, service: service, tw_early: early, tw_late: late, release: release}
     end
   end
+
+  defp depot_window(horizon) do
+    one_of([
+      constant(open_window()),
+      gen all(
+            early <- integer_with_bounds(0..horizon),
+            late <- one_of([constant(:infinity), map(integer_with_bounds(0..(2 * horizon)), &(early + &1))])
+          ) do
+        %{tw_early: early, tw_late: late}
+      end
+    ])
+  end
+
+  defp open_window, do: %{tw_early: 0, tw_late: :infinity}
 
   defp release_bound(:infinity, horizon), do: 2 * horizon
   defp release_bound(late, _horizon), do: late
@@ -263,6 +286,14 @@ defmodule ExVrp.RouteEvaluationDifferentialTest do
     |> Enum.map(fn {row, i} -> List.replace_at(row, i, 0) end)
   end
 
+  defp with_start_depot_overlapping_vehicle(%{start_depot: depot, vehicle: vehicle} = spec),
+    do: with_start_depot_overlapping_vehicle(spec, opens_before?(depot, vehicle) and opens_before?(vehicle, depot))
+
+  defp with_start_depot_overlapping_vehicle(spec, true = _overlaps?), do: spec
+  defp with_start_depot_overlapping_vehicle(spec, false = _overlaps?), do: %{spec | start_depot: open_window()}
+
+  defp opens_before?(%{tw_early: early}, %{tw_late: late}), do: late == :infinity or early <= late
+
   defp without_exceeded_duration_cap(%{vehicle: %{max_duration: :infinity}} = spec), do: spec
 
   defp without_exceeded_duration_cap(spec) do
@@ -288,6 +319,8 @@ defmodule ExVrp.RouteEvaluationDifferentialTest do
     size = RouteOracle.num_depots() + length(clients)
 
     %{
+      start_depot: open_window(),
+      reload_depot: open_window(),
       reload_service: 2,
       clients: clients,
       vehicle: Map.put(vehicle, :profile, profile),
@@ -355,6 +388,24 @@ defmodule ExVrp.RouteEvaluationDifferentialTest do
   defp elapsed(spec) do
     walked = RouteOracle.evaluate(spec)
     walked.end_time - walked.start_time
+  end
+
+  defp depot_boundaries do
+    for {num_clients, trips} <- boundary_trips(),
+        start_late <- [nil, 0],
+        start_depot <- depot_window_boundaries(),
+        reload_depot <- depot_window_boundaries(),
+        release <- [0, @horizon + 1, 3 * @horizon],
+        vehicle = %{open_vehicle() | start_late: start_late},
+        client = time_client(0, :infinity, 1, release),
+        spec = boundary_spec(List.duplicate(client, num_clients), trips, vehicle, 0),
+        do: %{spec | start_depot: start_depot, reload_depot: reload_depot}
+  end
+
+  defp depot_window_boundaries do
+    for early <- [0, @horizon],
+        late <- [early, early + 1, :infinity],
+        do: %{tw_early: early, tw_late: late}
   end
 
   defp load_boundaries do

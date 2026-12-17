@@ -26,7 +26,15 @@ DurationSegment::DurationSegment(ProblemData::Client const &client)
 {
 }
 
-DurationSegment::DurationSegment(ProblemData::Depot const & /* depot */) {}
+DurationSegment::DurationSegment(ProblemData::Depot const &depot)
+    : startEarly_(depot.twEarly), startLate_(depot.twLate)
+{
+}
+
+DurationSegment DurationSegment::reload(ProblemData::Depot const &depot)
+{
+    return {depot.serviceDuration, 0, depot.twEarly, depot.twLate, 0};
+}
 
 DurationSegment::DurationSegment(ProblemData::VehicleType const &vehicleType,
                                  Duration const twLate)
