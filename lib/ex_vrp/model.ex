@@ -121,7 +121,9 @@ defmodule ExVrp.Model do
           profiles: [profile()],
           penalties: [[non_neg_integer()]],
           forbidden: [[non_neg_integer()]],
-          vehicle_locks: [map()]
+          vehicle_locks: [map()],
+          vehicle_lock_groups: [[non_neg_integer()]],
+          exclusive_vehicle_groups: [[non_neg_integer()]]
         }
 
   defstruct clients: [],
@@ -135,7 +137,9 @@ defmodule ExVrp.Model do
             profiles: [],
             penalties: [],
             forbidden: [],
-            vehicle_locks: []
+            vehicle_locks: [],
+            vehicle_lock_groups: [],
+            exclusive_vehicle_groups: []
 
   @list_fields [
     :clients,
@@ -149,7 +153,9 @@ defmodule ExVrp.Model do
     :profiles,
     :penalties,
     :forbidden,
-    :vehicle_locks
+    :vehicle_locks,
+    :vehicle_lock_groups,
+    :exclusive_vehicle_groups
   ]
 
   @doc """
@@ -664,6 +670,46 @@ defmodule ExVrp.Model do
   def set_vehicle_locks(%__MODULE__{} = model, locks), do: %{model | vehicle_locks: locks}
 
   @doc """
+  Groups vehicle types for `set_vehicle_locks/2`: a client locked to a vehicle type is served free
+  by every vehicle type in that type's group, and pays its lock's price only on a type outside it.
+
+  Each group is a list of vehicle type indices; the groups must be disjoint and non-empty. A
+  vehicle type in no group is a group of its own, so without groups a lock is priced as
+  `set_vehicle_locks/2` describes. Useful when vehicle types differ only in what a lock should
+  ignore, such as identical vehicles whose drivers work different shifts.
+
+  ## Example
+
+      model
+      |> ExVrp.Model.set_vehicle_lock_groups([[0, 1], [2, 3]])
+  """
+  @spec set_vehicle_lock_groups(t(), [[non_neg_integer()]]) :: t()
+  def set_vehicle_lock_groups(%__MODULE__{} = model, groups), do: %{model | vehicle_lock_groups: groups}
+
+  @doc """
+  Sets exclusive vehicle groups: of the vehicle types in one group, a solution uses at most one
+  route in total.
+
+  Each group is a non-empty list of distinct vehicle type indices, and groups may overlap. Give each
+  driver and vehicle pair its own vehicle type, put every type in its driver's group and in its
+  vehicle's group, and each driver and each vehicle is then used at most once, while the solver
+  chooses which driver takes which vehicle. Changing a load's driver is a move of its own, so it
+  costs only what the two drivers' types differ in: their shifts, costs and lock groups.
+
+  The search never shares a group. A solution handed to it that does, such as a warm start, is
+  infeasible and counts its surplus routes in `ExVrp.Solution.num_exclusive_violations/1`.
+
+  ## Example
+
+      # types 0..3 pair drivers 0 and 1 with vehicles 0 and 1: [driver, vehicle]
+      # 0 = [0, 0], 1 = [0, 1], 2 = [1, 0], 3 = [1, 1]
+      model
+      |> ExVrp.Model.set_exclusive_vehicle_groups([[0, 1], [2, 3], [0, 2], [1, 3]])
+  """
+  @spec set_exclusive_vehicle_groups(t(), [[non_neg_integer()]]) :: t()
+  def set_exclusive_vehicle_groups(%__MODULE__{} = model, groups), do: %{model | exclusive_vehicle_groups: groups}
+
+  @doc """
   Sets per-profile forbidden locations.
 
   One list per routing profile, each holding the location indices that
@@ -742,6 +788,8 @@ defmodule ExVrp.Model do
     |> Shipment.validate(model)
     |> validate_penalties(model)
     |> validate_vehicle_locks(model)
+    |> validate_vehicle_lock_groups(model)
+    |> validate_exclusive_vehicle_groups(model)
     |> validate_forbidden(model)
     |> Magnitudes.validate(model)
   end
@@ -1101,6 +1149,69 @@ defmodule ExVrp.Model do
     end
   end
 
+  defp validate_vehicle_lock_groups(errors, %{vehicle_lock_groups: []}), do: errors
+
+  defp validate_vehicle_lock_groups(errors, %{vehicle_lock_groups: groups, vehicle_types: vehicle_types}) do
+    num_vehicle_types = length(vehicle_types)
+    indexed_groups = Enum.with_index(groups)
+
+    # Shaped as validate_same_vehicle_groups/2, so ModelNativeLawsTest proves it the same way.
+    checked =
+      Enum.reduce(indexed_groups, errors, fn {group, idx}, acc ->
+        cond do
+          group == [] ->
+            ["lock group #{idx} is empty" | acc]
+
+          not is_list(group) ->
+            ["lock group #{idx} is not a list of vehicle type indices: #{inspect(group)}" | acc]
+
+          not Enum.all?(group, &index?(&1, 0, num_vehicle_types)) ->
+            ["lock group #{idx} names a vehicle type that does not exist" | acc]
+
+          true ->
+            acc
+        end
+      end)
+
+    lock_group_repeats(groups) ++ checked
+  end
+
+  defp lock_group_repeats(groups) do
+    groups
+    |> Enum.filter(&is_list/1)
+    |> List.flatten()
+    |> Enum.frequencies()
+    |> Enum.filter(fn {_vehicle_type, count} -> count > 1 end)
+    |> Enum.map(fn {vehicle_type, _count} -> "vehicle type #{inspect(vehicle_type)} is in more than one lock group" end)
+  end
+
+  defp validate_exclusive_vehicle_groups(errors, %{exclusive_vehicle_groups: []}), do: errors
+
+  defp validate_exclusive_vehicle_groups(errors, %{exclusive_vehicle_groups: groups, vehicle_types: vehicle_types}) do
+    num_vehicle_types = length(vehicle_types)
+    indexed_groups = Enum.with_index(groups)
+
+    # Shaped as validate_same_vehicle_groups/2, so ModelNativeLawsTest proves it the same way.
+    Enum.reduce(indexed_groups, errors, fn {group, idx}, acc ->
+      cond do
+        group == [] ->
+          ["exclusive group #{idx} is empty" | acc]
+
+        not is_list(group) ->
+          ["exclusive group #{idx} is not a list of vehicle type indices: #{inspect(group)}" | acc]
+
+        not Enum.all?(group, &index?(&1, 0, num_vehicle_types)) ->
+          ["exclusive group #{idx} names a vehicle type that does not exist" | acc]
+
+        length(group) != length(Enum.uniq(group)) ->
+          ["exclusive group #{idx} lists a vehicle type more than once" | acc]
+
+        true ->
+          acc
+      end
+    end)
+  end
+
   defp validate_lock_duplicates(errors, locks) do
     duplicate_errors =
       locks
@@ -1332,7 +1443,7 @@ defmodule ExVrp.Model do
         group.clients == [] ->
           ["Same-vehicle group #{idx} is empty" | acc]
 
-        not Enum.all?(group.clients, &index?(&1, num_depots, num_depots + num_clients)) ->
+        not is_list(group.clients) or not Enum.all?(group.clients, &index?(&1, num_depots, num_depots + num_clients)) ->
           ["Same-vehicle group #{idx} has invalid client index" | acc]
 
         length(group.clients) != length(Enum.uniq(group.clients)) ->

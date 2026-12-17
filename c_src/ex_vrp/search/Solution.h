@@ -31,6 +31,9 @@ class Solution
 {
     ProblemData const &data_;
 
+    // Index of the first route of each vehicle type in routes.
+    std::vector<size_t> typeOffset_;
+
     // Route of a routed client that shares a same-vehicle group with client,
     // if any: the route client must then join.
     Route *sameVehicleRoute(size_t client);
@@ -57,6 +60,32 @@ public:
     // Whether client may join route: reachable on its profile, and on the
     // route its same-vehicle group requires, if any.
     bool mayJoinStrictly(size_t client, Route const *route);
+
+    // Whether some non-empty route other than except uses a vehicle type in
+    // the given exclusive group.
+    bool isHeld(size_t group, Route const *except = nullptr) const;
+
+    // Whether route may hold clients without sharing an exclusive group: it
+    // already does, or every group of its vehicle type is free once freed,
+    // if given, has given up its clients.
+    [[nodiscard, gnu::always_inline]] inline bool
+    mayOpen(Route const *route, Route const *freed = nullptr) const
+    {
+        return !data_.hasExclusiveGroups() || !route->empty()
+               || mayOpenExclusive(route, freed);
+    }
+
+    bool mayOpenExclusive(Route const *route, Route const *freed) const;
+
+    // Collects into out the distinct non-empty routes, other than except,
+    // that share an exclusive group with vehType: those that keep a route of
+    // that type from opening.
+    void
+    holders(size_t vehType, Route const *except, std::vector<Route *> &out);
+
+    // The first empty route of the given vehicle type, or nullptr if every
+    // route of that type is in use.
+    Route *emptyRoute(size_t vehType);
 
     // Converts the given solution into our node-based representation.
     void load(ex_vrp::Solution const &solution);

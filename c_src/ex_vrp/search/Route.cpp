@@ -29,6 +29,22 @@ void Route::Node::unassign()
     route_ = nullptr;
 }
 
+ex_vrp::Cost Route::SegmentBetween::recomputePenalty(size_t profile,
+                                                     size_t vehicleType) const
+{
+    auto const &pen = route_.data.penalties(profile);
+    ex_vrp::Cost penalty = 0;
+
+    for (size_t step = start; step <= end; ++step)
+    {
+        auto const location = route_.visits[step];
+        penalty
+            += pen[location] + route_.data.lockPenalty(vehicleType, location);
+    }
+
+    return penalty;
+}
+
 void Route::Node::pairWith(Node *partner) { partner_ = partner; }
 
 Route::Iterator::Iterator(std::vector<Node *> const &nodes, size_t idx)
