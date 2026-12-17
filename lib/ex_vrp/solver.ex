@@ -257,6 +257,7 @@ defmodule ExVrp.Solver do
       violation("excess load", sum_over_routes(solution, &route_excess_load/2), ""),
       violation("excess distance", sum_over_routes(solution, &Native.solution_route_excess_distance/2), ""),
       violation("same-vehicle groups split", Native.solution_num_same_vehicle_violations(solution), ""),
+      violation("exclusive vehicle groups shared", Native.solution_num_exclusive_violations(solution), ""),
       client_group_violation(solution),
       complete_violation(Native.solution_is_complete(solution))
     ]

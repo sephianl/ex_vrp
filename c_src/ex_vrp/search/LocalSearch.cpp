@@ -24,7 +24,11 @@ ex_vrp::Solution LocalSearch::operator()(ex_vrp::Solution const &solution,
     loadSolution(solution);
 
     if (!exhaustive)
+    {
         perturbationManager_.perturb(solution_, searchSpace_, costEvaluator);
+        if (data.hasExclusiveGroups())  // perturbation does not update()
+            resetExclusive();
+    }
 
     markMissingAsPromising();
 
@@ -272,7 +276,7 @@ void LocalSearch::search(CostEvaluator const &costEvaluator, Reach reach)
 
 void LocalSearch::intensify(CostEvaluator const &costEvaluator)
 {
-    if (routeOps.empty())
+    if (routeOps.empty() && !data.hasExclusiveGroups())
         return;
 
     static constexpr int MAX_INTENSIFY_STEPS = 15;
@@ -299,6 +303,10 @@ void LocalSearch::intensify(CostEvaluator const &costEvaluator)
             auto const lastTested = lastTestedRoutes[U->idx()];
             lastTestedRoutes[U->idx()] = numUpdates_;
 
+            if (data.hasExclusiveGroups()
+                && applyRetypeMoves(U, lastTested, costEvaluator))
+                continue;  // U is empty now
+
             for (size_t rV = U->idx() + 1; rV != solution_.routes.size(); ++rV)
             {
                 auto *V = &solution_.routes[rV];
@@ -313,6 +321,420 @@ void LocalSearch::intensify(CostEvaluator const &costEvaluator)
             }
         }
     }
+}
+
+bool LocalSearch::mayRetype(Route const *U, Route const *to) const
+{
+    // Reload depots belong to a vehicle type, and SwapTails moves only a last
+    // trip, so a route with reloads keeps its type.
+    if (U->numTrips() > 1)
+        return false;
+
+    if (data.hasForbiddenLocations() && !mayExchangeClients(U, to))
+        return false;
+
+    if (data.numSameVehicleGroups() == 0)
+        return true;
+
+    for (size_t idx = 1; idx + 1 < U->size(); ++idx)
+        if (mayViolateSameVehicle((*U)[idx], to))
+            return false;
+
+    return true;
+}
+
+ex_vrp::Cost LocalSearch::retypeCost(Route *U,
+                                     Route *to,
+                                     CostEvaluator const &costEvaluator) const
+{
+    assert(!U->empty() && to->empty());
+
+    // U gives its whole load to to: U pays its fixed cost no more, to starts
+    // to. Exact, unlike SwapTails::evaluate, whose shortcut leaves a lower
+    // bound once a move cannot improve: the pair move adds two of these, and
+    // a cut-short half would make a worsening pair look improving.
+    Cost cost = to->fixedVehicleCost() - U->fixedVehicleCost();
+    auto const uProposal = Route::Proposal(U->before(0), U->at(U->size() - 1));
+    auto const toProposal = Route::Proposal(
+        to->before(0), U->between(1, U->size() - 2), to->at(to->size() - 1));
+
+    costEvaluator.deltaCost<true>(cost, uProposal, toProposal);
+    return cost;
+}
+
+bool LocalSearch::shareExclusiveGroup(size_t type, size_t other) const
+{
+    auto const &groups = data.exclusiveGroupsOf(type);
+    auto const &others = data.exclusiveGroupsOf(other);
+    return std::find_first_of(
+               groups.begin(), groups.end(), others.begin(), others.end())
+           != groups.end();
+}
+
+void LocalSearch::resetExclusive()
+{
+    for (auto const &route : solution_.routes)
+        wasEmpty_[route.idx()] = route.empty();
+
+    exclusiveStamp_ = std::numeric_limits<size_t>::max();
+}
+
+void LocalSearch::refreshExclusive()
+{
+    if (exclusiveStamp_ == occupancy_)
+        return;
+
+    exclusiveStamp_ = occupancy_;
+    augments_.clear();
+
+    for (size_t type = 0; type != data.numVehicleTypes(); ++type)
+    {
+        auto *route = solution_.emptyRoute(type);
+        openable_[type] = route && solution_.mayOpen(route);
+        if (!route || openable_[type])
+            continue;
+
+        solution_.holders(type, nullptr, holders_);
+        if (holders_.size() == 1)
+            addAugment(type, holders_[0]);
+    }
+}
+
+void LocalSearch::addAugment(size_t type, Route *holder)
+{
+    // Breadth first over the routes that must move, so the shortest chain is
+    // found; each route is visited once. A step's route needs a new type that
+    // shares no group with type or with any type taken further up its chain,
+    // and that is free once the routes on the chain have left their own.
+    chainSteps_.clear();
+    chainSteps_.push_back({holder, std::numeric_limits<size_t>::max(), type});
+
+    auto const onChain = [&](size_t step, Route const *route)
+    {
+        for (; step != std::numeric_limits<size_t>::max();
+             step = chainSteps_[step].parent)
+            if (chainSteps_[step].route == route)
+                return true;
+
+        return false;
+    };
+
+    auto const clashes = [&](size_t step, size_t newType)
+    {
+        for (; step != std::numeric_limits<size_t>::max();
+             step = chainSteps_[step].parent)
+        {
+            auto const taken = chainSteps_[step].heldType;
+            if (taken == newType || shareExclusiveGroup(taken, newType))
+                return true;
+        }
+
+        return false;
+    };
+
+    auto const depth = [&](size_t step)
+    {
+        size_t links = 0;
+        for (; step != std::numeric_limits<size_t>::max();
+             step = chainSteps_[step].parent)
+            links++;
+
+        return links;
+    };
+
+    for (size_t step = 0; step != chainSteps_.size(); ++step)
+    {
+        auto *route = chainSteps_[step].route;
+        for (auto const newType : exclusiveNeighbours_[route->vehicleType()])
+        {
+            if (clashes(step, newType))
+                continue;
+
+            auto *to = solution_.emptyRoute(newType);
+            if (!to || !mayRetype(route, to))
+                continue;
+
+            solution_.holders(newType, route, chainHolders_);
+            std::erase_if(chainHolders_,
+                          [&](Route *other) { return onChain(step, other); });
+
+            if (chainHolders_.empty())  // found: unwind it into links
+            {
+                Augment augment{type, {{route, newType}}};
+                for (auto at = step; chainSteps_[at].parent
+                                     != std::numeric_limits<size_t>::max();
+                     at = chainSteps_[at].parent)
+                {
+                    auto const parent = chainSteps_[at].parent;
+                    augment.links.insert(
+                        augment.links.begin(),
+                        {chainSteps_[parent].route, chainSteps_[at].heldType});
+                }
+
+                augments_.push_back(std::move(augment));
+                return;
+            }
+
+            auto *next = chainHolders_[0];
+            if (chainHolders_.size() == 1 && depth(step) < MAX_CHAIN
+                && std::none_of(chainSteps_.begin(),
+                                chainSteps_.end(),
+                                [next](auto const &other)
+                                { return other.route == next; }))
+                chainSteps_.push_back({next, step, newType});
+        }
+    }
+}
+
+bool LocalSearch::augmentHolds(Augment const &augment, Route const *freed)
+{
+    auto const moves = [&](Route const *route)
+    {
+        return route == freed
+               || std::any_of(augment.links.begin(),
+                              augment.links.end(),
+                              [route](auto const &link)
+                              { return link.first == route; });
+    };
+
+    auto const freeOnceMoved = [&](size_t type, Route const *except)
+    {
+        if (!solution_.emptyRoute(type))
+            return false;
+
+        solution_.holders(type, except, chainHolders_);
+        return std::all_of(chainHolders_.begin(), chainHolders_.end(), moves);
+    };
+
+    if (!freeOnceMoved(augment.type, nullptr))
+        return false;
+
+    for (auto const &[route, to] : augment.links)
+        if (route->empty() || !freeOnceMoved(to, route)
+            || !mayRetype(route, solution_.emptyRoute(to)))
+            return false;
+
+    return true;
+}
+
+size_t LocalSearch::numExclusiveViolations() const
+{
+    size_t violations = 0;
+    for (auto const &group : data.exclusiveGroups())
+    {
+        size_t used = 0;
+        for (auto const &route : solution_.routes)
+            used
+                += !route.empty()
+                   && std::find(group.begin(), group.end(), route.vehicleType())
+                          != group.end();
+
+        violations += used > 1 ? used - 1 : 0;
+    }
+
+    return violations;
+}
+
+void LocalSearch::applyAugmentMoves(Route::Node *U,
+                                    CostEvaluator const &costEvaluator)
+{
+    refreshExclusive();
+    if (augments_.empty())
+        return;
+
+    // A shipment's halves move together, and a break has no place of its own.
+    if (U->partner() || data.isBreak(U->client()))
+        return;
+
+    auto *rU = U->route();
+    auto const remove = rU ? removeCost(U, data, costEvaluator) : 0;
+
+    auto *freed = rU && rU->numClients() == 1 ? rU : nullptr;
+    auto const onChain = [rU](Augment const &augment)
+    {
+        return std::any_of(augment.links.begin(),
+                           augment.links.end(),
+                           [rU](auto const &link) { return link.first == rU; });
+    };
+
+    // The routes on a chain and the empty routes it fills are all distinct,
+    // so the links' exact costs add up.
+    Cost bestCost = 0;
+    Augment const *best = nullptr;
+    for (auto const &augment : augments_)
+    {
+        auto *route = solution_.emptyRoute(augment.type);
+        if (!route || (rU && onChain(augment)))
+            continue;
+
+        auto const profile = data.vehicleType(augment.type).profile;
+        if ((data.hasForbiddenLocations()
+             && !data.isAllowed(profile, U->client()))
+            || mayViolateSameVehicle(U, route))
+            continue;
+
+        // U must pay its own way: a link that improves alone is the re-type
+        // moves' to find.
+        auto cost = remove + insertCost(U, (*route)[0], data, costEvaluator);
+        if (cost >= bestCost || !augmentHolds(augment, freed))
+            continue;
+
+        for (auto const &[link, to] : augment.links)
+            cost += retypeCost(link, solution_.emptyRoute(to), costEvaluator);
+
+        if (cost < bestCost)
+        {
+            bestCost = cost;
+            best = &augment;
+        }
+    }
+
+    if (!best)
+        return;
+
+    [[maybe_unused]] auto const violationsBefore = numExclusiveViolations();
+
+    // The far end first, so each route moves into a type already given up.
+    auto *route = solution_.emptyRoute(best->type);
+    for (auto link = best->links.rbegin(); link != best->links.rend(); ++link)
+    {
+        auto *to = solution_.emptyRoute(link->second);
+        retypeOp_.apply((*link->first)[0], (*to)[0]);
+        update(link->first, to);
+    }
+
+    if (rU)
+    {
+        searchSpace_.markPromising(U);
+        rU->remove(U->idx());
+        update(rU, rU);
+    }
+
+    route->insert(1, U);
+    update(route, route);
+    searchSpace_.markPromising(U);
+
+    assert(numExclusiveViolations() <= violationsBefore);
+}
+
+bool LocalSearch::applyRetypeMoves(Route *U,
+                                   int lastTested,
+                                   CostEvaluator const &costEvaluator)
+{
+    auto const changed = [&](Route const *route)
+    { return lastUpdated[route->idx()] > lastTested; };
+
+    auto const shareGroup = [&](size_t type, size_t other)
+    { return shareExclusiveGroup(type, other); };
+
+    Cost bestCost = 0;
+    Route *bestTo = nullptr;   // where U's load goes
+    Route *bestV = nullptr;    // the route that gives way, if any
+    Route *bestVTo = nullptr;  // and where its load goes
+
+    auto const &uNeighbours = exclusiveNeighbours_[U->vehicleType()];
+    for (auto const type : uNeighbours)
+    {
+        auto *to = solution_.emptyRoute(type);
+        if (!to || !mayRetype(U, to))
+            continue;
+
+        solution_.holders(type, U, holders_);
+
+        if (holders_.empty())  // free once U is empty: U changes type alone
+        {
+            if (!changed(U) && !changed(to))
+                continue;
+
+            auto const cost = retypeCost(U, to, costEvaluator);
+            if (cost < bestCost)
+            {
+                bestCost = cost;
+                bestTo = to;
+                bestV = bestVTo = nullptr;
+            }
+
+            continue;
+        }
+
+        if (holders_.size() != 1)
+            continue;
+
+        // Exactly one route V holds what type needs. V's load then goes to a
+        // type that shares a group with both U and V, so that it takes up
+        // what U leaves: with driver and vehicle pairs, V's driver takes U's
+        // vehicle and U's driver takes V's.
+        auto *V = holders_[0];
+        if (!changed(U) && !changed(V) && !changed(to))
+            continue;
+
+        std::optional<Cost> uCost;  // worked out for the first candidate
+
+        auto const &vNeighbours = exclusiveNeighbours_[V->vehicleType()];
+        for (auto const vType : vNeighbours)
+        {
+            if (vType == type || vType == U->vehicleType()
+                || !std::binary_search(
+                    uNeighbours.begin(), uNeighbours.end(), vType)
+                || shareGroup(type, vType))
+                continue;
+
+            auto *vTo = solution_.emptyRoute(vType);
+            if (!vTo || vTo == to || !mayRetype(V, vTo))
+                continue;
+
+            solution_.holders(vType, U, holders_);
+            auto const onlyV
+                = std::all_of(holders_.begin(),
+                              holders_.end(),
+                              [V](auto *route) { return route == V; });
+            if (!onlyV)
+                continue;
+
+            if (!uCost)
+                uCost = retypeCost(U, to, costEvaluator);
+
+            auto const cost = *uCost + retypeCost(V, vTo, costEvaluator);
+            if (cost < bestCost)
+            {
+                bestCost = cost;
+                bestTo = to;
+                bestV = V;
+                bestVTo = vTo;
+            }
+        }
+    }
+
+    if (!bestTo)
+        return false;
+
+    [[maybe_unused]] auto const routesCost = [&]()
+    {
+        auto const cost = costEvaluator.penalisedCost(*U)
+                          + costEvaluator.penalisedCost(*bestTo);
+        return bestV ? cost + costEvaluator.penalisedCost(*bestV)
+                           + costEvaluator.penalisedCost(*bestVTo)
+                     : cost;
+    };
+
+    [[maybe_unused]] auto const costBefore = routesCost();
+
+    retypeOp_.apply((*U)[0], (*bestTo)[0]);
+    update(U, bestTo);
+
+    if (bestV)
+    {
+        retypeOp_.apply((*bestV)[0], (*bestVTo)[0]);
+        update(bestV, bestVTo);
+    }
+
+    // As for the node operators, the delta is exact unless forbidden windows
+    // are involved, whose effect the segments do not predict.
+    assert(bestTo->hasForbiddenWindows()
+           || (bestVTo && bestVTo->hasForbiddenWindows())
+           || routesCost() == costBefore + bestCost);
+
+    return true;
 }
 
 ex_vrp::Cost
@@ -589,6 +1011,17 @@ bool LocalSearch::applyNodeOps(Route::Node *U,
 {
     auto *rU = U->route();
     auto *rV = V->route();
+
+    // A move into an empty route uses its vehicle type, so every exclusive
+    // group of that type must be free. U is routed, so only V's route can be
+    // empty. When U is its route's only client, every move that fills V's
+    // route takes U along and so frees U's route: it may then hand its groups
+    // over, which is how a load changes driver or vehicle by relocation. This
+    // runs for every neighbour pair, so without exclusive groups it is one
+    // test.
+    if (data.hasExclusiveGroups()
+        && !solution_.mayOpen(rV, rU->numClients() == 1 ? rU : nullptr))
+        return false;
 
     // Skip if moving U to V's route (or vice versa) would violate same-vehicle
     // constraints or place a client on a zone-forbidden route.
@@ -877,16 +1310,31 @@ void LocalSearch::applyEmptyRouteMoves(Route::Node *U,
     // orderVehTypes. This helps because empty vehicle moves incur fixed cost,
     // and a purely greedy approach over-prioritises vehicles with low fixed
     // costs but possibly high variable costs.
+    //
+    // With exclusive groups most empty types cannot open, so only those that
+    // can are probed, and then the chains that free one. A route U is all of
+    // may hand its groups on, so every type is probed for it.
+    auto const exclusive = data.hasExclusiveGroups();
+    if (exclusive)
+        refreshExclusive();
+
+    auto const single = exclusive && U->route()->numClients() == 1;
     for (auto const &[vehType, offset] : searchSpace_.vehTypeOrder())
     {
+        if (exclusive && !single && !openable_[vehType])
+            continue;
+
         auto const begin = solution_.routes.begin() + offset;
         auto const end = begin + data.vehicleType(vehType).numAvailable;
         auto const pred = [](auto const &route) { return route.empty(); };
         auto empty = std::find_if(begin, end, pred);
 
         if (empty != end && applyNodeOps(U, (*empty)[0], costEvaluator))
-            break;
+            return;
     }
+
+    if (exclusive)
+        applyAugmentMoves(U, costEvaluator);
 }
 
 void LocalSearch::applyOptionalClientMoves(Route::Node *U,
@@ -950,6 +1398,14 @@ void LocalSearch::applyOptionalClientMoves(Route::Node *U,
         update(U->route(), U->route());
         searchSpace_.markPromising(U);
         return;
+    }
+
+    // No route that may open takes U at a gain; one that a chain frees might.
+    if (data.hasExclusiveGroups())
+    {
+        applyAugmentMoves(U, costEvaluator);
+        if (U->route())
+            return;
     }
 
     // A delivery may only take a place after its pickup, on the pickup's trip.
@@ -1147,6 +1603,9 @@ void LocalSearch::insertConstrainedFirst(CostEvaluator const &costEvaluator)
         // Find a route reachable by ALL group members
         for (auto &route : solution_.routes)
         {
+            if (!solution_.mayOpen(&route))
+                continue;
+
             auto const profile = data.vehicleType(route.vehicleType()).profile;
 
             bool allReachable = true;
@@ -1988,6 +2447,14 @@ void LocalSearch::update(Route *U, Route *V)
         for (auto *op : routeOps)  // this is used by some route operators
             op->update(V);         // to keep caches in sync.
     }
+
+    if (data.hasExclusiveGroups())  // a route opening or closing stales the
+        for (auto const *route : {U, V})  // exclusive cache
+            if (wasEmpty_[route->idx()] != route->empty())
+            {
+                wasEmpty_[route->idx()] = route->empty();
+                occupancy_++;
+            }
 }
 
 void LocalSearch::loadSolution(ex_vrp::Solution const &solution)
@@ -1999,6 +2466,8 @@ void LocalSearch::loadSolution(ex_vrp::Solution const &solution)
     numUpdates_ = 0;
 
     solution_.load(solution);
+    if (data.hasExclusiveGroups())
+        resetExclusive();
 
     for (auto *nodeOp : nodeOps)
         nodeOp->init(solution);
@@ -2069,9 +2538,29 @@ LocalSearch::LocalSearch(ProblemData const &data,
       lastTestedRoutes(data.numVehicles()),
       lastUpdated(data.numVehicles()),
       clientToSameVehicleGroups_(data.numLocations()),
-      inSameVehicleGroup_(data.numLocations(), false)
+      inSameVehicleGroup_(data.numLocations(), false),
+      retypeOp_(data),
+      openable_(data.numVehicleTypes(), false),
+      wasEmpty_(data.numVehicles(), true)
 {
     lastForbidden_.resize(data.numVehicles() * data.numProfiles());
+
+    if (data.hasExclusiveGroups())
+    {
+        exclusiveNeighbours_.resize(data.numVehicleTypes());
+        for (size_t type = 0; type != data.numVehicleTypes(); ++type)
+        {
+            auto &neighbours = exclusiveNeighbours_[type];
+            for (auto const group : data.exclusiveGroupsOf(type))
+                for (auto const other : data.exclusiveGroups()[group])
+                    if (other != type)
+                        neighbours.push_back(other);
+
+            std::sort(neighbours.begin(), neighbours.end());
+            neighbours.erase(std::unique(neighbours.begin(), neighbours.end()),
+                             neighbours.end());
+        }
+    }
 
     // Build client-to-same-vehicle-groups lookup for efficient constraint
     // checking during local search.
