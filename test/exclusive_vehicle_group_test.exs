@@ -268,4 +268,36 @@ defmodule ExVrp.ExclusiveVehicleGroupTest do
       assert route_of_type(result.best, 2) == [1, 2, 3]
     end
   end
+
+  describe "a re-type into a route its clients have left" do
+    @describetag :nif_required
+
+    @fixture "priv/benchmark_data/regression/retype_into_route_with_leftover_reloads.etf"
+
+    @doc """
+    Two fuzzed models, by the seed that solves them: three drivers by three vehicles with reload
+    depots, so a route whose last client leaves keeps its reload depots and breaks. A re-type
+    took such a route for empty, SwapTails moved the leftover depots into the route it re-typed,
+    and the next read through them crashed the NIF (SIGSEGV in a release build).
+    """
+    for seed <- [473, 1141] do
+      test "solves on seed #{seed} without sharing a group" do
+        model =
+          @fixture
+          |> File.read!()
+          |> Base.decode64!()
+          |> :erlang.binary_to_term()
+          |> Map.fetch!(unquote(seed))
+
+        {:ok, result} =
+          Solver.solve(model,
+            stop: StoppingCriteria.max_iterations(200),
+            seed: unquote(seed),
+            num_starts: 1
+          )
+
+        assert Solution.num_exclusive_violations(result.best) == 0
+      end
+    end
+  end
 end

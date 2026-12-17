@@ -330,6 +330,12 @@ bool LocalSearch::mayRetype(Route const *U, Route const *to) const
     if (U->numTrips() > 1)
         return false;
 
+    // An empty route may still hold the reload depots and breaks its last
+    // client left behind. SwapTails would move them into U, and retypeCost
+    // prices to as a bare depot-to-depot route, so only a bare one takes U.
+    if (to->size() != 2)
+        return false;
+
     if (data.hasForbiddenLocations() && !mayExchangeClients(U, to))
         return false;
 
