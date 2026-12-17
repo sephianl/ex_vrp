@@ -166,9 +166,18 @@ public:
     DurationSegment(ProblemData::Client const &client);
 
     /**
-     * Construct from attributes of the given depot.
+     * Construct from attributes of the given depot, where a route starts or
+     * ends: its time window bounds the departure or the return.
      */
     DurationSegment(ProblemData::Depot const &depot);
+
+    /**
+     * The given depot as a reload between two trips: its service, starting
+     * within its time window. It opens the trip that follows, so that trip's
+     * release time holds the vehicle at the depot before the service starts.
+     */
+    [[nodiscard]] static DurationSegment
+    reload(ProblemData::Depot const &depot);
 
     /**
      * Construct from attributes of the given vehicle type and latest finish.

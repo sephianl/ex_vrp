@@ -7,7 +7,9 @@ defmodule ExVrp.DurationSegmentDifferentialTest do
   reload depots in between, and an edge duration between every two. The search scores a move
   from cached prefixes and suffixes, so every grouping of a trip's merges must agree, and a
   multi-trip route folded forwards through `finalise_back/1` (as `durBefore` is) must cost what
-  it costs folded backwards through `finalise_front/1` (as `durAfter` and proposals are).
+  it costs folded backwards through `finalise_front/1` (as `durAfter` and proposals are). A
+  reload depot, with its service and time window, opens the trip after it in both folds: forwards
+  the trip before it ends on arrival there and is finalised before the depot joins the next.
 
   Times stay below 2^40, where the C++'s `int64_t` sums cannot overflow, but for latest starts
   left open at `INT64_MAX`. The last test pins how the C++ wraps around past it.
@@ -44,7 +46,15 @@ defmodule ExVrp.DurationSegmentDifferentialTest do
     end
   end
 
-  defp depot, do: constant({:depot, {0, 0, 0, @int_max, 0}})
+  defp depot(horizon) do
+    gen all(
+          service <- integer(0..min(horizon, 600)),
+          early <- one_of([constant(0), integer(0..horizon)]),
+          late <- late(early, horizon)
+        ) do
+      {:depot, {service, 0, early, late, 0}}
+    end
+  end
 
   defp route(stop) do
     gen all(
@@ -59,7 +69,7 @@ defmodule ExVrp.DurationSegmentDifferentialTest do
 
   defp trip, do: route(&client/1)
 
-  defp multi_trip, do: route(fn horizon -> frequency([{3, client(horizon)}, {1, depot()}]) end)
+  defp multi_trip, do: route(fn horizon -> frequency([{3, client(horizon)}, {1, depot(horizon)}]) end)
 
   defp build(module, {_kind, {duration, time_warp, start_early, start_late, release_time}}),
     do: module.new(duration, time_warp, start_early, start_late, release_time)
@@ -98,14 +108,19 @@ defmodule ExVrp.DurationSegmentDifferentialTest do
 
   defp fold_forward(module, stops, edges) do
     [first | rest] = Enum.map(stops, &build(module, &1))
-    kinds = Enum.map(stops, &elem(&1, 0))
+    kinds = stops |> Enum.drop(1) |> Enum.map(&elem(&1, 0))
 
     [edges, rest, kinds]
     |> Enum.zip()
-    |> Enum.reduce(first, fn {edge, segment, previous}, merged ->
-      module.merge(edge, finalise_after(module, previous, merged), segment)
-    end)
+    |> Enum.reduce(first, fn {edge, segment, kind}, merged -> extend_forward(module, kind, edge, merged, segment) end)
   end
+
+  defp extend_forward(module, :depot, edge, merged, depot) do
+    arrived = module.merge(edge, merged, module.new(0, 0, 0, @int_max, 0))
+    module.merge(0, module.finalise_back(arrived), depot)
+  end
+
+  defp extend_forward(module, _kind, edge, merged, segment), do: module.merge(edge, merged, segment)
 
   defp fold_backward(module, stops, edges) do
     [last | rest] = stops |> Enum.reverse() |> Enum.map(&build(module, &1))
@@ -117,9 +132,6 @@ defmodule ExVrp.DurationSegmentDifferentialTest do
       module.merge(edge, segment, finalise_before(module, next, merged))
     end)
   end
-
-  defp finalise_after(module, :depot, segment), do: module.finalise_back(segment)
-  defp finalise_after(_module, _kind, segment), do: segment
 
   defp finalise_before(module, :depot, segment), do: module.finalise_front(segment)
   defp finalise_before(_module, _kind, segment), do: segment

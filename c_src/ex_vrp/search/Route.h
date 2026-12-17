@@ -474,13 +474,23 @@ private:
     /**
      * Class storing data related to the route segment starting at ``start``,
      * and ending at ``end`` (inclusive). The segment must consist of a single
-     * trip, possibly including its ending depot.
+     * trip, possibly including its ending depot. A reload depot opens the trip
+     * after it, so a segment ending at one only arrives there: the Proposal
+     * fold adds the depot's service and window to what follows.
      */
     class SegmentBetween
     {
         Route const &route_;
         size_t const start;
         size_t const end;
+
+        template <bool WithBreaks>
+        inline DurationSegment foldDuration(size_t profile,
+                                            size_t vehicleType) const;
+
+        template <bool WithBreaks>
+        [[gnu::noinline]] DurationSegment
+        durationIntoReload(size_t profile, size_t vehicleType) const;
 
     public:
         [[gnu::always_inline]] inline Route const *route() const;
@@ -1862,6 +1872,37 @@ template <bool WithBreaks>
 DurationSegment Route::SegmentBetween::duration(size_t profile,
                                                 size_t vehicleType) const
 {
+    if (endsAtReloadDepot())
+        return durationIntoReload<WithBreaks>(profile, vehicleType);
+
+    return foldDuration<WithBreaks>(profile, vehicleType);
+}
+
+template <bool WithBreaks>
+DurationSegment
+Route::SegmentBetween::durationIntoReload(size_t profile,
+                                          size_t vehicleType) const
+{
+    if (start == end)
+        return {};
+
+    SegmentBetween const upToDepot(route_, start, end - 1);
+    auto const ds
+        = upToDepot.template foldDuration<WithBreaks>(profile, vehicleType);
+
+    if (!upToDepot.template hasLocation<WithBreaks>())
+        return ds;
+
+    auto const &mat = route_.data.durationMatrix(profile);
+    auto const into
+        = mat(upToDepot.template last<WithBreaks>(), route_.visits[end]);
+    return DurationSegment::merge(into, ds, {});
+}
+
+template <bool WithBreaks>
+DurationSegment Route::SegmentBetween::foldDuration(size_t profile,
+                                                    size_t vehicleType) const
+{
     auto const &mat = route_.data.durationMatrix(profile);
 
     if (WithBreaks && route_.hasBreaks_)
@@ -2700,19 +2741,13 @@ std::pair<Cost, Duration> Route::Proposal<Segments...>::foldDuration() const
             if (other.endsAtReloadDepot())
             {
                 // Travel to the reload depot and finalise there, so a release
-                // time on ds holds the vehicle at the depot. A segment from a
-                // route already includes the depot's service duration; a bare
-                // reload depot (route() == nullptr) does not, so add it here.
-                Duration service = 0;
-                if (other.route() == nullptr)
-                {
-                    ProblemData::Depot const &depot
-                        = data.location(other.template last<WithBreaks>());
-                    service = depot.serviceDuration;
-                }
-                DurationSegment const depotDS(
-                    service, 0, 0, std::numeric_limits<Duration>::max(), 0);
-                ds = DurationSegment::merge(edgeDur, depotDS, ds)
+                // time on ds holds the vehicle at the depot before its service
+                // starts. No segment ending at a reload depot holds the
+                // depot's service or window: they open the trip after it.
+                ProblemData::Depot const &depot
+                    = data.location(other.template last<WithBreaks>());
+                ds = DurationSegment::merge(
+                         edgeDur, DurationSegment::reload(depot), ds)
                          .finaliseFront();
                 edgeDur = 0;  // we are already there!
             }
