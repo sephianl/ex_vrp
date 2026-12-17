@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **`Model.validate/1` returns an error instead of raising on four more malformed shapes:** a
+  client `group` that is not an integer or `nil` on a shipped client (`Enum.at/3` raised), a
+  shipment `amount` that is not a list, a vehicle `capacity` that is not a list next to a
+  shipment (`length/1` raised), and a same-vehicle group whose `clients` is not a list. The
+  agreement property test's random models now generate all four, and two new sweeps go through
+  their shapes. Zelo's `ModelBuilder` never builds them.
+
 ## 0.26.0
 
 ### Changed

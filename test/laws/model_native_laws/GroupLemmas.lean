@@ -92,18 +92,31 @@ theorem same_vehicle_group_ok {n : Nat} {group before value : Term} {index first
       obtain ⟨clients', field', checked⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 checked
       have same : clients = clients' := by simpa [found] using field'
       subst same
-      simp only [pure_bind] at checked
-      obtain ⟨all, all_ok, checked⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 checked
+      obtain ⟨listed, listed_ok, checked⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 checked
+      obtain ⟨faulty, faulty_ok, checked⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 checked
       split at checked
       · obtain ⟨_, stringified, _⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 checked
         simp [Elixir.String.Chars.«to_string/1», Lynx.Except.cutoff] at stringified
-      · obtain ⟨counted_clients, field'', checked⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 checked
-        have same : clients = counted_clients := by simpa [found] using field''
-        subst same
-        obtain ⟨_, counted, _⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 checked
-        obtain ⟨_, proper⟩ := length_ok _ _ counted
-        have each := all_true all_ok (by simp) proper
-        exact ⟨clients, found, nonempty, within_of_indices clients each⟩
+      · split at faulty_ok
+        · obtain ⟨clients'', field'', faulty_ok⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 faulty_ok
+          have same : clients = clients'' := by simpa [found] using field''
+          subst same
+          simp only [pure_bind] at faulty_ok
+          obtain ⟨all, all_ok, negated⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 faulty_ok
+          have accepted : all = .atom "true" := by
+            cases all <;> simp [Erlang.erlang.«not/1»] at negated
+            rename_i name
+            by_cases yes : name = "true"
+            · exact congrArg Term.atom yes
+            · by_cases no : name = "false" <;> simp_all [Erlang.erlang.«not/1»]
+          subst accepted
+          have proper : Erlang.erlang.«is_list/1» clients = .ok Term.true := by
+            rw [listed_ok]
+            simp
+          have each := all_true all_ok (by simp) proper
+          exact ⟨clients, found, nonempty, within_of_indices clients each⟩
+        · simp at faulty_ok
+        · simp at faulty_ok
       · simp at checked
     · simp at checked
   · rename_i other

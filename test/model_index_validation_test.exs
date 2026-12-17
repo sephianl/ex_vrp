@@ -119,6 +119,34 @@ defmodule ExVrp.ModelIndexValidationTest do
     assert_error(model, "Same-vehicle group 0 has invalid client index")
   end
 
+  test "same-vehicle group members that are not a list", %{model: model} do
+    for clients <- [%{}, 5, {1, 2}] do
+      model = %{model | same_vehicle_groups: [%SameVehicleGroup{clients: clients}]}
+      assert_error(model, "Same-vehicle group 0 has invalid client index")
+    end
+  end
+
+  describe "a shipment" do
+    setup %{model: model} do
+      %{model: %{model | shipments: [%ExVrp.Shipment{pickup: 1, delivery: 2, amount: [1]}]}}
+    end
+
+    test "with an amount that is not a list", %{model: model} do
+      [shipment] = model.shipments
+      assert_error(%{model | shipments: [%{shipment | amount: 1}]}, "Shipment 0 amount 1 must be a list")
+    end
+
+    test "next to a vehicle capacity that is not a list", %{model: model, vehicle_type: vt} do
+      assert_error(%{model | vehicle_types: [%{vt | capacity: 10}]}, "Negative vehicle capacity")
+    end
+
+    test "with a client naming a group that is not an index", %{model: model, clients: [first, second]} do
+      for group <- [1.5, :soon, "0"] do
+        assert_error(%{model | clients: [first, %{second | group: group}]}, "name a group that does not list them")
+      end
+    end
+  end
+
   test "list fields given as maps are errors, not crashes", %{model: model} do
     for field <-
           [:vehicle_locks, :shipments, :same_vehicle_groups, :client_groups, :profiles] ++
