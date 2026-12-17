@@ -1443,7 +1443,7 @@ defmodule ExVrp.Model do
         group.clients == [] ->
           ["Same-vehicle group #{idx} is empty" | acc]
 
-        not Enum.all?(group.clients, &index?(&1, num_depots, num_depots + num_clients)) ->
+        not is_list(group.clients) or not Enum.all?(group.clients, &index?(&1, num_depots, num_depots + num_clients)) ->
           ["Same-vehicle group #{idx} has invalid client index" | acc]
 
         length(group.clients) != length(Enum.uniq(group.clients)) ->

@@ -99,10 +99,11 @@ defmodule ExVrp.Shipment do
 
   defp reuse_message(reused, idx), do: ["Shipment #{idx} shares clients #{inspect(reused)} with another shipment"]
 
-  defp amount_errors(_amount, _idx, []), do: []
+  defp amount_errors(amount, idx, _vehicle_types) when not is_list(amount),
+    do: ["Shipment #{idx} amount #{inspect(amount)} must be a list"]
 
-  defp amount_errors(amount, idx, [vehicle_type | _other_types]) do
-    dims = length(vehicle_type.capacity)
+  defp amount_errors(amount, idx, [%{capacity: capacity} | _other_types]) when is_list(capacity) do
+    dims = length(capacity)
 
     cond do
       length(amount) != dims -> ["Shipment #{idx} amount #{inspect(amount)} does not have #{dims} dimensions"]
@@ -110,6 +111,8 @@ defmodule ExVrp.Shipment do
       true -> []
     end
   end
+
+  defp amount_errors(_amount, _idx, _no_listed_capacity), do: []
 
   defp required_errors(%Client{required: false}, %Client{required: true}, idx),
     do: ["Shipment #{idx} has a required delivery but an optional pickup"]
@@ -120,9 +123,10 @@ defmodule ExVrp.Shipment do
 
   defp client_kind_error(%Client{is_break: true}, idx, _groups), do: ["Shipment #{idx} contains a break client"]
 
-  defp client_kind_error(%Client{group: nil}, _idx, _groups), do: []
+  defp client_kind_error(%Client{group: group}, idx, groups) when is_integer(group),
+    do: group_error(Enum.at(groups, group), idx)
 
-  defp client_kind_error(%Client{group: group}, idx, groups), do: group_error(Enum.at(groups, group), idx)
+  defp client_kind_error(_ungrouped_or_unlisted_client, _idx, _groups), do: []
 
   defp group_error(%ClientGroup{mutually_exclusive: true}, idx),
     do: ["Shipment #{idx} contains a client in a mutually exclusive group"]
