@@ -482,6 +482,12 @@ private:
         size_t const start;
         size_t const end;
 
+        // penalty()'s slow path, summed node by node. Kept out of line, so
+        // the prefix-sum fast path that nearly every call takes needs few
+        // registers, and so a short prologue.
+        [[gnu::noinline]] Cost recomputePenalty(size_t profile,
+                                                size_t vehicleType) const;
+
     public:
         [[gnu::always_inline]] inline Route const *route() const;
 
@@ -1842,19 +1848,7 @@ Cost Route::SegmentBetween::penalty(size_t profile, size_t vehicleType) const
           && !route_.data.samePenalties(profile, route_.profile());
 
     if (penaltiesChange || lockChanges)
-    {
-        auto const &pen = route_.data.penalties(profile);
-        Cost penalty = 0;
-
-        for (size_t step = start; step <= end; ++step)
-        {
-            auto const location = route_.visits[step];
-            penalty += pen[location]
-                       + route_.data.lockPenalty(vehicleType, location);
-        }
-
-        return penalty;
-    }
+        return recomputePenalty(profile, vehicleType);
 
     assert(start < route_.cumPenalty.size());
     assert(end + 1 < route_.cumPenalty.size());

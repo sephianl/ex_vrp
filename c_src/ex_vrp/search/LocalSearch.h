@@ -10,7 +10,6 @@
 #include "Route.h"
 #include "SearchSpace.h"
 #include "Solution.h"  // ex_vrp::search::Solution
-#include "SwapTails.h"
 
 #include <chrono>
 #include <functional>
@@ -62,104 +61,6 @@ class LocalSearch
         return inSameVehicleGroup_[U->client()]
                && wouldViolateSameVehicle(U, target);
     }
-
-    // Moves a whole route to an empty route of another vehicle type, for the
-    // re-type moves below. Its own instance, so its statistics stay apart
-    // from the node operator's.
-    SwapTails retypeOp_;
-
-    // For each vehicle type, the other vehicle types it shares an exclusive
-    // group with, ascending. Empty without exclusive groups.
-    std::vector<std::vector<size_t>> exclusiveNeighbours_;
-
-    // Scratch for the routes holding a vehicle type's exclusive groups.
-    std::vector<Route *> holders_;
-
-    // Hands U's whole load to a vehicle type it shares an exclusive group
-    // with: alone, when that type's groups are free once U is empty, or
-    // together with the one route V that holds them, whose load then moves to
-    // a third type in turn. With a vehicle type per driver and vehicle pair,
-    // the first changes the driver of a load to an idle one, the second swaps
-    // the drivers of two loads. No node move can do the second, since each
-    // half alone uses a driver the other still holds.
-    bool applyRetypeMoves(Route *U,
-                          int lastTested,
-                          CostEvaluator const &costEvaluator);
-
-    // Whether U's clients may all go to the vehicle type of route to: U has a
-    // single trip, to's profile reaches them, and no same-vehicle group is
-    // split.
-    bool mayRetype(Route const *U, Route const *to) const;
-
-    // Exact change in cost when U's whole load moves to the empty route to.
-    Cost
-    retypeCost(Route *U, Route *to, CostEvaluator const &costEvaluator) const;
-
-    // Whether two vehicle types share an exclusive group.
-    bool shareExclusiveGroup(size_t type, size_t other) const;
-
-    // An empty vehicle type that one route holds, and a chain of routes that
-    // frees it: the holder moves to another type, which is free or held by
-    // one route that moves on in turn, up to MAX_CHAIN links. This is an
-    // augmenting path: with drivers and vehicles, a free vehicle whose drivers
-    // are all busy opens once one of them moves to another vehicle, whose
-    // driver moves on, until a free driver is reached.
-    struct Augment
-    {
-        size_t type = 0;  // the empty type that cannot open
-        // Each route on the chain and the type it moves to, from the holder
-        // of type outward.
-        std::vector<std::pair<Route *, size_t>> links;
-    };
-
-    static constexpr size_t MAX_CHAIN = 4;
-
-    // Per vehicle type, whether its first empty route may open, and the
-    // augments, as of the occupancy when they were worked out: which routes
-    // are empty. They are refreshed when a route opens or closes, and as a
-    // route's clients may have changed since, a chain is checked against the
-    // solution itself before it applies.
-    std::vector<char> openable_;
-    std::vector<Augment> augments_;
-    std::vector<char> wasEmpty_;  // per route, as update() last saw it
-    size_t occupancy_ = 0;        // bumped when a route opens or closes
-    size_t exclusiveStamp_ = std::numeric_limits<size_t>::max();
-
-    // Scratch for the chain search: a route that must move, the step whose
-    // route's new type it holds, and that type.
-    struct ChainStep
-    {
-        Route *route = nullptr;
-        size_t parent = 0;
-        size_t heldType = 0;
-    };
-
-    std::vector<ChainStep> chainSteps_;
-    std::vector<Route *> chainHolders_;
-
-    void refreshExclusive();
-
-    // Marks the exclusive cache stale after routes changed outside update().
-    void resetExclusive();
-
-    // Searches the shortest chain that frees type, whose one holder is
-    // holder, and adds it to augments_ if there is one.
-    void addAugment(size_t type, Route *holder);
-
-    // Whether augment can still be applied, and with it every group of its
-    // type and links is free once its routes have moved; freed, if given,
-    // is a route that empties as well.
-    bool augmentHolds(Augment const &augment, Route const *freed);
-
-    // Moves U, routed or not, into an empty route that cannot open, while the
-    // chain of routes holding it moves to other types: no single move of any
-    // link improves, as the first is barred and the others only free a
-    // driver or vehicle.
-    void applyAugmentMoves(Route::Node *U, CostEvaluator const &costEvaluator);
-
-    // Routes beyond one per exclusive group, for asserting that no move adds
-    // one.
-    size_t numExclusiveViolations() const;
 
     size_t numUpdates_ = 0;         // modification counter
     bool searchCompleted_ = false;  // No further improving move found?

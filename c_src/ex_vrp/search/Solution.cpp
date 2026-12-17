@@ -23,68 +23,13 @@ Solution::Solution(ProblemData const &data) : data_(data)
     }
 
     routes.reserve(data.numVehicles());
-    typeOffset_.reserve(data.numVehicleTypes());
     size_t rIdx = 0;
     for (size_t vehType = 0; vehType != data.numVehicleTypes(); ++vehType)
     {
-        typeOffset_.push_back(rIdx);
         auto const numAvailable = data.vehicleType(vehType).numAvailable;
         for (size_t vehicle = 0; vehicle != numAvailable; ++vehicle)
             routes.emplace_back(data, rIdx++, vehType);
     }
-}
-
-bool Solution::isHeld(size_t group, Route const *except) const
-{
-    for (auto const vehType : data_.exclusiveGroups()[group])
-    {
-        auto const begin = typeOffset_[vehType];
-        auto const end = begin + data_.vehicleType(vehType).numAvailable;
-        for (auto idx = begin; idx != end; ++idx)
-            if (!routes[idx].empty() && &routes[idx] != except)
-                return true;
-    }
-
-    return false;
-}
-
-bool Solution::mayOpenExclusive(Route const *route, Route const *freed) const
-{
-    for (auto const group : data_.exclusiveGroupsOf(route->vehicleType()))
-        if (isHeld(group, freed))
-            return false;
-
-    return true;
-}
-
-void Solution::holders(size_t vehType,
-                       Route const *except,
-                       std::vector<Route *> &out)
-{
-    out.clear();
-    for (auto const group : data_.exclusiveGroupsOf(vehType))
-        for (auto const member : data_.exclusiveGroups()[group])
-        {
-            auto const begin = typeOffset_[member];
-            auto const end = begin + data_.vehicleType(member).numAvailable;
-            for (auto idx = begin; idx != end; ++idx)
-            {
-                auto *route = &routes[idx];
-                if (!route->empty() && route != except
-                    && std::find(out.begin(), out.end(), route) == out.end())
-                    out.push_back(route);
-            }
-        }
-}
-
-ex_vrp::search::Route *Solution::emptyRoute(size_t vehType)
-{
-    auto const begin = routes.begin() + typeOffset_[vehType];
-    auto const end = begin + data_.vehicleType(vehType).numAvailable;
-    auto const empty = std::find_if(
-        begin, end, [](Route const &route) { return route.empty(); });
-
-    return empty == end ? nullptr : &*empty;
 }
 
 void Solution::load(ex_vrp::Solution const &solution)
@@ -231,9 +176,6 @@ bool Solution::insert(Route::Node *U,
 
     auto isCompatibleRoute = [&](Route const *route) -> bool
     {
-        if (!mayOpen(route))
-            return false;
-
         if (!requiredRoute)
             return true;
 
@@ -708,7 +650,7 @@ bool Solution::insertShipment(Route::Node *pickup,
     auto const tryAfter = [&](Route::Node *V)
     {
         auto *route = V->route();
-        if (!mayOpen(route) || !mayJoinStrictly(pickup->client(), route)
+        if (!mayJoinStrictly(pickup->client(), route)
             || !mayJoinStrictly(delivery->client(), route))
             return;
 
@@ -753,7 +695,7 @@ bool Solution::insertShipment(Route::Node *pickup,
 
     if (!bestV && required)
         for (auto &route : routes)
-            if (mayOpen(&route) && mayJoinStrictly(pickup->client(), &route)
+            if (mayJoinStrictly(pickup->client(), &route)
                 && mayJoinStrictly(delivery->client(), &route))
             {
                 bestV = bestW = route[0];

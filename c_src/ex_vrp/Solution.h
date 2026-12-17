@@ -64,8 +64,6 @@ class Solution
     Duration timeWarp_ = 0;          // Total time warp over all routes
     bool isGroupFeas_ = true;        // Is feasible w.r.t. client groups?
     size_t numSVGViolations_ = 0;    // Number of same-vehicle group violations
-    size_t numExclusiveViolations_ = 0;  // Routes beyond one per exclusive
-                                         // vehicle group
 
     Routes routes_;
     Neighbours neighbours_;  // client [pred, succ] pairs, null if unassigned
@@ -150,12 +148,6 @@ public:
      * Number of same-vehicle group violations (members on different routes).
      */
     [[nodiscard]] size_t numSameVehicleViolations() const;
-
-    /**
-     * Number of routes beyond the one each exclusive vehicle group allows,
-     * summed over the groups. Zero when every group is used at most once.
-     */
-    [[nodiscard]] size_t numExclusiveViolations() const;
 
     /**
      * Returns whether this solution is complete, which it is when it has all

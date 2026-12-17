@@ -299,16 +299,6 @@ defmodule ExVrp.Solution do
   end
 
   @doc """
-  How many routes this solution uses beyond the one each exclusive vehicle group allows (see
-  `ExVrp.Model.set_exclusive_vehicle_groups/2`), summed over the groups. The search never adds one,
-  so a violation comes only from a solution handed to it, and makes the solution infeasible.
-  """
-  @spec num_exclusive_violations(t()) :: non_neg_integer()
-  def num_exclusive_violations(%__MODULE__{solution_ref: solution_ref}) do
-    Native.solution_num_exclusive_violations(solution_ref)
-  end
-
-  @doc """
   Returns a list of unassigned client indices.
   """
   @spec unassigned(t()) :: [non_neg_integer()]

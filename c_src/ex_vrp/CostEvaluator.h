@@ -42,12 +42,6 @@ concept SVGCostEvaluatable = CostEvaluatable<T> && requires(T arg) {
     { arg.numSameVehicleViolations() } -> std::same_as<size_t>;
 };
 
-// Exclusive vehicle group violations, likewise, when the type exposes them.
-template <typename T>
-concept ExclusiveCostEvaluatable = CostEvaluatable<T> && requires(T arg) {
-    { arg.numExclusiveViolations() } -> std::same_as<size_t>;
-};
-
 // The following methods must be available before a type's delta cost can be
 // evaluated by the CostEvaluator.
 template <typename T>
@@ -399,12 +393,6 @@ Cost CostEvaluator::penalisedCost(T const &arg) const
     // violation to give the solver a strong gradient toward SVG feasibility.
     if constexpr (SVGCostEvaluatable<T>)
         total += Cost(arg.numSameVehicleViolations() * 500'000);
-
-    // The search never shares an exclusive group, so a violation can only
-    // come in with a solution handed to it, such as a warm start. Priced as a
-    // same-vehicle split, so such a solution is left as soon as it can be.
-    if constexpr (ExclusiveCostEvaluatable<T>)
-        total += Cost(arg.numExclusiveViolations() * 500'000);
 
     return total;
 }

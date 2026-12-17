@@ -33,7 +33,6 @@ defmodule ExVrp.Native do
     solution_is_feasible: 1,
     solution_is_group_feasible: 1,
     solution_num_same_vehicle_violations: 1,
-    solution_num_exclusive_violations: 1,
     solution_is_complete: 1,
     solution_num_routes: 1,
     solution_num_clients: 1,
@@ -344,9 +343,6 @@ defmodule ExVrp.Native do
 
   @spec solution_num_same_vehicle_violations(reference()) :: non_neg_integer()
   def solution_num_same_vehicle_violations(_solution_ref), do: :erlang.nif_error(:nif_not_loaded)
-
-  @spec solution_num_exclusive_violations(reference()) :: non_neg_integer()
-  def solution_num_exclusive_violations(_solution_ref), do: :erlang.nif_error(:nif_not_loaded)
 
   @spec solution_is_complete(reference()) :: boolean()
   def solution_is_complete(_solution_ref), do: :erlang.nif_error(:nif_not_loaded)

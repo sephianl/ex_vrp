@@ -80,19 +80,13 @@ bool Solution::isFeasible() const
         && !hasTimeWarp()
         && !hasExcessDistance()
         && isComplete()
-        && isGroupFeasible()
-        && numExclusiveViolations_ == 0;
+        && isGroupFeasible();
     // clang-format on
 }
 
 bool Solution::isGroupFeasible() const { return isGroupFeas_; }
 
 size_t Solution::numSameVehicleViolations() const { return numSVGViolations_; }
-
-size_t Solution::numExclusiveViolations() const
-{
-    return numExclusiveViolations_;
-}
 
 bool Solution::isComplete() const { return numMissingClients_ == 0; }
 
@@ -250,43 +244,7 @@ Solution::Solution(ProblemData const &data, RandomNumberGenerator &rng)
         // consistent convergence.
         rng.shuffle(vehTypes.begin(), vehTypes.end());
 
-    if (data.hasExclusiveGroups())
-    {
-        // Keep, in shuffled order, only vehicles whose exclusive groups are
-        // still free, and fold the routes that are left without a vehicle
-        // into the kept ones. Whole routes are appended, so a delivery stays
-        // after its pickup.
-        std::vector<bool> taken(data.exclusiveGroups().size(), false);
-        auto const isFree = [&](size_t vehType)
-        {
-            auto const &groups = data.exclusiveGroupsOf(vehType);
-            return std::none_of(groups.begin(),
-                                groups.end(),
-                                [&](size_t group) { return taken[group]; });
-        };
-
-        std::vector<size_t> usable;
-        for (auto const vehType : vehTypes)
-            if (isFree(vehType))
-            {
-                usable.push_back(vehType);
-                for (auto const group : data.exclusiveGroupsOf(vehType))
-                    taken[group] = true;
-            }
-
-        for (size_t idx = usable.size(); idx < routes.size(); ++idx)
-        {
-            auto &into = routes[idx % usable.size()];
-            into.insert(into.end(), routes[idx].begin(), routes[idx].end());
-        }
-
-        if (routes.size() > usable.size())
-            routes.resize(usable.size());
-
-        vehTypes = std::move(usable);
-    }
-
-    routes_.reserve(routes.size());
+    routes_.reserve(numRoutes);
     for (size_t idx = 0; idx != routes.size(); idx++)
         routes_.emplace_back(data, routes[idx], vehTypes[idx]);
 
@@ -421,15 +379,6 @@ Solution::Solution(ProblemData const &data, std::vector<Route> routes)
                 << vehType << '.';
             throw std::runtime_error(msg.str());
         }
-
-    for (auto const &group : data.exclusiveGroups())
-    {
-        size_t numUsed = 0;
-        for (auto const vehType : group)
-            numUsed += usedVehicles[vehType];
-
-        numExclusiveViolations_ += numUsed > 1 ? numUsed - 1 : 0;
-    }
 
     makeNeighbours();
     evaluate(data);

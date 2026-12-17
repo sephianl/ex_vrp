@@ -929,18 +929,6 @@ private:
     // when the model sets no locks.
     std::vector<std::optional<VehicleLock>> const locks_;
 
-    // Per-vehicle-type lock group; see lockGroup(). Empty when every vehicle
-    // type is its own group.
-    std::vector<size_t> const lockGroups_;
-
-    // Exclusive vehicle groups; see exclusiveGroups(). Each lists vehicle
-    // types of which at most one route may be used, and groups may overlap.
-    std::vector<std::vector<size_t>> const exclusiveGroups_;
-
-    // Per-vehicle-type indices into exclusiveGroups_: the groups that type is
-    // in. Empty when the model sets no exclusive groups.
-    std::vector<std::vector<size_t>> const typeExclusiveGroups_;
-
     // Per-profile reachability. A location whose bit is unset must never be
     // visited by a vehicle on that profile. This is the search-pruning half of
     // what the 1'000'000'000 distance sentinel used to do.
@@ -1156,8 +1144,7 @@ public:
 
     /**
      * Price charged for visiting ``location`` on ``vehicleType``: the lock's
-     * price when the location is locked to a vehicle type outside
-     * ``vehicleType``'s lock group, else zero.
+     * price when the location is locked to another vehicle type, else zero.
      */
     [[nodiscard]] inline Cost lockPenalty(size_t vehicleType,
                                           size_t location) const;
@@ -1166,32 +1153,6 @@ public:
      * Whether any location carries a vehicle lock.
      */
     [[nodiscard]] inline bool hasVehicleLocks() const;
-
-    /**
-     * The lock group of ``vehicleType``: vehicle types in one group serve
-     * each other's locked locations free. A type in no group is its own.
-     */
-    [[nodiscard]] inline size_t lockGroup(size_t vehicleType) const;
-
-    /**
-     * Exclusive vehicle groups: lists of vehicle types of which a solution
-     * uses at most one route in total. Groups may overlap, so a vehicle type
-     * that pairs a driver with a vehicle sits in its driver's group and in
-     * its vehicle's group, and then each driver and each vehicle is used once.
-     */
-    [[nodiscard]] std::vector<std::vector<size_t>> const &
-    exclusiveGroups() const;
-
-    /**
-     * Indices into exclusiveGroups() of the groups ``vehicleType`` is in.
-     */
-    [[nodiscard]] inline std::vector<size_t> const &
-    exclusiveGroupsOf(size_t vehicleType) const;
-
-    /**
-     * Whether the model sets any exclusive vehicle group.
-     */
-    [[nodiscard]] inline bool hasExclusiveGroups() const;
 
     /**
      * Whether the given location may be visited on the given profile.
@@ -1341,9 +1302,7 @@ public:
                 std::vector<DynamicBitset> allowed = {},
                 std::vector<std::optional<VehicleLock>> locks = {},
                 std::vector<Profile> profiles = {},
-                std::vector<Shipment> shipments = {},
-                std::vector<size_t> lockGroups = {},
-                std::vector<std::vector<size_t>> exclusiveGroups = {});
+                std::vector<Shipment> shipments = {});
 
     ProblemData() = delete;
     ProblemData(ProblemData const &) = delete;
@@ -1400,34 +1359,10 @@ Cost ProblemData::lockPenalty(size_t vehicleType, size_t location) const
 
     assert(location < locks_.size());
     auto const &lock = locks_[location];
-    return lock && lock->vehicleType != vehicleType
-                   && lockGroup(lock->vehicleType) != lockGroup(vehicleType)
-               ? lock->price
-               : 0;
+    return lock && lock->vehicleType != vehicleType ? lock->price : 0;
 }
 
 bool ProblemData::hasVehicleLocks() const { return !locks_.empty(); }
-
-size_t ProblemData::lockGroup(size_t vehicleType) const
-{
-    if (lockGroups_.empty())
-        return vehicleType;
-
-    assert(vehicleType < lockGroups_.size());
-    return lockGroups_[vehicleType];
-}
-
-std::vector<size_t> const &
-ProblemData::exclusiveGroupsOf(size_t vehicleType) const
-{
-    assert(vehicleType < typeExclusiveGroups_.size());
-    return typeExclusiveGroups_[vehicleType];
-}
-
-bool ProblemData::hasExclusiveGroups() const
-{
-    return !exclusiveGroups_.empty();
-}
 
 bool ProblemData::isAllowed(size_t profile, size_t location) const
 {
