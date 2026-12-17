@@ -568,7 +568,8 @@ private:
     Duration overtime_ = 0;
     Cost durationCost_;
     Duration timeWarp_;
-    Duration driveExcess_ = 0;  // Travel past max_drive, folded into timeWarp_
+    Duration durationExcess_ = 0;    // Past max_duration, folded into timeWarp_
+    Duration driveExcess_ = 0;       // Travel past max_drive, likewise
     Duration totalClockExcess_ = 0;  // Drive + work clock overrun, likewise
     size_t virtualBreaks_ = 0;       // missing breaks priced in duration_
     Duration totalDutyExcess_ = 0;   // Duty and duty drive overrun, likewise
@@ -739,6 +740,7 @@ private:
     {
         Duration duration;
         Duration timeWarp;
+        Duration durationExcess;
         Duration endTime;
     };
 
@@ -747,6 +749,9 @@ private:
     // depot: it lengthens the route (max duration, shift, overtime) and is
     // late past `latestEnd`. It pushes no client, so it cannot see waiting it
     // might fill or windows it might break; BreakRepair's real breaks can.
+    // The net duration past `maxDuration` is time warp too, but a penalty
+    // only: the vehicle still ends when it arrives, so the end time leaves
+    // it out.
     // Shared by update() and Proposal::duration(), so deltas stay exact.
     // Every evaluation of a model without a break rule passes no extra, so
     // that case stays small enough to inline and the rest is out of line.
@@ -760,8 +765,12 @@ private:
             return summariseWithBreaks(ds, maxDuration, extra, latestEnd);
 
         auto const duration = ds.duration();
+        auto const timelineWarp = ds.timeWarp();
         auto const timeWarp = ds.timeWarp(maxDuration);
-        return {duration, timeWarp, ds.startEarly() + duration - timeWarp};
+        return {duration,
+                timeWarp,
+                timeWarp - timelineWarp,
+                ds.startEarly() + duration - timelineWarp};
     }
 
     [[nodiscard]] static DurationSummary
@@ -1160,7 +1169,8 @@ public:
      * @return The part of timeWarp() that is an actual shift along the
      *         timeline, for deriving clock times. Excludes penalty-only
      *         terms folded into timeWarp() that do not move when the route
-     *         starts or ends (today, drive excess past maxDrive()).
+     *         starts or ends (today, net duration past maxDuration() and
+     *         drive excess past maxDrive()).
      */
     [[nodiscard]] inline Duration timelineTimeWarp() const;
 
@@ -2295,7 +2305,7 @@ Duration Route::timeWarp() const
 Duration Route::timelineTimeWarp() const
 {
     assert(!dirty);
-    return timeWarp_ - driveExcess_;
+    return timeWarp_ - durationExcess_ - driveExcess_;
 }
 
 size_t Route::virtualBreaks() const
@@ -2738,15 +2748,16 @@ std::pair<Cost, Duration> Route::Proposal<Segments...>::foldDuration() const
 
         merge(merge, std::forward<decltype(args)>(args)...);
 
-        auto const [duration, timeWarp, endTime]
-            = summarise(ds, maxDuration, extra, latestEnd);
-        auto const overtime = vehType.overtime(endTime, duration);
-        auto const cost = unitDurationCost * static_cast<Cost>(duration)
+        auto const summary = summarise(ds, maxDuration, extra, latestEnd);
+        auto const overtime
+            = vehType.overtime(summary.endTime, summary.duration);
+        auto const cost = unitDurationCost * static_cast<Cost>(summary.duration)
                           + unitOvertimeCost * static_cast<Cost>(overtime)
                           + vehType.extendedDriveCost(ds.drive());
         // Drive excess is penalty-only, so it joins the time warp only after
         // endTime and overtime are derived above.
-        return std::make_pair(cost, timeWarp + ds.driveExcess(maxDrive));
+        return std::make_pair(cost,
+                              summary.timeWarp + ds.driveExcess(maxDrive));
     };
 
     return std::apply(fn, detail::reverse(segments_));
