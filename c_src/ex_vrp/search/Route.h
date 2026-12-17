@@ -1831,7 +1831,7 @@ Cost Route::SegmentBetween::penalty(size_t profile, size_t vehicleType) const
     // type leaves its lock group, so an instance without locks, or a move
     // within a lock group, keeps the prefix-sum fast path across types.
     auto const lockChanges
-        = route_.data.hasVehicleLocks()
+        = route_.data.hasVehicleLocks() && vehicleType != route_.vehicleType()
           && route_.data.lockGroup(vehicleType)
                  != route_.data.lockGroup(route_.vehicleType());
 

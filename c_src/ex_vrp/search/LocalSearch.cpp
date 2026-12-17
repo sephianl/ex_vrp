@@ -1016,8 +1016,11 @@ bool LocalSearch::applyNodeOps(Route::Node *U,
     // group of that type must be free. U is routed, so only V's route can be
     // empty. When U is its route's only client, every move that fills V's
     // route takes U along and so frees U's route: it may then hand its groups
-    // over, which is how a load changes driver or vehicle by relocation.
-    if (!solution_.mayOpen(rV, rU->numClients() == 1 ? rU : nullptr))
+    // over, which is how a load changes driver or vehicle by relocation. This
+    // runs for every neighbour pair, so without exclusive groups it is one
+    // test.
+    if (data.hasExclusiveGroups()
+        && !solution_.mayOpen(rV, rU->numClients() == 1 ? rU : nullptr))
         return false;
 
     // Skip if moving U to V's route (or vice versa) would violate same-vehicle
@@ -1315,7 +1318,7 @@ void LocalSearch::applyEmptyRouteMoves(Route::Node *U,
     if (exclusive)
         refreshExclusive();
 
-    auto const single = U->route()->numClients() == 1;
+    auto const single = exclusive && U->route()->numClients() == 1;
     for (auto const &[vehType, offset] : searchSpace_.vehTypeOrder())
     {
         if (exclusive && !single && !openable_[vehType])

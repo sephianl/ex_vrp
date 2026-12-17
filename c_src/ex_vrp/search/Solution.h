@@ -71,7 +71,7 @@ public:
     [[nodiscard, gnu::always_inline]] inline bool
     mayOpen(Route const *route, Route const *freed = nullptr) const
     {
-        return !route->empty() || !data_.hasExclusiveGroups()
+        return !data_.hasExclusiveGroups() || !route->empty()
                || mayOpenExclusive(route, freed);
     }
 

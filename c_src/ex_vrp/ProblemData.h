@@ -1400,7 +1400,8 @@ Cost ProblemData::lockPenalty(size_t vehicleType, size_t location) const
 
     assert(location < locks_.size());
     auto const &lock = locks_[location];
-    return lock && lockGroup(lock->vehicleType) != lockGroup(vehicleType)
+    return lock && lock->vehicleType != vehicleType
+                   && lockGroup(lock->vehicleType) != lockGroup(vehicleType)
                ? lock->price
                : 0;
 }
