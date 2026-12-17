@@ -640,6 +640,7 @@ defmodule ExVrp.Solver do
       rank_of(Native.solution_is_complete(solution)),
       rank_of(Native.solution_is_group_feasible(solution)),
       Native.solution_num_same_vehicle_violations(solution),
+      Native.solution_num_exclusive_violations(solution),
       sum_over_routes(solution, &route_excess_load/2),
       sum_over_routes(solution, &Native.solution_route_time_warp/2),
       sum_over_routes(solution, &Native.solution_route_excess_distance/2)
