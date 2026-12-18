@@ -166,6 +166,34 @@ defmodule ExVrp.RouteEvaluationDifferentialTest do
     end
   end
 
+  describe "a search route back at 300 that lacks a 45 break, due back by 300 on a max_duration of 100" do
+    setup do
+      {:ok, problem_data} =
+        Model.new()
+        |> Model.add_depot([])
+        |> Model.add_client(delivery: [0])
+        |> Model.add_vehicle_type(
+          num_available: 1,
+          capacity: [0],
+          time_windows: [{0, 300}],
+          max_duration: 100,
+          max_drive_between_breaks: 270,
+          break_duration: 45
+        )
+        |> Model.set_distance_matrices([[[0, 300], [0, 0]]])
+        |> Model.set_duration_matrices([[[0, 300], [0, 0]]])
+        |> Model.to_problem_data()
+
+      %{route: Native.make_search_route_nif(problem_data, [1], 0, 0)}
+    end
+
+    test "is 45 late for the break, and 200 over its cap once that is warped back", %{route: route} do
+      assert Native.search_route_virtual_breaks_nif(route) == 1
+      assert Native.search_route_timeline_time_warp_nif(route) == 45
+      assert Native.search_route_time_warp_nif(route) == 45 + 200
+    end
+  end
+
   test "every combination of boundary values evaluates as the oracle walks it" do
     failures =
       (time_boundaries() ++ load_boundaries() ++ distance_boundaries())

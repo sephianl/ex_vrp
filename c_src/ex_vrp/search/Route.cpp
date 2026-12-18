@@ -727,7 +727,9 @@ Route::DurationSummary Route::summariseWithBreaks(DurationSegment ds,
 
     auto const duration = ds.duration();
     auto const timelineWarp = ds.timeWarp() + late;
-    auto const durationExcess = ds.timeWarp(maxDuration) - ds.timeWarp();
+    auto const netDuration = duration - timelineWarp;
+    auto const durationExcess
+        = netDuration > maxDuration ? netDuration - maxDuration : 0;
     return {duration,
             timelineWarp + durationExcess,
             durationExcess,
