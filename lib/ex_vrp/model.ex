@@ -1470,8 +1470,15 @@ defmodule ExVrp.Model do
 
   @doc """
   The model as `to_problem_data/1` hands it to the solver: its same-vehicle groups merged
-  through their required clients (`ExVrp.SameVehicleGroup.merge_through/2`), then the pool of
-  break and rest clients appended (`ExVrp.Breaks.append_pool/1`).
+  through their required clients (`ExVrp.SameVehicleGroup.merge_through/2`), each vehicle
+  type's `num_available` capped at the number of clients, then the pool of break and rest
+  clients appended (`ExVrp.Breaks.append_pool/1`).
+
+  The cap loses no solution: a route that is used visits at least one client, an unused one
+  costs nothing and is never reported, and nothing requires a vehicle to be used. It keeps the
+  solver's work, which grows with the number of vehicles, and the break pool, sized per vehicle,
+  bounded by the clients. A constraint that rewarded or required using a vehicle would make it
+  lossy. `num_vehicles/1` still counts the vehicles the model asks for.
 
   The solver trusts every index in it, so only pass a model `validate/1` accepts.
   """
@@ -1479,7 +1486,13 @@ defmodule ExVrp.Model do
   def to_native_model(%__MODULE__{} = model) do
     model
     |> with_groups_merged_through_required_clients()
+    |> with_vehicle_counts_capped_at_num_clients()
     |> Breaks.append_pool()
+  end
+
+  defp with_vehicle_counts_capped_at_num_clients(%__MODULE__{vehicle_types: types} = model) do
+    cap = max(num_clients(model), 1)
+    %{model | vehicle_types: Enum.map(types, &%{&1 | num_available: min(&1.num_available, cap)})}
   end
 
   defp with_groups_merged_through_required_clients(%__MODULE__{same_vehicle_groups: groups} = model),

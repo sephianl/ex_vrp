@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A huge `num_available` no longer keeps a solve from returning.** The solver keeps a route
+  per vehicle, and its pool of break and rest stops is sized per vehicle too, so a million
+  vehicles took seconds per iteration and 2^44 never returned. `Model.to_problem_data/1` now caps
+  each vehicle type's `num_available` at the number of clients, which loses no solution: a route
+  in use visits a client, an unused one costs nothing, and nothing requires a vehicle to be used.
+  `Model.num_vehicles/1` still counts what the model asks for.
+
 ## 0.27.0
 
 ### Added
