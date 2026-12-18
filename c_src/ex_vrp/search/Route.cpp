@@ -733,8 +733,7 @@ Route::DurationSummary Route::summariseWithBreaks(DurationSegment ds,
 {
     assert(extra > 0);
 
-    auto const baseEnd
-        = ds.startEarly() + ds.duration() - ds.timeWarp(maxDuration);
+    auto const baseEnd = ds.startEarly() + ds.duration() - ds.timeWarp();
 
     DurationSegment const breaks(
         extra, 0, 0, std::numeric_limits<Duration>::max(), 0);
@@ -743,8 +742,14 @@ Route::DurationSummary Route::summariseWithBreaks(DurationSegment ds,
         = baseEnd + extra > latestEnd ? baseEnd + extra - latestEnd : 0;
 
     auto const duration = ds.duration();
-    auto const timeWarp = ds.timeWarp(maxDuration) + late;
-    return {duration, timeWarp, ds.startEarly() + duration - timeWarp};
+    auto const timelineWarp = ds.timeWarp() + late;
+    auto const netDuration = duration - timelineWarp;
+    auto const durationExcess
+        = netDuration > maxDuration ? netDuration - maxDuration : 0;
+    return {duration,
+            timelineWarp + durationExcess,
+            durationExcess,
+            ds.startEarly() + duration - timelineWarp};
 }
 
 void Route::update()
@@ -1037,6 +1042,7 @@ void Route::update()
 
     duration_ = summary.duration;
     timeWarp_ = summary.timeWarp;
+    durationExcess_ = summary.durationExcess;
     auto const driveExcess = durAfter[0].driveExcess(maxDrive());
 
     // Save DurationSegment-only values before forbidden window corrections.

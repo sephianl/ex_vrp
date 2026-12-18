@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A route over its `max_duration` reports when it really ends.** The net duration past the cap
+  counts as time warp, and it still does, but it was also subtracted from the end time, as if
+  the vehicle had come back earlier. A route back at 10 on a `max_duration` of 0 reported
+  `end_time` 0, and overtime from `overtime_start` was priced against that earlier end, in the
+  search as in the final route. Only time warp that shifts the timeline (arriving after a window
+  closes) now pulls the end time back. This changes only routes already infeasible on duration.
+  `test/route_evaluation_differential_test.exs` now generates exceeded caps too, and crosses caps
+  missed by one.
+
 ## 0.27.0
 
 ### Added
