@@ -226,6 +226,33 @@ locking to one vehicle means giving that vehicle its own vehicle type with `num_
 `location` is in matrix order, as for `set_penalties/2`. At most one lock per client; depots cannot
 be locked. `Solution.lock_cost/1` reports the lock share of `penalty_cost/1`.
 
+When several vehicle types should count as one for a lock, such as identical vehicles whose drivers
+work different shifts, group them:
+
+```elixir
+Model.set_vehicle_lock_groups(model, [[0, 1], [2, 3]])
+```
+
+A client locked to a type is then served free by every type in its group and pays only outside it.
+Groups are disjoint, non-empty lists of vehicle type indices; a type in no group is its own.
+
+To let the solver choose which driver takes which vehicle, give every allowed driver and vehicle pair
+its own vehicle type (`num_available: 1`), and say that each driver and each vehicle is used once:
+
+```elixir
+# one group per driver, listing its pair types, then one group per vehicle
+Model.set_exclusive_vehicle_groups(model, driver_groups ++ vehicle_groups)
+```
+
+Of the types in one exclusive group a solution uses at most one route; groups may overlap. The search
+never shares a group, and it changes a load's driver as a move of its own: to an idle driver on the
+same vehicle, or by swapping the drivers of two loads. Lock the vehicle, not the driver: pass the
+vehicle groups to `set_vehicle_lock_groups/2` too, and a load locked to a vehicle stays free on it
+whoever drives. A warm start that shares a group is infeasible
+(`Solution.num_exclusive_violations/1`), and the search moves off it. Each pair is a vehicle type,
+so prune the pairs you cannot use: drivers × vehicles types cost search time, mostly in probing empty
+routes, though a type whose driver or vehicle is taken is not probed.
+
 Do not hold a client on a vehicle with a same-vehicle group spanning the whole route. Since 0.13.0
 the search around such a plan rarely places new optional clients; locks replace that trick.
 

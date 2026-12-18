@@ -18,12 +18,6 @@ defmodule ExVrp.ModelValidationAgreementTest do
   vehicles take seconds per iteration and 2^44 never returns. Where to bound it is an open
   question, not something this test settles.
 
-  Four shapes are left out of the random models, because `validate/1` still raises on them
-  instead of returning an error: a client `group` that is not an integer or `nil`, a shipment
-  `amount` or a vehicle `capacity` (next to a shipment) that is not a list, and a same-vehicle
-  group whose `clients` is not a list. The checks that read them carry Lean proofs, so their fix
-  is its own change.
-
   Random integers come from `Test.Support.BoundaryGenerators.integer_with_bounds/1`, so the ends
   of each range come up a third of the time; the values no range covers (`:infinity`, wrong
   types) are listed. The sweeps run on every core.
@@ -50,6 +44,7 @@ defmodule ExVrp.ModelValidationAgreementTest do
   @int_max 9_223_372_036_854_775_807
   @max_value 17_592_186_044_416
   @numbers [-1, 0, 1, @max_value - 1, @max_value, @max_value + 1, @int_max, :infinity, 1.5, nil, :soon]
+  @shapes [[], [1], [1, 2], 1, nil, :soon, %{}, {1, 2}]
   @vehicle_counts [-1, 0, 1, 2, 100, @int_max + 1, :infinity, 1.5, nil, :soon]
   @solve_timeout 30_000
 
@@ -177,6 +172,20 @@ defmodule ExVrp.ModelValidationAgreementTest do
 
     test "a same-vehicle group" do
       assert_agree(sweep([same_vehicle_member(0), same_vehicle_member(1)]))
+    end
+
+    test "the shapes of a shipment's amount, the vehicle's capacity and a shipped client's group" do
+      assert_agree(
+        sweep([
+          {"shipment.amount", @shapes, &put_shipment(&1, :amount, &2)},
+          {"vehicle.capacity", @shapes, &put_vehicle(&1, 0, :capacity, &2)},
+          {"client.group", [nil, 0, 1.5, :soon], &put_grouped_client/2}
+        ])
+      )
+    end
+
+    test "the shape of a same-vehicle group's clients" do
+      assert_agree(sweep([{"same_vehicle_groups clients", @shapes, &put_same_vehicle_clients/2}]))
     end
   end
 
@@ -358,6 +367,9 @@ defmodule ExVrp.ModelValidationAgreementTest do
   defp put_lock(%Model{vehicle_locks: [lock]} = model, field, value),
     do: %{model | vehicle_locks: [Map.put(lock, field, value)]}
 
+  defp put_same_vehicle_clients(model, clients),
+    do: %{model | same_vehicle_groups: [%ExVrp.SameVehicleGroup{clients: clients}]}
+
   defp put_same_vehicle_member(%Model{same_vehicle_groups: []} = model, position, value),
     do:
       put_same_vehicle_member(
@@ -504,7 +516,7 @@ defmodule ExVrp.ModelValidationAgreementTest do
           times <- fixed_list([value(), value(), value(), value()]),
           prize <- value(),
           required <- one_of([boolean(), value()]),
-          group <- one_of([constant(nil), integer_with_bounds(-1..2)])
+          group <- one_of([constant(nil), integer_with_bounds(-1..2), value()])
         ) do
       [service_duration, tw_early, tw_late, release_time] = times
 
@@ -525,7 +537,7 @@ defmodule ExVrp.ModelValidationAgreementTest do
   defp random_vehicle_type do
     gen all(
           num_available <- one_of([integer_with_bounds(-1..3), filter(value(), &(not is_integer(&1)))]),
-          capacity <- list_of(cell(), max_length: 2),
+          capacity <- frequency([{6, list_of(cell(), max_length: 2)}, {1, value()}]),
           depots <- fixed_list([value(), value()]),
           reload_depots <- one_of([list_of(value(), max_length: 2), value()]),
           limits <- fixed_list(List.duplicate(value(), 8)),
@@ -593,7 +605,7 @@ defmodule ExVrp.ModelValidationAgreementTest do
   defp random_relations(num_locations, num_types) do
     gen all(
           shipments <- list_of(random_shipment(num_locations), max_length: 2),
-          same_vehicle_groups <- list_of(list_of(index(num_locations), max_length: 3), max_length: 2),
+          same_vehicle_groups <- list_of(members(num_locations), max_length: 2),
           client_groups <- list_of(random_client_group(num_locations), max_length: 2),
           locks <- list_of(random_lock(num_locations, num_types), max_length: 2),
           forbidden <- one_of([constant([]), list_of(list_of(index(num_locations), max_length: 2), max_length: 2)]),
@@ -614,14 +626,14 @@ defmodule ExVrp.ModelValidationAgreementTest do
     gen all(
           pickup <- index(num_locations),
           delivery <- index(num_locations),
-          amount <- list_of(cell(), min_length: 1, max_length: 2)
+          amount <- frequency([{6, list_of(cell(), min_length: 1, max_length: 2)}, {1, value()}])
         ) do
       %ExVrp.Shipment{pickup: pickup, delivery: delivery, amount: amount}
     end
   end
 
   defp random_client_group(num_locations) do
-    gen all(clients <- list_of(index(num_locations), max_length: 3), required <- boolean()) do
+    gen all(clients <- members(num_locations), required <- boolean()) do
       %ExVrp.ClientGroup{clients: clients, required: required, mutually_exclusive: not required}
     end
   end
@@ -631,6 +643,8 @@ defmodule ExVrp.ModelValidationAgreementTest do
       %{location: location, vehicle_type: vehicle_type, price: price}
     end
   end
+
+  defp members(num_locations), do: frequency([{6, list_of(index(num_locations), max_length: 3)}, {1, value()}])
 
   defp index(count), do: frequency([{6, integer_with_bounds(-1..count)}, {1, value()}])
 

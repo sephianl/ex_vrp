@@ -261,6 +261,24 @@ dimensionsWithLoad(size_t numLoadDimensions,
 
     return dimensions;
 }
+
+// For each vehicle type, the exclusive groups it is in. Out-of-range members
+// are left for validate() to refuse.
+std::vector<std::vector<size_t>>
+typeExclusiveGroups(std::vector<std::vector<size_t>> const &groups,
+                    size_t numVehicleTypes)
+{
+    if (groups.empty())
+        return {};
+
+    std::vector<std::vector<size_t>> ofType(numVehicleTypes);
+    for (size_t group = 0; group != groups.size(); ++group)
+        for (auto const vehType : groups[group])
+            if (vehType < numVehicleTypes)
+                ofType[vehType].push_back(group);
+
+    return ofType;
+}
 }  // namespace
 
 ProblemData::Client::Client(std::vector<Load> delivery,
@@ -926,6 +944,11 @@ ProblemData::sameVehicleGroups() const
     return sameVehicleGroups_;
 }
 
+std::vector<std::vector<size_t>> const &ProblemData::exclusiveGroups() const
+{
+    return exclusiveGroups_;
+}
+
 std::vector<ProblemData::Shipment> const &ProblemData::shipments() const
 {
     return shipments_;
@@ -1270,6 +1293,27 @@ void ProblemData::validate() const
                 throw std::invalid_argument("Vehicle lock has invalid vehicle "
                                             "type.");
     }
+
+    if (!lockGroups_.empty() && lockGroups_.size() != numVehicleTypes())
+        throw std::invalid_argument("Lock group vector shape does not match "
+                                    "the number of vehicle types.");
+
+    for (auto const &group : exclusiveGroups_)
+    {
+        if (group.empty())
+            throw std::invalid_argument("Exclusive group should not be empty.");
+
+        for (auto const vehType : group)
+            if (vehType >= numVehicleTypes())
+                throw std::invalid_argument("Exclusive group has invalid "
+                                            "vehicle type.");
+
+        std::vector<size_t> sorted = group;
+        std::sort(sorted.begin(), sorted.end());
+        if (std::adjacent_find(sorted.begin(), sorted.end()) != sorted.end())
+            throw std::invalid_argument("Exclusive group lists a vehicle type "
+                                        "more than once.");
+    }
 }
 
 ProblemData::ProblemData(std::vector<Client> clients,
@@ -1283,7 +1327,9 @@ ProblemData::ProblemData(std::vector<Client> clients,
                          std::vector<DynamicBitset> allowed,
                          std::vector<std::optional<VehicleLock>> locks,
                          std::vector<Profile> profiles,
-                         std::vector<Shipment> shipments)
+                         std::vector<Shipment> shipments,
+                         std::vector<size_t> lockGroups,
+                         std::vector<std::vector<size_t>> exclusiveGroups)
     : dists_(std::move(distMats)),
       durs_(std::move(durMats)),
       profiles_(normaliseProfiles(std::move(profiles), dists_.size())),
@@ -1300,6 +1346,10 @@ ProblemData::ProblemData(std::vector<Client> clients,
                                     clients_.size() + depots_.size())),
       penaltyClass_(penaltyClasses(penalties_)),
       locks_(std::move(locks)),
+      lockGroups_(std::move(lockGroups)),
+      exclusiveGroups_(std::move(exclusiveGroups)),
+      typeExclusiveGroups_(
+          typeExclusiveGroups(exclusiveGroups_, vehicleTypes_.size())),
       allowed_(normaliseAllowed(std::move(allowed),
                                 profiles_.size(),
                                 clients_.size() + depots_.size())),
