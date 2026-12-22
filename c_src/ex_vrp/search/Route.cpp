@@ -733,14 +733,16 @@ Route::DurationSummary Route::summariseWithBreaks(DurationSegment ds,
 {
     assert(extra > 0);
 
-    auto const baseEnd
-        = ds.startEarly() + ds.duration() - ds.timeWarp(maxDuration);
-
+    // Lateness is the time warp of ending by latestEnd once the pauses are
+    // taken, merged on as a segment, rather than read off ds.startEarly():
+    // on a segment with time warp, the earliest start depends on how its
+    // nodes were grouped, so a route and a proposal for it disagreed.
     DurationSegment const breaks(
         extra, 0, 0, std::numeric_limits<Duration>::max(), 0);
+    DurationSegment const end(0, 0, 0, latestEnd, 0);
     ds = DurationSegment::merge(0, ds, breaks);
     auto const late
-        = baseEnd + extra > latestEnd ? baseEnd + extra - latestEnd : 0;
+        = DurationSegment::merge(0, ds, end).timeWarp() - ds.timeWarp();
 
     auto const duration = ds.duration();
     auto const timeWarp = ds.timeWarp(maxDuration) + late;
@@ -1047,7 +1049,7 @@ void Route::update()
     // come from the summary alone, and the excess is folded into timeWarpDS_
     // only afterwards, to match Proposal::duration().
     auto const durationDS = duration_;
-    timeWarpDS_ = timeWarp_ + driveExcess;
+    timeWarpDS_ = timeWarp_ + driveExcess + totalDutyExcess_;
 
     // Clock time at which the route ends. The DurationSegment view is the
     // right answer only while no forbidden window is in play; once one is, the
@@ -1209,7 +1211,7 @@ void Route::update()
         endTime = now;
     }
 
-    timeWarp_ += driveExcess;
+    timeWarp_ += driveExcess + totalDutyExcess_;
     driveExcess_ = driveExcess;
 
     // Waiting never changes how long the vehicle drove, so the DS-only and
