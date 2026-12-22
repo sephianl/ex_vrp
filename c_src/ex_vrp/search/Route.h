@@ -1261,7 +1261,8 @@ public:
     /**
      * @return The true duty overrun on this route: duty past
      *         maxDutyPeriod and driving past maxDutyDrive, summed over its
-     *         duty periods. Part of timeWarp(), as ex_vrp::Route counts it
+     *         duty periods, less the reduced-rest savings (DutySegment).
+     *         Part of timeWarp(), as ex_vrp::Route counts it
      *         (dutyExcess()), on top of the virtualRests() that would fix it:
      *         a virtual rest only lengthens the route at its end, so it
      *         misses the windows a real rest in the period pushes later, and

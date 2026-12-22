@@ -58,7 +58,15 @@ defmodule ExVrp.Magnitudes do
     :overtime_start,
     :forbidden_windows
   ]
-  @duty_rule_times [:rest_duration, :max_duty, :max_drive, :duty_carry_in, :drive_carry_in, :duty_after_end]
+  @duty_rule_times [
+    :rest_duration,
+    :max_duty,
+    :max_drive,
+    :duty_carry_in,
+    :drive_carry_in,
+    :duty_after_end,
+    :reduced_max_duty
+  ]
   @vehicle_type_distances [:max_distance, :max_distance_per_trip]
   @vehicle_type_time_unit_costs [:unit_duration_cost, :unit_overtime_cost]
   @vehicle_type_counts [:max_reloads]
@@ -73,12 +81,18 @@ defmodule ExVrp.Magnitudes do
     :max_duration,
     :overtime_start,
     :max_duty,
+    :reduced_max_duty,
     :max_distance,
     :max_distance_per_trip,
     :capacity,
     :max_reloads
   ]
-  @limits_read_as_numbers_in_elixir [:max_drive_between_breaks, :max_work_between_breaks, :max_duty]
+  @limits_read_as_numbers_in_elixir [
+    :max_drive_between_breaks,
+    :max_work_between_breaks,
+    :max_duty,
+    :reduced_max_duty
+  ]
 
   @doc "The largest finite number a model may hold."
   @spec max_value() :: pos_integer()

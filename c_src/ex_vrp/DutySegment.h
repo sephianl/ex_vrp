@@ -26,6 +26,83 @@ struct DutyCost
         missing += other.missing;
         return *this;
     }
+
+    DutyCost &operator-=(DutyCost const &other)
+    {
+        excess -= other.excess;
+        missing -= other.missing;
+        return *this;
+    }
+};
+
+/**
+ * What running a period to the reduced limit (DutyLimits::reducedDuty) saves
+ * on it: its duty past the plain limit, up to the extra a reduced period
+ * allows, and the rests it then no longer lacks. Savings order by excess,
+ * then by rests: a period that saves rests saves excess too.
+ */
+struct DutySaving
+{
+    Duration excess = 0;
+    size_t missing = 0;
+
+    [[nodiscard]] bool beats(DutySaving const &other) const
+    {
+        return excess > other.excess
+               || (excess == other.excess && missing > other.missing);
+    }
+};
+
+/**
+ * The largest savings among some periods, largest first, as many as a route
+ * may take reduced rests. A route's chosen periods are its largest savings,
+ * and the largest of a union are the largest of each part's largest, so
+ * merging these keeps DutySegment associative. Fixed-size, so no merge
+ * allocates; unused slots save nothing.
+ */
+class DutySavings
+{
+    static constexpr size_t SIZE = DutyLimits::MAX_REDUCED_RESTS;
+
+    DutySaving savings_[SIZE] = {};
+
+public:
+    inline void add(DutySaving const &saving)
+    {
+        if (!saving.beats(savings_[SIZE - 1]))
+            return;
+
+        size_t idx = SIZE - 1;
+        for (; idx > 0 && saving.beats(savings_[idx - 1]); --idx)
+            savings_[idx] = savings_[idx - 1];
+
+        savings_[idx] = saving;
+    }
+
+    inline void add(DutySavings const &other)
+    {
+        // Largest first, and a saving of nothing changes nothing.
+        for (auto const &saving : other.savings_)
+        {
+            if (saving.excess == 0)
+                break;
+
+            add(saving);
+        }
+    }
+
+    // The sum of the ``count`` largest savings.
+    [[nodiscard]] inline DutyCost best(size_t count) const
+    {
+        DutyCost total;
+        for (size_t idx = 0; idx != count && idx != SIZE; ++idx)
+        {
+            total.excess += savings_[idx].excess;
+            total.missing += savings_[idx].missing;
+        }
+
+        return total;
+    }
 };
 
 /**
@@ -53,13 +130,30 @@ struct DutyCost
  * travel into the segment. Every other period is closed, as the cost it
  * adds. Merging is associative, so a route's prefixes, suffixes and any
  * proposal built from them agree.
+ *
+ * Up to DutyLimits::maxReducedRests periods that end at a rest may run to
+ * the reduced limit (EU 561/2006 art. 8(4)): every period but the route's
+ * last, which ends at its end depot. Which ones is the cost's choice, the
+ * periods it saves the most on: a route's excess is every period's against
+ * the plain limit, less its largest savings (DutySaving). Its missing rests
+ * are each period's pieces, a chosen one's against the reduced limit. Closed
+ * periods keep their largest savings (DutySavings); head_ ends at a rest
+ * once there is one, first_ always, and tail_ never, until a later rest
+ * closes it.
  */
 class DutySegment
 {
+    struct Period
+    {
+        DutyCost cost;
+        DutySaving saving;  // Only when the limits allow reduced rests
+    };
+
     DurationSegment head_;      // Before the first rest; everything without one
     DurationSegment first_;     // Between the first two rests, if there are two
     DurationSegment tail_;      // After the last rest, if there is one
     DutyCost closed_;           // Every other period
+    DutySavings savings_;       // The largest savings among those, if any
     uint32_t rests_ = 0;        // Boundaries: rests on one leg count once
     bool headLocated_ = false;  // Whether head_ holds more than pauses
     bool tailLocated_ = false;  // Whether tail_ holds more than pauses
@@ -74,10 +168,10 @@ class DutySegment
     [[nodiscard]] static inline Duration pieces(Duration amount,
                                                 Duration limit);
 
-    [[nodiscard]] static inline DutyCost period(DurationSegment const &segment,
-                                                Duration duty,
-                                                Duration drive,
-                                                DutyLimits const &limits);
+    [[nodiscard]] static inline Period period(DurationSegment const &segment,
+                                              Duration duty,
+                                              Duration drive,
+                                              DutyLimits const &limits);
 
 public:
     /**
@@ -140,10 +234,10 @@ Duration DutySegment::pieces(Duration amount, Duration limit)
     return (amount.get() + limit.get() - 1) / limit.get();
 }
 
-DutyCost DutySegment::period(DurationSegment const &segment,
-                             Duration duty,
-                             Duration drive,
-                             DutyLimits const &limits)
+DutySegment::Period DutySegment::period(DurationSegment const &segment,
+                                        Duration duty,
+                                        Duration drive,
+                                        DutyLimits const &limits)
 {
     auto const net = segment.duration() - segment.timeWarp();
     auto const onDuty = std::max<Duration>(net, 0) + duty;
@@ -152,11 +246,22 @@ DutyCost DutySegment::period(DurationSegment const &segment,
     auto const over = [](Duration amount, Duration limit)
     { return amount > limit ? amount - limit : Duration(0); };
 
-    auto const needed
-        = std::max(pieces(onDuty, limits.duty), pieces(driving, limits.drive));
+    auto const drivePieces = pieces(driving, limits.drive);
+    auto const needed = std::max(pieces(onDuty, limits.duty), drivePieces);
 
-    return {over(onDuty, limits.duty) + over(driving, limits.drive),
-            static_cast<size_t>(needed.get() - 1)};
+    Period result = {{over(onDuty, limits.duty) + over(driving, limits.drive),
+                      static_cast<size_t>(needed.get() - 1)},
+                     {}};
+
+    if (limits.maxReducedRests > 0 && onDuty > limits.duty)
+    {
+        auto const reduced
+            = std::max(pieces(onDuty, limits.reducedDuty), drivePieces);
+        result.saving = {std::min(onDuty, limits.reducedDuty) - limits.duty,
+                         static_cast<size_t>(needed.get() - reduced.get())};
+    }
+
+    return result;
 }
 
 DutySegment DutySegment::visit(DurationSegment const &segment)
@@ -259,6 +364,8 @@ void DutySegment::append(Duration edge,
         merged.open(second.tail_, second.tailLocated_, limits);
         merged.rests_ += second.rests_ - 2;
         merged.closed_ += second.closed_;
+        if (limits.maxReducedRests > 0)
+            merged.savings_.add(second.savings_);
     }
 }
 
@@ -269,7 +376,12 @@ void DutySegment::open(DurationSegment const &next,
     if (rests_ == 1)
         first_ = tail_;
     else if (rests_ >= 2)
-        closed_ += period(tail_, 0, 0, limits);
+    {
+        auto const closing = period(tail_, 0, 0, limits);
+        closed_ += closing.cost;
+        if (limits.maxReducedRests > 0)
+            savings_.add(closing.saving);
+    }
 
     tail_ = next;
     tailLocated_ = located;
@@ -278,18 +390,39 @@ void DutySegment::open(DurationSegment const &next,
 
 DutyCost DutySegment::cost(DutyLimits const &limits) const
 {
+    // One period ends at the end depot, so it cannot run to the reduced
+    // limit.
     if (rests_ == 0)
         return period(head_,
                       limits.dutyCarryIn + limits.dutyAfterEnd,
                       limits.driveCarryIn,
-                      limits);
+                      limits)
+            .cost;
 
-    auto cost = period(head_, limits.dutyCarryIn, limits.driveCarryIn, limits);
+    auto const head
+        = period(head_, limits.dutyCarryIn, limits.driveCarryIn, limits);
+    auto cost = head.cost;
+
+    Period first;
     if (rests_ >= 2)
-        cost += period(first_, 0, 0, limits);
+    {
+        first = period(first_, 0, 0, limits);
+        cost += first.cost;
+    }
 
     cost += closed_;
-    cost += period(tail_, limits.dutyAfterEnd, 0, limits);
+    cost += period(tail_, limits.dutyAfterEnd, 0, limits).cost;
+
+    if (limits.maxReducedRests > 0)
+    {
+        // Every period but the last ends at a rest. first is no saving when
+        // there is no first_.
+        auto savings = savings_;
+        savings.add(head.saving);
+        savings.add(first.saving);
+        cost -= savings.best(limits.maxReducedRests);
+    }
+
     return cost;
 }
 

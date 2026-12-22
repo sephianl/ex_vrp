@@ -3,20 +3,33 @@
 
 #include "Measure.h"
 
+#include <cstddef>
+
 namespace ex_vrp
 {
 /**
  * What bounds one duty period, the time between two rests (see
  * DutySegment), and what the route's first and last periods carry in from
  * outside it. A limit of max() bounds nothing.
+ *
+ * Up to ``maxReducedRests`` periods of a route that end at a rest may run to
+ * ``reducedDuty`` instead of ``duty``: those before a reduced daily rest
+ * (EU 561/2006 art. 8(4)). The route's last period ends at its end depot, not
+ * at a rest, so it never does.
  */
 struct DutyLimits
 {
-    Duration duty;          // Elapsed time, waiting included
-    Duration drive;         // Travel only
-    Duration dutyCarryIn;   // Duty before the route, in its first period
-    Duration driveCarryIn;  // Driving before the route, in its first period
-    Duration dutyAfterEnd;  // Duty after the route, in its last period
+    // The most reduced rests a route can take: art. 8(4) allows three
+    // between two weekly rests. DutySegment keeps this many savings.
+    static constexpr size_t MAX_REDUCED_RESTS = 3;
+
+    Duration duty;                // Elapsed time, waiting included
+    Duration drive;               // Travel only
+    Duration dutyCarryIn;         // Duty before the route, in its first period
+    Duration driveCarryIn;        // Driving before the route, in its first
+    Duration dutyAfterEnd;        // Duty after the route, in its last period
+    Duration reducedDuty = duty;  // Duty before a reduced rest, >= duty
+    size_t maxReducedRests = 0;   // Periods that may run to reducedDuty
 };
 }  // namespace ex_vrp
 

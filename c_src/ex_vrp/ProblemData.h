@@ -635,6 +635,15 @@ public:
      *     join the route's first duty period.
      * duty_after_end
      *     Duty after the route ends, joining its last duty period.
+     * reduced_max_duty_period
+     *     Maximum duty of a period that ends at a rest, on at most
+     *     ``max_reduced_rests`` periods of a route: a period before a reduced
+     *     daily rest (EU 561/2006 art. 8(4)). Equal to ``max_duty_period``
+     *     when not provided.
+     * max_reduced_rests
+     *     How many of a route's periods may run to
+     *     ``reduced_max_duty_period``, at most 3. The cost picks them: those
+     *     it saves the most excess on (see DutySegment).
      * extended_drive_start
      *     Travel duration past which driving is priced: every unit of the
      *     route's travel beyond it costs ``unit_extended_drive_cost``.
@@ -705,10 +714,12 @@ public:
         Duration const maxDutyPeriod;  // Maximum elapsed time between rests
         Duration const maxDutyDrive;   // Maximum travel between rests
         Duration const dutyCarryIn;    // Duty since the last rest, at start
-        Duration const dutyDriveCarryIn;    // Driving since the last rest
-        Duration const dutyAfterEnd;        // Duty after the route ends
-        Duration const extendedDriveStart;  // Travel past which driving costs
-        Cost const unitExtendedDriveCost;   // Cost per unit of that travel
+        Duration const dutyDriveCarryIn;      // Driving since the last rest
+        Duration const dutyAfterEnd;          // Duty after the route ends
+        Duration const reducedMaxDutyPeriod;  // Before a reduced rest
+        size_t const maxReducedRests;         // Periods that may run so long
+        Duration const extendedDriveStart;    // Travel past which driving costs
+        Cost const unitExtendedDriveCost;     // Cost per unit of that travel
         std::vector<std::pair<Duration, Duration>> const
             forbiddenWindows;  // Forbidden time windows
         char const *name;      // Type name (for reference)
@@ -752,7 +763,9 @@ public:
             Duration dutyDriveCarryIn = 0,
             Duration dutyAfterEnd = 0,
             Duration extendedDriveStart = std::numeric_limits<Duration>::max(),
-            Cost unitExtendedDriveCost = 0);
+            Cost unitExtendedDriveCost = 0,
+            std::optional<Duration> reducedMaxDutyPeriod = std::nullopt,
+            size_t maxReducedRests = 0);
 
         // Whether travel past extendedDriveStart is priced at all.
         [[nodiscard]] bool pricesExtendedDrive() const
@@ -810,7 +823,9 @@ public:
                     maxDutyDrive,
                     dutyCarryIn,
                     dutyDriveCarryIn,
-                    dutyAfterEnd};
+                    dutyAfterEnd,
+                    reducedMaxDutyPeriod,
+                    maxReducedRests};
         }
 
         /**

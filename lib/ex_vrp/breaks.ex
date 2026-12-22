@@ -12,9 +12,11 @@ defmodule ExVrp.Breaks do
   clock's horizon is `:max_drive` (else `:shift_duration`), the work clock's is
   `:shift_duration`. Under a duty rule the rests reset both clocks, so neither
   needs more than enough for each duty period it can split the route into,
-  plus one each: a period's drive is at most the rule's `:max_drive` (else
-  `:max_duty`), its work `:max_duty`. A clock bounded by neither takes the cap
-  per period. Rest clients (`ExVrp.Rests`) follow the breaks.
+  plus one each: a period's drive is at most the rule's `:max_drive` (else its
+  longest duty), its work its longest duty: `:reduced_max_duty` when periods
+  may run to it, else `:max_duty` (`ExVrp.DutyRule.longest_duty/1`). A clock
+  bounded by neither takes the cap per period. Rest clients (`ExVrp.Rests`)
+  follow the breaks.
   """
 
   import ExVrp.VehicleTypeCheck,
@@ -163,11 +165,11 @@ defmodule ExVrp.Breaks do
   defp drive_horizon(%VehicleType{max_drive: :infinity, shift_duration: shift}), do: shift
   defp drive_horizon(%VehicleType{max_drive: max_drive}), do: max_drive
 
-  defp drive_period(%DutyRule{max_drive: :infinity, max_duty: max_duty}), do: max_duty
+  defp drive_period(%DutyRule{max_drive: :infinity} = rule), do: DutyRule.longest_duty(rule)
   defp drive_period(%DutyRule{max_drive: max_drive}), do: max_drive
   defp drive_period(nil), do: :infinity
 
-  defp work_period(%DutyRule{max_duty: max_duty}), do: max_duty
+  defp work_period(%DutyRule{} = rule), do: DutyRule.longest_duty(rule)
   defp work_period(nil), do: :infinity
 
   defp breaks_within_horizon(:infinity, _limit, period_bound), do: period_bound

@@ -189,7 +189,9 @@ defmodule ExVrp.VehicleType do
 
   A period left past either limit is infeasible: the excess counts as time
   warp, reported by `ExVrp.Route.duty_excess/1`, and never moves `end_time/1`.
-  `:max_drive` still bounds the whole route.
+  `:max_drive` still bounds the whole route. Up to the rule's
+  `:max_reduced_rests` periods that end at a rest may run to its
+  `:reduced_max_duty` instead (`ExVrp.DutyRule`).
 
   ## Time windows
 

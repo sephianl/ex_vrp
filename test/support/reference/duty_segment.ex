@@ -5,21 +5,26 @@ defmodule ExVrp.Reference.DutySegment do
   and Lynx can prove its laws in Lean.
 
   Limits are the tuple of the C++ `DutyLimits`, `{duty, drive, duty_carry_in, drive_carry_in,
-  duty_after_end}`, and a cost is `{excess, missing}`. As in the C++, only the fields a segment's
-  rests make live are kept up to date: `first` once there are two rests, `tail` once there is
-  one. Elixir integers do not overflow, so the model agrees with the NIF only where the C++'s
-  `int64_t` sums stay in range.
+  duty_after_end, reduced_duty, max_reduced_rests}`, and a cost is `{excess, missing}`. As in
+  the C++, only the fields a segment's rests make live are kept up to date: `first` once there
+  are two rests, `tail` once there is one. Elixir integers do not overflow, so the model agrees
+  with the NIF only where the C++'s `int64_t` sums stay in range.
+
+  `savings` holds the largest savings of the closed periods, `{excess, missing}`, largest first
+  and at most three, as `DutySavings` does; it stays empty when `max_reduced_rests` is 0.
   """
 
   alias ExVrp.Reference.DurationSegment
 
   @int_max 9_223_372_036_854_775_807
   @unconstrained {0, 0, 0, @int_max, 0, 0, 0, @int_max, 0}
+  @max_reduced_rests 3
 
   defstruct head: @unconstrained,
             first: @unconstrained,
             tail: @unconstrained,
             closed: {0, 0},
+            savings: [],
             rests: 0,
             head_located: false,
             tail_located: false
@@ -29,12 +34,13 @@ defmodule ExVrp.Reference.DutySegment do
           first: DurationSegment.t(),
           tail: DurationSegment.t(),
           closed: cost(),
+          savings: [cost()],
           rests: non_neg_integer(),
           head_located: boolean(),
           tail_located: boolean()
         }
   @type cost :: {integer(), integer()}
-  @type limits :: {integer(), integer(), integer(), integer(), integer()}
+  @type limits :: {integer(), integer(), integer(), integer(), integer(), integer(), non_neg_integer()}
 
   @spec visit(DurationSegment.t()) :: t()
   def visit(segment), do: %__MODULE__{head: segment, head_located: true}
@@ -74,29 +80,46 @@ defmodule ExVrp.Reference.DutySegment do
   end
 
   @spec cost(t(), limits()) :: cost()
-  def cost(%__MODULE__{rests: 0, head: head}, {_duty, _drive, duty_carry_in, drive_carry_in, duty_after_end} = limits) do
-    period(head, duty_carry_in + duty_after_end, drive_carry_in, limits)
+  def cost(%__MODULE__{rests: 0, head: head}, limits) do
+    {_duty, _drive, duty_carry_in, drive_carry_in, duty_after_end, _reduced, _count} = limits
+    {cost, _saving} = period(head, duty_carry_in + duty_after_end, drive_carry_in, limits)
+    cost
   end
 
-  def cost(
-        %__MODULE__{rests: rests, head: head, first: first, tail: tail, closed: closed},
-        {_duty, _drive, duty_carry_in, drive_carry_in, duty_after_end} = limits
-      ) do
-    head
-    |> period(duty_carry_in, drive_carry_in, limits)
-    |> add(first_period_cost(rests, first, limits))
-    |> add(closed)
-    |> add(period(tail, duty_after_end, 0, limits))
+  def cost(%__MODULE__{rests: rests, head: head, first: first, tail: tail, closed: closed, savings: savings}, limits) do
+    {_duty, _drive, duty_carry_in, drive_carry_in, duty_after_end, _reduced, count} = limits
+    {head_cost, head_saving} = period(head, duty_carry_in, drive_carry_in, limits)
+    {first_cost, first_saving} = first_period(rests, first, limits)
+    {tail_cost, _saving} = period(tail, duty_after_end, 0, limits)
+
+    total = head_cost |> add(first_cost) |> add(closed) |> add(tail_cost)
+    chosen = savings |> keep_saving(head_saving, count) |> keep_saving(first_saving, count) |> best(count)
+    subtract(total, chosen)
   end
 
-  @spec period(DurationSegment.t(), integer(), integer(), limits()) :: cost()
-  def period(segment, duty, drive, {duty_limit, drive_limit, _duty_carry_in, _drive_carry_in, _duty_after_end}) do
+  @doc """
+  A period's cost, and what running it to the reduced limit saves on it: its duty past the
+  plain limit, up to the extra the reduced one allows, and the rests it then no longer lacks.
+  """
+  @spec period(DurationSegment.t(), integer(), integer(), limits()) :: {cost(), cost()}
+  def period(segment, duty, drive, limits) do
+    {duty_limit, drive_limit, _duty_carry_in, _drive_carry_in, _duty_after_end, reduced_limit, count} = limits
     on_duty = max(DurationSegment.duration(segment) - DurationSegment.time_warp(segment), 0) + duty
     driving = DurationSegment.drive(segment) + drive
-    needed = max(pieces(on_duty, duty_limit), pieces(driving, drive_limit))
+    drive_pieces = pieces(driving, drive_limit)
+    needed = max(pieces(on_duty, duty_limit), drive_pieces)
+    cost = {over(on_duty, duty_limit) + over(driving, drive_limit), needed - 1}
 
-    {over(on_duty, duty_limit) + over(driving, drive_limit), needed - 1}
+    {cost, saving(count, on_duty, duty_limit, reduced_limit, drive_pieces, needed)}
   end
+
+  defp saving(count, on_duty, duty_limit, reduced_limit, drive_pieces, needed)
+       when count > 0 and on_duty > duty_limit do
+    reduced = max(pieces(on_duty, reduced_limit), drive_pieces)
+    {min(on_duty, reduced_limit) - duty_limit, needed - reduced}
+  end
+
+  defp saving(_count, _on_duty, _duty_limit, _reduced_limit, _drive_pieces, _needed), do: {0, 0}
 
   @spec pieces(integer(), integer()) :: integer()
   def pieces(_amount, @int_max), do: 1
@@ -107,9 +130,22 @@ defmodule ExVrp.Reference.DutySegment do
   defp over(_amount, _limit), do: 0
 
   defp add({excess, missing}, {more_excess, more_missing}), do: {excess + more_excess, missing + more_missing}
+  defp subtract({excess, missing}, {less_excess, less_missing}), do: {excess - less_excess, missing - less_missing}
 
-  defp first_period_cost(rests, first, limits) when rests >= 2, do: period(first, 0, 0, limits)
-  defp first_period_cost(_rests, _first, _limits), do: {0, 0}
+  # The largest savings, largest first, no more than the C++ keeps. A saving of nothing is no
+  # saving, so it is not kept.
+  defp keep_saving(savings, _saving, 0), do: savings
+  defp keep_saving(savings, {0, _missing}, _count), do: savings
+
+  defp keep_saving(savings, saving, _count), do: [saving | savings] |> Enum.sort(:desc) |> Enum.take(@max_reduced_rests)
+
+  defp keep_savings(savings, _more, 0), do: savings
+  defp keep_savings(savings, more, count), do: Enum.reduce(more, savings, &keep_saving(&2, &1, count))
+
+  defp best(savings, count), do: savings |> Enum.take(count) |> Enum.reduce({0, 0}, &add/2)
+
+  defp first_period(rests, first, limits) when rests >= 2, do: period(first, 0, 0, limits)
+  defp first_period(_rests, _first, _limits), do: {{0, 0}, {0, 0}}
 
   defp split_edge(edge, true), do: {edge, 0}
   defp split_edge(edge, false), do: {0, edge}
@@ -135,10 +171,20 @@ defmodule ExVrp.Reference.DutySegment do
     open(%{merged | tail: closing, tail_located: true}, prepend(after_rest, next), located, limits)
   end
 
-  defp append_rests(merged, %__MODULE__{rests: rests, tail: tail, tail_located: located, closed: closed}, limits)
+  defp append_rests(
+         merged,
+         %__MODULE__{rests: rests, tail: tail, tail_located: located, closed: closed, savings: savings},
+         limits
+       )
        when rests >= 2 do
     opened = open(merged, tail, located, limits)
-    %{opened | rests: opened.rests + rests - 2, closed: add(opened.closed, closed)}
+
+    %{
+      opened
+      | rests: opened.rests + rests - 2,
+        closed: add(opened.closed, closed),
+        savings: keep_savings(opened.savings, savings, elem(limits, 6))
+    }
   end
 
   defp append_rests(merged, _second, _limits), do: merged
@@ -147,8 +193,18 @@ defmodule ExVrp.Reference.DutySegment do
     %{merged | first: tail, tail: next, tail_located: located, rests: 2}
   end
 
-  defp open(%__MODULE__{rests: rests, tail: tail, closed: closed} = merged, next, located, limits) when rests >= 2 do
-    %{merged | closed: add(closed, period(tail, 0, 0, limits)), tail: next, tail_located: located, rests: rests + 1}
+  defp open(%__MODULE__{rests: rests, tail: tail, closed: closed, savings: savings} = merged, next, located, limits)
+       when rests >= 2 do
+    {cost, saving} = period(tail, 0, 0, limits)
+
+    %{
+      merged
+      | closed: add(closed, cost),
+        savings: keep_saving(savings, saving, elem(limits, 6)),
+        tail: next,
+        tail_located: located,
+        rests: rests + 1
+    }
   end
 
   defp open(%__MODULE__{rests: rests} = merged, next, located, _limits) do
