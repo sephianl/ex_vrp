@@ -2550,6 +2550,7 @@ std::pair<Cost, Distance> Route::Proposal<Segments...>::foldDistance() const
     auto const maxDistance = route()->maxDistance();
     auto const profile = route()->profile();
     auto const &matrix = data.distanceMatrix(profile);
+    auto const &durations = data.durationMatrix(profile);
 
     auto const fn = [&](auto &&segment, auto &&...args)
     {
@@ -2564,6 +2565,10 @@ std::pair<Cost, Distance> Route::Proposal<Segments...>::foldDistance() const
             {
                 auto const first = other.template first<WithBreaks>();
                 assert(!data.isBreak(last) && !data.isBreak(first));
+
+                // The duration floor and fold read the same edge next, from a
+                // matrix as large and as cold as this one.
+                __builtin_prefetch(durations.row(last) + first);
                 distance += matrix(last, first)
                             + other.template distance<WithBreaks>(profile);
                 last = other.template last<WithBreaks>();
