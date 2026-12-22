@@ -693,7 +693,7 @@ DutySegment Route::foldDuty(size_t start,
             last = client;
         }
 
-        duty = DutySegment::merge(edge, duty, nodeDuty(idx, type), limits);
+        duty.append(edge, nodeDuty(idx, type), limits);
     }
 
     return duty;

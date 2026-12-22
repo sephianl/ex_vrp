@@ -2989,8 +2989,7 @@ DutyCost Route::Proposal<Segments...>::foldDutyCost() const
                 last = other.last();
             }
 
-            duty = DutySegment::merge(
-                edge, duty, other.duty(profile, vehicleType), limits);
+            duty.append(edge, other.duty(profile, vehicleType), limits);
 
             if constexpr (sizeof...(args) != 0)
                 self(self, std::forward<decltype(args)>(args)...);
