@@ -444,6 +444,12 @@ bool CostEvaluator::deltaCost(Cost &out,
     // route has zero penalty cost, and an empty proposal returns zero.
     out += proposal.penalty();
 
+    // A caller without a bound of its own gets the proposal's duration floor,
+    // so a move that cannot improve stops before the load and duration folds.
+    if constexpr (!exact && requires { proposal.durationFloorCost(); })
+        if (durationBound == 0 && out < 0)
+            durationBound = proposal.durationFloorCost();
+
     if constexpr (!skipLoad)
     {
         for (auto const dim : route->loadedDimensions())
@@ -465,6 +471,8 @@ bool CostEvaluator::deltaCost(Cost &out,
     if (route->hasDurationCost())
     {
         auto const [cost, timeWarp] = proposal.duration();
+        if constexpr (requires { proposal.durationFloorCost(); })
+            assert(proposal.durationFloorCost() <= cost);
         out += cost;
         out += twPenalty(timeWarp);
     }
@@ -510,6 +518,12 @@ bool CostEvaluator::deltaCost(Cost &out,
     // single-route overload for why.
     out += uProposal.penalty() + vProposal.penalty();
 
+    // As in the single-route overload.
+    if constexpr (!exact && requires { uProposal.durationFloorCost(); })
+        if (durationBound == 0 && out < 0)
+            durationBound
+                = uProposal.durationFloorCost() + vProposal.durationFloorCost();
+
     if constexpr (!skipLoad)
     {
         for (auto const dim : uRoute->loadedDimensions())
@@ -538,6 +552,8 @@ bool CostEvaluator::deltaCost(Cost &out,
     if (uRoute->hasDurationCost())
     {
         auto const [cost, timeWarp] = uProposal.duration();
+        if constexpr (requires { uProposal.durationFloorCost(); })
+            assert(uProposal.durationFloorCost() <= cost);
         out += cost;
         out += twPenalty(timeWarp);
     }
@@ -545,6 +561,8 @@ bool CostEvaluator::deltaCost(Cost &out,
     if (vRoute->hasDurationCost())
     {
         auto const [cost, timeWarp] = vProposal.duration();
+        if constexpr (requires { vProposal.durationFloorCost(); })
+            assert(vProposal.durationFloorCost() <= cost);
         out += cost;
         out += twPenalty(timeWarp);
     }
