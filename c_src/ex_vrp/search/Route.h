@@ -273,6 +273,17 @@ public:
          * Returns the excess load of the proposed route.
          */
         Load excessLoad(size_t dimension) const;
+
+        /**
+         * Returns a lower bound on the duration cost duration() returns: the
+         * unit duration cost of the travel over every edge the proposed route
+         * drives, plus its clients' service. Waiting, breaks, depot service,
+         * missing breaks, overtime and time warp only add to that.
+         */
+        Cost durationFloorCost() const;
+
+    private:
+        template <bool WithBreaks> Duration foldFloor() const;
     };
 
     /**
@@ -441,6 +452,11 @@ private:
         inline DutySegment const &duty(size_t profile,
                                        size_t vehicleType) const;
         inline LoadSegment const &load(size_t dimension) const;
+
+        // Travel over the segment's own edges plus its clients' service, a
+        // floor on its duration (service only in another profile).
+        [[gnu::always_inline]] inline Duration floorDuration(
+            size_t profile) const;
     };
 
     /**
@@ -479,6 +495,8 @@ private:
         inline DutySegment const &duty(size_t profile,
                                        size_t vehicleType) const;
         inline LoadSegment const &load(size_t dimension) const;
+        [[gnu::always_inline]] inline Duration floorDuration(
+            size_t profile) const;
 
     private:
         template <ClockQuantity Quantity> inline DriveClock clockOver() const;
@@ -557,6 +575,8 @@ private:
             return route_.foldDuty(start, end, profile, vehicleType);
         }
         inline LoadSegment load(size_t dimension) const;
+        [[gnu::always_inline]] inline Duration floorDuration(
+            size_t profile) const;
     };
 
     ProblemData const &data;
@@ -2827,6 +2847,94 @@ Route::Proposal<Segments...>::foldDuration([[maybe_unused]] Prune const &prune) 
     };
 
     return std::apply(fn, detail::reverse(segments_));
+}
+
+Duration Route::SegmentAfter::floorDuration(size_t profile) const
+{
+    auto const service
+        = route_.clientService_
+          - (start == 0 ? Duration(0) : route_.serviceTo_[start - 1]);
+    if (profile != route_.profile())
+        return service;
+
+    auto const firstReal = route_.realAt<true>(start);
+    return route_.travel_ - route_.travelTo_[firstReal] + service;
+}
+
+Duration Route::SegmentBefore::floorDuration(size_t profile) const
+{
+    auto const service = route_.serviceTo_[end];
+    return profile == route_.profile() ? route_.travelTo_[end] + service
+                                       : service;
+}
+
+Duration Route::SegmentBetween::floorDuration(size_t profile) const
+{
+    if (!hasLocation<true>())  // only breaks, which are no clients
+        return 0;
+
+    auto const service
+        = route_.serviceTo_[end]
+          - (start == 0 ? Duration(0) : route_.serviceTo_[start - 1]);
+    if (profile != route_.profile())
+        return service;
+
+    auto const firstReal = route_.realAt<true>(start);
+    return route_.travelTo_[end] - route_.travelTo_[firstReal] + service;
+}
+
+template <Segment... Segments>
+Cost Route::Proposal<Segments...>::durationFloorCost() const
+{
+    auto const *route = this->route();
+    if (!route->hasDurationBound_ || empty())
+        return 0;
+
+    auto const floor = withBreaks_ ? foldFloor<true>() : foldFloor<false>();
+    return route->unitDurationCost() * static_cast<Cost>(floor);
+}
+
+template <Segment... Segments>
+template <bool WithBreaks>
+Duration Route::Proposal<Segments...>::foldFloor() const
+{
+    auto const profile = route()->profile();
+    auto const &matrix = route()->data.durationMatrix(profile);
+
+    auto const own = [&](auto const &segment) -> Duration
+    {
+        if constexpr (requires { segment.floorDuration(profile); })
+            return segment.floorDuration(profile);
+        else
+            return 0;
+    };
+
+    // The edges foldDuration() travels: from each located segment's last
+    // node to the next located segment's first.
+    auto const fn = [&](auto &&segment, auto &&...args)
+    {
+        Duration total = own(segment);
+        auto last = segment.template last<WithBreaks>();
+
+        auto const merge = [&](auto const &self, auto &&other, auto &&...args)
+        {
+            if (other.template hasLocation<WithBreaks>())
+            {
+                total += matrix(last, other.template first<WithBreaks>());
+                last = other.template last<WithBreaks>();
+            }
+
+            total += own(other);
+
+            if constexpr (sizeof...(args) != 0)
+                self(self, std::forward<decltype(args)>(args)...);
+        };
+
+        merge(merge, std::forward<decltype(args)>(args)...);
+        return total;
+    };
+
+    return std::apply(fn, segments_);
 }
 
 template <Segment... Segments>
