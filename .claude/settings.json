@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "WorktreeCreate": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/worktree-pool.sh create",
+            "timeout": 300,
+            "statusMessage": "Taking a warm worktree from the pool..."
+          }
+        ]
+      }
+    ],
+    "WorktreeRemove": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/worktree-pool.sh remove",
+            "timeout": 120,
+            "statusMessage": "Returning the worktree to the pool..."
+          }
+        ]
+      }
+    ]
+  }
+}
