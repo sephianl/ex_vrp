@@ -260,6 +260,21 @@ private:
     // not improving.
     [[nodiscard]] static inline bool ruledOut(Cost &out, Cost durationBound);
 
+    // The prune a proposal's duration() takes: whether `out` plus the given
+    // lower bound on its duration cost and time warp already rules the move
+    // out. Everything still to come adds to `out`, so the move cannot
+    // improve. Never prunes an exact evaluation.
+    template <bool exact> [[nodiscard]] auto pruneFrom(Cost const &out) const
+    {
+        return [&out, this](Cost cost, Duration timeWarp)
+        {
+            if constexpr (exact)
+                return false;
+            else
+                return out + cost + twPenalty(timeWarp) >= 0;
+        };
+    }
+
     // Takes a non-empty route's current cost off `out`, as delta evaluation
     // sees it. A route without excess has every penalty at zero, so its cost
     // is the sum the route keeps, one subtraction instead of six terms.
@@ -464,7 +479,7 @@ bool CostEvaluator::deltaCost(Cost &out,
 
     if (route->hasDurationCost())
     {
-        auto const [cost, timeWarp] = proposal.duration();
+        auto const [cost, timeWarp] = proposal.duration(pruneFrom<exact>(out));
         out += cost;
         out += twPenalty(timeWarp);
     }
@@ -537,14 +552,14 @@ bool CostEvaluator::deltaCost(Cost &out,
 
     if (uRoute->hasDurationCost())
     {
-        auto const [cost, timeWarp] = uProposal.duration();
+        auto const [cost, timeWarp] = uProposal.duration(pruneFrom<exact>(out));
         out += cost;
         out += twPenalty(timeWarp);
     }
 
     if (vRoute->hasDurationCost())
     {
-        auto const [cost, timeWarp] = vProposal.duration();
+        auto const [cost, timeWarp] = vProposal.duration(pruneFrom<exact>(out));
         out += cost;
         out += twPenalty(timeWarp);
     }

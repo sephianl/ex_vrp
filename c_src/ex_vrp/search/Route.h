@@ -164,12 +164,14 @@ public:
         [[gnu::always_inline]] inline std::pair<Cost, Distance>
         foldDistance() const;
 
-        template <bool WithBreaks>
+        template <bool WithBreaks, typename Prune>
         [[gnu::always_inline]] inline std::pair<Cost, Duration>
-        foldDuration() const;
+        foldDuration(Prune const &prune) const;
 
         [[gnu::noinline]] std::pair<Cost, Distance> distanceWithBreaks() const;
-        [[gnu::noinline]] std::pair<Cost, Duration> durationWithBreaks() const;
+        template <typename Prune>
+        [[gnu::noinline]] std::pair<Cost, Duration>
+        durationWithBreaks(Prune const &prune) const;
 
         // Breaks across the segments, out of line for the same reason.
         [[gnu::noinline]] size_t countBreaks() const;
@@ -232,6 +234,17 @@ public:
          * not as time warp.
          */
         std::pair<Cost, Duration> duration() const;
+
+        /**
+         * duration(), except that under a break or rest rule it first offers
+         * ``prune`` a lower bound on (duration cost, time warp): the same
+         * with no missing break or rest priced. When ``prune`` returns true,
+         * that bound is returned instead, and the breaks and rests the route
+         * lacks are never folded. The bound never exceeds what duration()
+         * returns, so a move it rules out is ruled out by duration() too.
+         */
+        template <typename Prune>
+        std::pair<Cost, Duration> duration(Prune const &prune) const;
 
         /**
          * Returns the breaks the proposed route still lacks: per clock, the
@@ -2658,25 +2671,35 @@ Cost Route::Proposal<Segments...>::penalty() const
 template <Segment... Segments>
 std::pair<Cost, Duration> Route::Proposal<Segments...>::duration() const
 {
+    return duration([](Cost, Duration) { return false; });
+}
+
+template <Segment... Segments>
+template <typename Prune>
+std::pair<Cost, Duration>
+Route::Proposal<Segments...>::duration(Prune const &prune) const
+{
     if (empty())
         return std::make_pair(0, 0);
 
     // A break rule prices the breaks a route lacks, so it takes the break
     // fold too, even without a break in any segment.
-    return withBreaks_ || route()->hasBreakRule_ ? durationWithBreaks()
-                                                 : foldDuration<false>();
+    return withBreaks_ || route()->hasBreakRule_ ? durationWithBreaks(prune)
+                                                 : foldDuration<false>(prune);
 }
 
 template <Segment... Segments>
+template <typename Prune>
 std::pair<Cost, Duration>
-Route::Proposal<Segments...>::durationWithBreaks() const
+Route::Proposal<Segments...>::durationWithBreaks(Prune const &prune) const
 {
-    return foldDuration<true>();
+    return foldDuration<true>(prune);
 }
 
 template <Segment... Segments>
-template <bool WithBreaks>
-std::pair<Cost, Duration> Route::Proposal<Segments...>::foldDuration() const
+template <bool WithBreaks, typename Prune>
+std::pair<Cost, Duration>
+Route::Proposal<Segments...>::foldDuration([[maybe_unused]] Prune const &prune) const
 {
     auto const &data = route()->data;
     auto const unitDurationCost = route()->unitDurationCost();
@@ -2687,18 +2710,6 @@ std::pair<Cost, Duration> Route::Proposal<Segments...>::foldDuration() const
     auto const profile = route()->profile();
     auto const vehicleType = route()->vehicleType();
     auto const &matrix = data.durationMatrix(profile);
-
-    // Missing breaks only exist under a break rule, which duration() sends to
-    // the WithBreaks fold; without one they are known to be none.
-    Duration extra = 0;
-    Duration latestEnd = 0;
-    if constexpr (WithBreaks)
-    {
-        extra = static_cast<Duration>(missingBreaks()) * vehType.breakDuration
-                + static_cast<Duration>(dutyCost().missing)
-                      * vehType.restDuration;
-        latestEnd = extra > 0 ? route()->durAt.back().startLate() : 0;
-    }
 
     // Finalising is expensive with duration segments. However, finaliseFront is
     // significantly less expensive than finaliseBack. To use it, we iterate the
@@ -2764,6 +2775,37 @@ std::pair<Cost, Duration> Route::Proposal<Segments...>::foldDuration() const
         };
 
         merge(merge, std::forward<decltype(args)>(args)...);
+
+        // Missing breaks only exist under a break rule, which duration()
+        // sends to the WithBreaks fold; without one they are known to be
+        // none. Pricing them only lengthens the route and its time warp, so
+        // the route without them bounds the cost from below: duration cost,
+        // overtime when it counts duration, the drive cost and time warp. A
+        // move that bound rules out needs neither clocks nor duty folded.
+        Duration extra = 0;
+        Duration latestEnd = 0;
+        if constexpr (WithBreaks)
+        {
+            auto const baseDuration = ds.duration();
+            auto const overtime
+                = vehType.overtimeStart == std::numeric_limits<Duration>::max()
+                      ? vehType.overtime(0, baseDuration)
+                      : Duration(0);
+            auto const bound
+                = unitDurationCost * static_cast<Cost>(baseDuration)
+                  + unitOvertimeCost * static_cast<Cost>(overtime)
+                  + vehType.extendedDriveCost(ds.drive());
+            auto const boundWarp
+                = ds.timeWarp(maxDuration) + ds.driveExcess(maxDrive);
+            if (prune(bound, boundWarp))
+                return std::make_pair(bound, boundWarp);
+
+            extra = static_cast<Duration>(missingBreaks())
+                        * vehType.breakDuration
+                    + static_cast<Duration>(dutyCost().missing)
+                          * vehType.restDuration;
+            latestEnd = extra > 0 ? route()->durAt.back().startLate() : 0;
+        }
 
         auto const [duration, timeWarp, endTime]
             = summarise(ds, maxDuration, extra, latestEnd);
