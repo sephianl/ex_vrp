@@ -148,14 +148,14 @@ defmodule ExVrp.DutyPeriodsTest do
   end
 
   describe "search routes" do
-    test "the rests a route lacks are priced as virtual rests, not time warp" do
+    test "the rests a route lacks are priced as virtual rests, and its duty excess as time warp" do
       {:ok, data} = Model.to_problem_data(model())
       search_route = Native.make_search_route_nif(data, [@a, @b, @c], 0, 0)
+      stored = route([@a, @b, @c])
 
-      assert Native.search_route_time_warp_nif(search_route) == 0
-
-      assert Native.search_route_duration_nif(search_route) ==
-               Route.duration(route([@a, @b, @c])) + @rest_duration
+      assert Route.duty_excess(stored) > 0
+      assert Native.search_route_time_warp_nif(search_route) == Route.time_warp(stored)
+      assert Native.search_route_duration_nif(search_route) == Route.duration(stored) + @rest_duration
     end
 
     test "an empty route's carries join no period" do
