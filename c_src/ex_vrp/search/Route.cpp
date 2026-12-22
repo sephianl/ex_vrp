@@ -693,6 +693,7 @@ DutySegment Route::foldDuty(size_t start,
 
 void Route::updateDuty()
 {
+    dutyLevels_ = 0;
     if (!hasRestRule_)
         return;
 
@@ -724,6 +725,66 @@ void Route::updateDuty()
         dutyAfter_[idx] = DutySegment::merge(
             edge, nodeDuty(idx, vehicleType_), dutyAfter_[idx + 1], limits);
     }
+}
+
+ex_vrp::Duration Route::dutyEdge(size_t start, size_t mid, size_t end) const
+{
+    auto const firstAfter = realAt<true>(mid);
+    if (realAt<true>(start) >= mid || firstAfter > end)
+        return 0;
+
+    return data.durationMatrix(profile())(locAt<true>(mid - 1),
+                                          visits[firstAfter]);
+}
+
+void Route::buildDutyLevel(size_t level) const
+{
+    auto const size = nodes.size();
+    auto const levels = static_cast<size_t>(std::bit_width(size - 1));
+    if (dutyTable_.size() < levels * size)
+        dutyTable_.resize(levels * size);
+
+    auto const limits = vehicleType_.dutyLimits();
+    auto *table = dutyTable_.data() + level * size;
+    auto const half = size_t(1) << level;
+
+    for (size_t block = 0; block + half < size; block += 2 * half)
+    {
+        auto const mid = block + half;
+
+        table[mid - 1] = nodeDuty(mid - 1, vehicleType_);
+        for (size_t idx = mid - 1; idx-- != block;)
+            table[idx] = DutySegment::merge(dutyEdge(idx, idx + 1, mid - 1),
+                                            nodeDuty(idx, vehicleType_),
+                                            table[idx + 1],
+                                            limits);
+
+        auto const blockEnd = std::min(block + 2 * half, size);
+        table[mid] = nodeDuty(mid, vehicleType_);
+        for (size_t idx = mid + 1; idx != blockEnd; ++idx)
+            table[idx] = DutySegment::merge(dutyEdge(mid, idx, idx),
+                                            table[idx - 1],
+                                            nodeDuty(idx, vehicleType_),
+                                            limits);
+    }
+
+    dutyLevels_ |= uint64_t(1) << level;
+}
+
+DutySegment Route::rangeDuty(size_t start, size_t end) const
+{
+    assert(hasRestRule_ && start < end && end < nodes.size());
+
+    auto const level = static_cast<size_t>(std::bit_width(start ^ end)) - 1;
+    if (!(dutyLevels_ & (uint64_t(1) << level)))
+        buildDutyLevel(level);
+
+    auto const *table = dutyTable_.data() + level * nodes.size();
+    auto const mid = (end >> level) << level;
+    return DutySegment::merge(dutyEdge(start, mid, end),
+                              table[start],
+                              table[end],
+                              vehicleType_.dutyLimits());
 }
 
 Route::DurationSummary Route::summariseWithBreaks(DurationSegment ds,

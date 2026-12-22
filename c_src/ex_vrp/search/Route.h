@@ -531,10 +531,16 @@ private:
             return route_.extendFold(clocks, edge, start, end, profile, limits);
         }
 
-        // Folded node by node, like clocks(): operator segments are short,
-        // and another route's are priced for the proposal's vehicle type.
+        // Folded node by node when short, or when another route's is priced
+        // for the proposal's vehicle type; a long one of the route itself,
+        // such as the stretch an intra-route move jumps, reads its table.
         DutySegment duty(size_t profile, size_t vehicleType) const
         {
+            if (end - start >= MIN_TABLE_DUTY_SPAN
+                && profile == route_.profile()
+                && vehicleType == route_.vehicleType())
+                return route_.rangeDuty(start, end);
+
             return route_.foldDuty(start, end, profile, vehicleType);
         }
         inline LoadSegment load(size_t dimension) const;
@@ -679,6 +685,10 @@ private:
     // Below this many nodes, folding is as cheap as combining spans.
     static constexpr size_t MIN_SPANNED_NODES = 8;
 
+    // From this many nodes past the first, a SegmentBetween of the route
+    // itself reads its duty from dutyTable_ rather than folding it.
+    static constexpr size_t MIN_TABLE_DUTY_SPAN = 4;
+
     void updateDurationSpans() const;
 
     // Folds the clocks over nodes [start, end] from scratch, for another
@@ -740,6 +750,26 @@ private:
 
     // Builds dutyBefore_ and dutyAfter_; a no-op without a rest rule.
     void updateDuty();
+
+    // A disjoint sparse table over this route's own duty fold, so that a
+    // long SegmentBetween of this route folds in one merge instead of node by
+    // node. Level h holds, for each block of 2^(h + 1) nodes split at its
+    // middle m, the fold of [idx, m - 1] for idx left of m and of [m, idx]
+    // from m on. Levels are built on first use after each update(), as the
+    // bits of dutyLevels_ record.
+    mutable std::vector<DutySegment> dutyTable_;
+    mutable uint64_t dutyLevels_ = 0;
+
+    // The travel between folds of [start, mid - 1] and [mid, end]: from the
+    // last located node of the first into the first of the second, if both
+    // hold one, as foldDuty() puts it.
+    [[nodiscard]] Duration dutyEdge(size_t start, size_t mid, size_t end) const;
+
+    void buildDutyLevel(size_t level) const;
+
+    // foldDuty() over [start, end], start < end, for this route's own
+    // profile and vehicle type, read from dutyTable_.
+    [[nodiscard]] DutySegment rangeDuty(size_t start, size_t end) const;
 
     struct DurationSummary
     {
