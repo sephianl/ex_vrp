@@ -39,12 +39,23 @@ defmodule ExVrp.DutySegmentDifferentialTest do
   defp limit(range), do: one_of([constant(@int_max), integer(range)])
 
   defp limits do
-    tuple({limit(1..1_500), limit(1..800), integer(0..300), integer(0..300), integer(0..300)})
+    gen all(
+          {duty, drive, duty_carry_in, drive_carry_in, duty_after_end} <-
+            tuple({limit(1..1_500), limit(1..800), integer(0..300), integer(0..300), integer(0..300)}),
+          extra <- one_of([constant(0), constant(:infinity), integer(1..600)]),
+          count <- frequency([{1, constant(0)}, {3, integer(1..3)}])
+        ) do
+      {duty, drive, duty_carry_in, drive_carry_in, duty_after_end, reduced(duty, extra), count}
+    end
   end
+
+  defp reduced(_duty, :infinity), do: @int_max
+  defp reduced(@int_max, _extra), do: @int_max
+  defp reduced(duty, extra), do: duty + extra
 
   defp route do
     gen all(
-          tokens <- list_of(token(), min_length: 1, max_length: 9),
+          tokens <- list_of(token(), min_length: 1, max_length: 14),
           travel <- list_of(integer(0..400), length: length(tokens)),
           splits <- list_of(integer(0..100), length: length(tokens)),
           limits <- limits()

@@ -208,11 +208,21 @@ defmodule ExVrp.DutyPeriodsTest do
     @second_rest 6
     @sweep_points @points ++ [{7000, 0}]
 
-    defp sweep_data do
-      first = vehicle(rule: [duty_carry_in: 120, drive_carry_in: 60, duty_after_end: 40])
+    # Reduced rests on both types, with different limits and counts, or none.
+    defp reduced_rests(true = _reduced, :first), do: [reduced_max_duty: 900, max_reduced_rests: 1]
+    defp reduced_rests(true = _reduced, :second), do: [reduced_max_duty: 820, max_reduced_rests: 2]
+    defp reduced_rests(false = _reduced, _type), do: []
+
+    defp sweep_data(reduced) do
+      first =
+        vehicle(rule: [duty_carry_in: 120, drive_carry_in: 60, duty_after_end: 40] ++ reduced_rests(reduced, :first))
 
       second =
-        vehicle(rule: [rest_duration: 600, max_duty: 700, max_drive: 480, drive_carry_in: 60, duty_after_end: 90])
+        vehicle(
+          rule:
+            [rest_duration: 600, max_duty: 700, max_drive: 480, drive_carry_in: 60, duty_after_end: 90] ++
+              reduced_rests(reduced, :second)
+        )
 
       {:ok, data} =
         Model.new()
@@ -243,9 +253,9 @@ defmodule ExVrp.DutyPeriodsTest do
     defp operator(:swap_tails),
       do: {&Native.create_swap_tails_nif/1, &Native.swap_tails_evaluate_nif/4, &Native.swap_tails_apply_nif/3}
 
-    defp improving_move_mismatches(name, {visits1, visits2}, u_idx, v_idx) do
+    defp improving_move_mismatches(reduced, name, {visits1, visits2}, u_idx, v_idx) do
       {create, evaluate, apply} = operator(name)
-      data = sweep_data()
+      data = sweep_data(reduced)
       {:ok, evaluator} = Native.create_cost_evaluator(load_penalties: [0.0], tw_penalty: 1.0, dist_penalty: 1.0)
 
       route1 = Native.make_search_route_nif(data, visits1, 0, 0)
@@ -272,7 +282,13 @@ defmodule ExVrp.DutyPeriodsTest do
       end
     end
 
-    test "is priced exactly, across rests, breaks, carries and vehicle types" do
+    for {reduced, suffix} <- [{false, ""}, {true, ", with reduced rests"}] do
+      test "is priced exactly, across rests, breaks, carries and vehicle types#{suffix}" do
+        assert improving_move_mismatches(unquote(reduced)) == []
+      end
+    end
+
+    defp improving_move_mismatches(reduced) do
       route_pairs = [
         {[@a, @b, @rest, @c], []},
         {[@a, @rest, @b], [@c]},
@@ -289,15 +305,12 @@ defmodule ExVrp.DutyPeriodsTest do
         {[@rest, @second_rest, @a], [@b, @c]}
       ]
 
-      mismatches =
-        for name <- [:exchange10, :exchange20, :exchange21, :swap_tails],
-            {visits1, visits2} = routes <- route_pairs,
-            u_idx <- 1..length(visits1),
-            v_idx <- 0..length(visits2),
-            mismatch <- improving_move_mismatches(name, routes, u_idx, v_idx),
-            do: {name, routes, u_idx, v_idx, mismatch}
-
-      assert mismatches == []
+      for name <- [:exchange10, :exchange20, :exchange21, :swap_tails],
+          {visits1, visits2} = routes <- route_pairs,
+          u_idx <- 1..length(visits1),
+          v_idx <- 0..length(visits2),
+          mismatch <- improving_move_mismatches(reduced, name, routes, u_idx, v_idx),
+          do: {name, routes, u_idx, v_idx, mismatch}
     end
   end
 
@@ -310,9 +323,12 @@ defmodule ExVrp.DutyPeriodsTest do
     @long_second_rest 12
     @long_break 13
 
-    defp long_data do
+    defp long_data(reduced) do
       points = [{0, 0} | Enum.map(@long_clients, &{100 * &1, rem(&1, 3) * 80})] ++ [{0, 0}, {0, 0}, {0, 0}]
-      rule = [rest_duration: 600, max_duty: 700, max_drive: 480, duty_carry_in: 90, drive_carry_in: 60]
+
+      rule =
+        [rest_duration: 600, max_duty: 700, max_drive: 480, duty_carry_in: 90, drive_carry_in: 60] ++
+          reduced_rests(reduced, :second)
 
       model =
         Enum.reduce(@long_clients, Model.add_depot(Model.new(), []), fn client, model ->
@@ -355,8 +371,14 @@ defmodule ExVrp.DutyPeriodsTest do
       [{delta, route_cost(route) - before}]
     end
 
-    test "is priced exactly when improving, and never above what it costs" do
-      data = long_data()
+    for {reduced, suffix} <- [{false, ""}, {true, ", with reduced rests"}] do
+      test "is priced exactly when improving, and never above what it costs#{suffix}" do
+        assert_long_route_moves_priced(unquote(reduced))
+      end
+    end
+
+    defp assert_long_route_moves_priced(reduced) do
+      data = long_data(reduced)
       clients = Enum.to_list(@long_clients)
 
       routes = [
