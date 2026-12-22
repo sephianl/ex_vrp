@@ -94,6 +94,16 @@ public:
     [[nodiscard]] inline Duration duration() const;
 
     /**
+     * The duration of the segment's trips without waiting for its start: a
+     * floor on duration(), and on the duration of any segment merged or
+     * finalised from it, since merging and finalising only add to it.
+     */
+    [[nodiscard]] Duration durationFloor() const
+    {
+        return cumDuration_ + duration_;
+    }
+
+    /**
      * Total travel duration over every edge merged into this segment, across
      * trips. Service, waiting and release-time idling are not driving.
      */

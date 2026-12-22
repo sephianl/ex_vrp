@@ -158,8 +158,18 @@ defmodule ExVrp.BreakNodesTest do
       Native.search_route_update_nif(route1)
       Native.search_route_update_nif(route2)
 
-      assert delta == route_cost(route1) + route_cost(route2) - before
-      delta
+      # An improving move's delta is exact. One that is not may stop at a
+      # bound, such as the proposals' duration floor, and then reads as a
+      # lower bound on the change that still does not improve.
+      actual = route_cost(route1) + route_cost(route2) - before
+
+      if delta < 0 or actual < 0 do
+        assert delta == actual
+      else
+        assert delta <= actual
+      end
+
+      actual
     end
 
     test "Exchange10 leaving a break at the head of the rest of the route" do
