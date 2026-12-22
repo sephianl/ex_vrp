@@ -301,6 +301,89 @@ defmodule ExVrp.DutyPeriodsTest do
     end
   end
 
+  describe "every move within a long route" do
+    # Ten clients along a zigzag, two rests and a break: routes long enough
+    # that the stretch an intra-route move jumps reads the route's duty table
+    # rather than folding node by node.
+    @long_clients 1..10
+    @long_rest 11
+    @long_second_rest 12
+    @long_break 13
+
+    defp long_data do
+      points = [{0, 0} | Enum.map(@long_clients, &{100 * &1, rem(&1, 3) * 80})] ++ [{0, 0}, {0, 0}, {0, 0}]
+      rule = [rest_duration: 600, max_duty: 700, max_drive: 480, duty_carry_in: 90, drive_carry_in: 60]
+
+      model =
+        Enum.reduce(@long_clients, Model.add_depot(Model.new(), []), fn client, model ->
+          Model.add_client(model, service_duration: @service, tw_early: 0, tw_late: long_tw_late(client))
+        end)
+
+      {:ok, data} =
+        model
+        |> Model.add_client(required: false, is_break: true, is_rest: true)
+        |> Model.add_client(required: false, is_break: true, is_rest: true)
+        |> Model.add_client(required: false, is_break: true)
+        |> Model.add_vehicle_type(vehicle(rule: rule))
+        |> Model.set_euclidean_matrices(points)
+        |> Model.to_problem_data()
+
+      data
+    end
+
+    defp long_tw_late(6), do: 2500
+    defp long_tw_late(_client), do: 100_000
+
+    defp intra_route_move(data, name, visits, u_idx, v_idx) do
+      {create, evaluate, apply} = operator(name)
+      {:ok, evaluator} = Native.create_cost_evaluator(load_penalties: [0.0], tw_penalty: 1.0, dist_penalty: 1.0)
+
+      route = Native.make_search_route_nif(data, visits, 0, 0)
+      before = route_cost(route)
+      op = create.(data)
+      u = Native.search_route_get_node_nif(route, u_idx)
+      v = Native.search_route_get_node_nif(route, v_idx)
+
+      apply_evaluated(evaluate.(op, u, v, evaluator), fn -> apply.(op, u, v) end, route, before)
+    end
+
+    defp apply_evaluated(0, _apply, _route, _before), do: []
+
+    defp apply_evaluated(delta, apply, route, before) do
+      :ok = apply.()
+      Native.search_route_update_nif(route)
+      [{delta, route_cost(route) - before}]
+    end
+
+    test "is priced exactly when improving, and never above what it costs" do
+      data = long_data()
+      clients = Enum.to_list(@long_clients)
+
+      routes = [
+        clients,
+        Enum.reverse(clients),
+        List.insert_at(List.insert_at(clients, 8, @long_second_rest), 4, @long_rest),
+        [1, 2, @long_rest, 3, 4, 5, @long_break, 6, 7, @long_second_rest, 8, 9, 10],
+        [@long_rest | Enum.take(clients, 5)] ++ [@long_second_rest | Enum.drop(clients, 5)]
+      ]
+
+      evaluated =
+        for name <- [:exchange10, :exchange20, :exchange21],
+            visits <- routes,
+            u_idx <- 1..length(visits),
+            v_idx <- 1..length(visits),
+            u_idx != v_idx,
+            {delta, applied} <- intra_route_move(data, name, visits, u_idx, v_idx),
+            do: {name, visits, u_idx, v_idx, delta, applied}
+
+      improving = Enum.filter(evaluated, fn {_, _, _, _, delta, _} -> delta < 0 end)
+
+      assert Enum.count(improving, fn {_, _, u_idx, v_idx, _, _} -> abs(u_idx - v_idx) >= 5 end) > 0
+      assert Enum.reject(improving, fn {_, _, _, _, delta, applied} -> delta == applied end) == []
+      assert Enum.reject(evaluated, fn {_, _, _, _, delta, applied} -> delta <= applied end) == []
+    end
+  end
+
   describe "pool" do
     test "a vehicle without a shift gets breaks for each duty period, not the cap for each" do
       {:ok, data} = Model.to_problem_data(model())
