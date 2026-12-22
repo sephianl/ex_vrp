@@ -1193,8 +1193,12 @@ public:
     /**
      * @return The true duty overrun on this route: duty past
      *         maxDutyPeriod and driving past maxDutyDrive, summed over its
-     *         duty periods. Not part of timeWarp() (see virtualRests());
-     *         ex_vrp::Route counts it as time warp, as dutyExcess().
+     *         duty periods. Part of timeWarp(), as ex_vrp::Route counts it
+     *         (dutyExcess()), on top of the virtualRests() that would fix it:
+     *         a virtual rest only lengthens the route at its end, so it
+     *         misses the windows a real rest in the period pushes later, and
+     *         without the excess the search kept packing periods past their
+     *         limit that BreakRepair then turned into time warp.
      */
     [[nodiscard]] inline Duration totalDutyExcess() const;
 
@@ -2292,7 +2296,7 @@ Duration Route::timeWarp() const
 Duration Route::timelineTimeWarp() const
 {
     assert(!dirty);
-    return timeWarp_ - driveExcess_;
+    return timeWarp_ - driveExcess_ - totalDutyExcess_;
 }
 
 size_t Route::virtualBreaks() const
@@ -2662,12 +2666,14 @@ std::pair<Cost, Duration> Route::Proposal<Segments...>::foldDuration() const
     // the WithBreaks fold; without one they are known to be none.
     Duration extra = 0;
     Duration latestEnd = 0;
+    Duration dutyExcess = 0;
     if constexpr (WithBreaks)
     {
+        auto const duty = dutyCost();
         extra = static_cast<Duration>(missingBreaks()) * vehType.breakDuration
-                + static_cast<Duration>(dutyCost().missing)
-                      * vehType.restDuration;
+                + static_cast<Duration>(duty.missing) * vehType.restDuration;
         latestEnd = extra > 0 ? route()->durAt.back().startLate() : 0;
+        dutyExcess = duty.excess;
     }
 
     // Finalising is expensive with duration segments. However, finaliseFront is
@@ -2741,9 +2747,10 @@ std::pair<Cost, Duration> Route::Proposal<Segments...>::foldDuration() const
         auto const cost = unitDurationCost * static_cast<Cost>(duration)
                           + unitOvertimeCost * static_cast<Cost>(overtime)
                           + vehType.extendedDriveCost(ds.drive());
-        // Drive excess is penalty-only, so it joins the time warp only after
-        // endTime and overtime are derived above.
-        return std::make_pair(cost, timeWarp + ds.driveExcess(maxDrive));
+        // Drive and duty excess are penalty-only, so they join the time warp
+        // only after endTime and overtime are derived above.
+        return std::make_pair(
+            cost, timeWarp + ds.driveExcess(maxDrive) + dutyExcess);
     };
 
     return std::apply(fn, detail::reverse(segments_));

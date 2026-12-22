@@ -39,15 +39,22 @@ defmodule ExVrp.IteratedLocalSearch do
       worsening moves.
     - `exhaustive_on_best` - Whether to polish each new best with a search that
       does not perturb it first (default: `true`, as PyVRP #988 does).
+    - `max_local_search_ms` - The longest one local search call may run, in
+      milliseconds, within what is left of `max_runtime` (default: `5_000`).
+      A call normally takes milliseconds, but one that does not settle, as a
+      descent under rest rules from a plan far from legal can, would otherwise
+      take the whole budget and leave the search a single iteration.
     """
     defstruct max_no_improvement: 800,
               history_size: 300,
-              exhaustive_on_best: true
+              exhaustive_on_best: true,
+              max_local_search_ms: 5_000
 
     @type t :: %__MODULE__{
             max_no_improvement: pos_integer(),
             history_size: pos_integer(),
-            exhaustive_on_best: boolean()
+            exhaustive_on_best: boolean(),
+            max_local_search_ms: pos_integer()
           }
   end
 
@@ -272,7 +279,7 @@ defmodule ExVrp.IteratedLocalSearch do
           {:ok, max_eval} = PenaltyManager.max_cost_evaluator(state.penalty_manager)
           {:ok, empty} = Native.create_solution_from_routes(state.problem_data, [])
 
-          {:ok, fresh} = Native.local_search_search_run(restart_ls, empty, max_eval, remaining_timeout_ms(state))
+          {:ok, fresh} = Native.local_search_search_run(restart_ls, empty, max_eval, local_search_timeout_ms(state))
           {fresh, Native.solution_penalised_cost(fresh, state.cost_eval)}
         else
           {state.best, Native.solution_penalised_cost(state.best, state.cost_eval)}
@@ -333,7 +340,7 @@ defmodule ExVrp.IteratedLocalSearch do
 
   # Apply local search to generate candidate
   defp search_step(state) do
-    timeout_ms = remaining_timeout_ms(state)
+    timeout_ms = local_search_timeout_ms(state)
 
     # Use persistent LocalSearch for performance
     # RNG is stored in the LocalSearch resource and advances across calls,
@@ -406,7 +413,7 @@ defmodule ExVrp.IteratedLocalSearch do
         state.local_search,
         state.candidate,
         state.cost_eval,
-        remaining_timeout_ms(state),
+        local_search_timeout_ms(state),
         true
       )
 
@@ -526,13 +533,14 @@ defmodule ExVrp.IteratedLocalSearch do
     end
   end
 
-  # Remaining time budget in milliseconds (0 means no timeout).
-  # round/1 ensures integer for NIF when max_runtime_ms is a float.
-  defp remaining_timeout_ms(%{max_runtime_ms: nil}), do: 0
+  # The time one local search call may take: what is left of the budget, at most
+  # max_local_search_ms. round/1 ensures an integer for the NIF when max_runtime_ms is a float.
+  defp local_search_timeout_ms(%{max_runtime_ms: nil, params: params}), do: params.max_local_search_ms
 
-  defp remaining_timeout_ms(state) do
+  defp local_search_timeout_ms(%{params: params} = state) do
     elapsed_ms = System.monotonic_time(:millisecond) - state.start_time
-    max(round(state.max_runtime_ms) - elapsed_ms, 1)
+    remaining_ms = max(round(state.max_runtime_ms) - elapsed_ms, 1)
+    min(remaining_ms, params.max_local_search_ms)
   end
 
   # Build Solution struct from solution reference
