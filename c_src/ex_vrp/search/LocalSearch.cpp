@@ -138,13 +138,15 @@ ex_vrp::Solution LocalSearch::search(ex_vrp::Solution const &solution,
     // virtual, and the real ones repair places can leave the routes costing
     // more than the search thought, so it searches again around them while
     // that keeps lowering the cost. A single repair after the descent left a
-    // multi-day warm start under rest rules with days of time warp.
+    // multi-day warm start under rest rules with days of time warp. A repair
+    // that costs no more than the search priced needs no second look.
     static constexpr int MAX_REPAIR_ROUNDS = 15;
     auto previousCost = std::numeric_limits<Cost>::max();
     for (int round = 0; round < MAX_REPAIR_ROUNDS; ++round)
     {
         search(costEvaluator, Reach::UntilConverged);
 
+        auto const searched = penalisedCost(costEvaluator);
         if (!repairBreaks(costEvaluator))
             break;
 
@@ -153,7 +155,7 @@ ex_vrp::Solution LocalSearch::search(ex_vrp::Solution const &solution,
             break;
 
         auto const cost = penalisedCost(costEvaluator);
-        if (cost >= previousCost)
+        if (cost <= searched || cost >= previousCost)
             break;
 
         previousCost = cost;
