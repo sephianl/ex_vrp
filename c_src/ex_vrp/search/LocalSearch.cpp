@@ -139,10 +139,16 @@ ex_vrp::Solution LocalSearch::search(ex_vrp::Solution const &solution,
     // more than the search thought, so it searches again around them while
     // that keeps lowering the cost. A single repair after the descent left a
     // multi-day warm start under rest rules with days of time warp. A repair
-    // that costs no more than the search priced needs no second look.
-    static constexpr int MAX_REPAIR_ROUNDS = 15;
+    // that costs no more than the search priced needs no second look, and
+    // breaks alone are short enough that their repair needs none either.
+    auto const &types = data.vehicleTypes();
+    auto const withRests
+        = std::any_of(types.begin(),
+                      types.end(),
+                      [](auto const &type) { return type.hasRestRule(); });
+    int const maxRounds = withRests ? 15 : 1;
     auto previousCost = std::numeric_limits<Cost>::max();
-    for (int round = 0; round < MAX_REPAIR_ROUNDS; ++round)
+    for (int round = 0; round < maxRounds; ++round)
     {
         search(costEvaluator, Reach::UntilConverged);
 
