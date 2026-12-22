@@ -108,6 +108,13 @@ public:
                                                   DutyLimits const &limits);
 
     /**
+     * merge(edge, *this, second), in place: a fold appends each next segment
+     * without copying what it has folded so far.
+     */
+    inline void
+    append(Duration edge, DutySegment const &second, DutyLimits const &limits);
+
+    /**
      * What this segment's periods cost, as a whole route: the first period
      * takes the carries in, the last the duty after the end.
      */
@@ -180,6 +187,18 @@ DutySegment DutySegment::merge(Duration edge,
                                DutyLimits const &limits)
 {
     DutySegment merged = first;
+    merged.append(edge, second, limits);
+    return merged;
+}
+
+void DutySegment::append(Duration edge,
+                         DutySegment const &second,
+                         DutyLimits const &limits)
+{
+    // Every read of what is folded so far happens before it is overwritten,
+    // so `first` and `merged` may be this same segment.
+    DutySegment const &first = *this;
+    DutySegment &merged = *this;
 
     if (second.rests_ == 0)
     {
@@ -196,7 +215,7 @@ DutySegment DutySegment::merge(Duration edge,
             merged.tailLocated_ = first.tailLocated_ || second.headLocated_;
         }
 
-        return merged;
+        return;
     }
 
     // The leg into second is driven after its leading pauses, so after its
@@ -241,8 +260,6 @@ DutySegment DutySegment::merge(Duration edge,
         merged.rests_ += second.rests_ - 2;
         merged.closed_ += second.closed_;
     }
-
-    return merged;
 }
 
 void DutySegment::open(DurationSegment const &next,
