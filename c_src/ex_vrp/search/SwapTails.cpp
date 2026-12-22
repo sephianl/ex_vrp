@@ -73,8 +73,14 @@ ex_vrp::Cost tailSwapDurationBound(ex_vrp::ProblemData const &data,
         travel += dur(cut->client(), (*from)[first]->client())
                   + dur((*from)[last]->client(), toEnd);
 
-        for (auto idx = first + 1; idx <= last; ++idx)
-            travel += dur((*from)[idx - 1]->client(), (*from)[idx]->client());
+        // The tail's inner travel, from `from`'s prefix sums when it shares
+        // `to`'s profile; otherwise edge by edge in `to`'s.
+        if (from->profile() == to->profile())
+            travel += from->travelTo(last) - from->travelTo(first);
+        else
+            for (auto idx = first + 1; idx <= last; ++idx)
+                travel
+                    += dur((*from)[idx - 1]->client(), (*from)[idx]->client());
 
         service += from->clientService() - from->clientServiceTo(tail->idx());
     }
