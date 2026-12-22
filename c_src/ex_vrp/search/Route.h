@@ -443,7 +443,7 @@ private:
         // Travel over the segment's own edges plus its clients' service, a
         // floor on its duration (service only in another profile).
         [[gnu::always_inline]] inline Duration floorDuration(
-            size_t profile) const;
+            Route const *proposed) const;
     };
 
     /**
@@ -483,7 +483,7 @@ private:
                                        size_t vehicleType) const;
         inline LoadSegment const &load(size_t dimension) const;
         [[gnu::always_inline]] inline Duration floorDuration(
-            size_t profile) const;
+            Route const *proposed) const;
 
     private:
         template <ClockQuantity Quantity> inline DriveClock clockOver() const;
@@ -557,7 +557,7 @@ private:
         }
         inline LoadSegment load(size_t dimension) const;
         [[gnu::always_inline]] inline Duration floorDuration(
-            size_t profile) const;
+            Route const *proposed) const;
     };
 
     ProblemData const &data;
@@ -581,6 +581,11 @@ private:
     // Whether the vehicle type limits its duty periods, so its routes may
     // need rests. A rest rule comes with a break rule (ProblemData checks).
     bool const hasRestRule_;
+
+    // The least a break or rest node lasts on this route's vehicle type, for
+    // Proposal::durationFloorCost(): its break duration, or the shorter of
+    // its break and rest durations when the problem has rest clients.
+    Duration pauseFloor_ = 0;
 
     [[nodiscard]] static bool
     durationCostApplies(ProblemData const &data,
@@ -2769,38 +2774,43 @@ std::pair<Cost, Duration> Route::Proposal<Segments...>::foldDuration() const
     return std::apply(fn, detail::reverse(segments_));
 }
 
-Duration Route::SegmentAfter::floorDuration(size_t profile) const
+// On its own route the segment's duration segment is what the proposal fold
+// merges, waiting and breaks included; elsewhere only its service is certain.
+Duration Route::SegmentAfter::floorDuration(Route const *proposed) const
 {
-    auto const service
-        = route_.clientService_
-          - (start == 0 ? Duration(0) : route_.serviceTo_[start - 1]);
-    if (profile != route_.profile())
-        return service;
+    if (proposed == &route_)
+        return route_.durAfter[start].durationFloor();
 
-    auto const firstReal = route_.realAt<true>(start);
-    return route_.travel_ - route_.travelTo_[firstReal] + service;
+    return route_.clientService_
+           - (start == 0 ? Duration(0) : route_.serviceTo_[start - 1]);
 }
 
-Duration Route::SegmentBefore::floorDuration(size_t profile) const
+Duration Route::SegmentBefore::floorDuration(Route const *proposed) const
 {
-    auto const service = route_.serviceTo_[end];
-    return profile == route_.profile() ? route_.travelTo_[end] + service
-                                       : service;
+    if (proposed == &route_)
+        return route_.durBefore[end].durationFloor();
+
+    return route_.serviceTo_[end];
 }
 
-Duration Route::SegmentBetween::floorDuration(size_t profile) const
+// Travel over the segment's edges, its clients' service, and its breaks and
+// rests at the least they last on the proposed route's vehicle type.
+Duration Route::SegmentBetween::floorDuration(Route const *proposed) const
 {
+    auto const pauses
+        = static_cast<Duration>(numBreaks()) * proposed->pauseFloor_;
     if (!hasLocation<true>())  // only breaks, which are no clients
-        return 0;
+        return pauses;
 
     auto const service
         = route_.serviceTo_[end]
           - (start == 0 ? Duration(0) : route_.serviceTo_[start - 1]);
-    if (profile != route_.profile())
-        return service;
+    if (proposed->profile() != route_.profile())
+        return service + pauses;
 
     auto const firstReal = route_.realAt<true>(start);
-    return route_.travelTo_[end] - route_.travelTo_[firstReal] + service;
+    return route_.travelTo_[end] - route_.travelTo_[firstReal] + service
+           + pauses;
 }
 
 template <Segment... Segments>
@@ -2818,13 +2828,13 @@ template <Segment... Segments>
 template <bool WithBreaks>
 Duration Route::Proposal<Segments...>::foldFloor() const
 {
-    auto const profile = route()->profile();
-    auto const &matrix = route()->data.durationMatrix(profile);
+    auto const *proposed = route();
+    auto const &matrix = proposed->data.durationMatrix(proposed->profile());
 
     auto const own = [&](auto const &segment) -> Duration
     {
-        if constexpr (requires { segment.floorDuration(profile); })
-            return segment.floorDuration(profile);
+        if constexpr (requires { segment.floorDuration(proposed); })
+            return segment.floorDuration(proposed);
         else
             return 0;
     };

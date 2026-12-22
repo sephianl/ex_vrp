@@ -101,6 +101,14 @@ Route::Route(ProblemData const &data, size_t idx, size_t vehicleType)
       excessLoad_(data.numLoadDimensions()),
       loadedDimensions_(data.loadedDimensions())
 {
+    pauseFloor_ = vehicleType_.breakDuration;
+    for (size_t loc = data.numDepots(); loc != data.numLocations(); ++loc)
+        if (data.isBreak(loc) && data.isRest(loc))
+        {
+            pauseFloor_ = std::min(pauseFloor_, vehicleType_.restDuration);
+            break;
+        }
+
     clear();
 }
 
