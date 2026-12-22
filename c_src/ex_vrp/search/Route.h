@@ -2842,8 +2842,8 @@ Route::Proposal<Segments...>::foldDuration([[maybe_unused]] Prune const &prune) 
                           + vehType.extendedDriveCost(ds.drive());
         // Drive and duty excess are penalty-only, so they join the time warp
         // only after endTime and overtime are derived above.
-        return std::make_pair(
-            cost, timeWarp + ds.driveExcess(maxDrive) + dutyExcess);
+        return std::make_pair(cost,
+                              timeWarp + ds.driveExcess(maxDrive) + dutyExcess);
     };
 
     return std::apply(fn, detail::reverse(segments_));
