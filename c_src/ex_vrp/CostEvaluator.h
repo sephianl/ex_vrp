@@ -444,11 +444,14 @@ bool CostEvaluator::deltaCost(Cost &out,
     // route has zero penalty cost, and an empty proposal returns zero.
     out += proposal.penalty();
 
-    // A caller without a bound of its own gets the proposal's duration floor,
-    // so a move that cannot improve stops before the load and duration folds.
+    // Unless the caller's own bound already rules the move out, the bound is
+    // raised to the proposal's duration floor, which counts waiting and breaks
+    // where the operators' travel-and-service bounds do not, so a move that
+    // cannot improve stops before the load and duration folds.
     if constexpr (!exact && requires { proposal.durationFloorCost(); })
-        if (durationBound == 0 && out < 0)
-            durationBound = proposal.durationFloorCost();
+        if (out + durationBound < 0)
+            durationBound
+                = std::max(durationBound, proposal.durationFloorCost());
 
     if constexpr (!skipLoad)
     {
@@ -520,9 +523,10 @@ bool CostEvaluator::deltaCost(Cost &out,
 
     // As in the single-route overload.
     if constexpr (!exact && requires { uProposal.durationFloorCost(); })
-        if (durationBound == 0 && out < 0)
-            durationBound
-                = uProposal.durationFloorCost() + vProposal.durationFloorCost();
+        if (out + durationBound < 0)
+            durationBound = std::max(durationBound,
+                                     uProposal.durationFloorCost()
+                                         + vProposal.durationFloorCost());
 
     if constexpr (!skipLoad)
     {
