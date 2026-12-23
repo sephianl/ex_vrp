@@ -325,6 +325,12 @@ Benchmark caveats:
   start) per rule mode, reporting setup, first three iterations, steady-state ms/iteration,
   clients planned and the search/repair price gap of rests and breaks. Costs are in production
   magnitude on purpose: penalties saturate at `MAX_PENALTY`, and that changes what setup does.
+  The CI A/B runs it on both refs (`EU561Comparison`: counts are exact per seed, so deltas are
+  the code's; fails only on a crash or a mode losing every feasible seed), and `Speed` counts the
+  tiny and medium weeks as `eu561_<size>_<mode>`. The harness is HEAD's on both refs, so it must
+  compile against an older solver: no struct literal with a field the base may lack
+  (`Benchmark.uncapped/0` uses `struct/2`), and a mode the base lacks is skipped via
+  `Fleet.supported?/1`.
 - Literature quality is `dev/literature/` behind `mix bench.lit.fetch`/`bench.lit.run`/`bench.lit.report`:
   gaps on PyVRP/Instances (X, HFVRP, MTVRPTWR, MDVRPTW) and CVRPLib (Solomon, Homberger–Gehring
   200, DIMACS ORTEC/Loggi). PyVRP is compared through its _published_ per-version averages

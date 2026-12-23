@@ -4,8 +4,9 @@ on:
   pull_request:
     types: [labeled, synchronize]
 
-# Three jobs, all on GitHub-hosted runners: `quality` solves the corpus on both refs,
-# `speed` counts the solver's instructions per iteration on both refs under Callgrind
+# Three jobs, all on GitHub-hosted runners: `quality` solves the corpus and the synthetic
+# EU 561 weeks (`mix bench.eu561`) on both refs, `speed` counts the solver's instructions
+# per iteration on both refs under Callgrind, the tiny and medium EU 561 weeks among them
 # (hosted runners expose no hardware counters, and our self-hosted fleet serves only
 # private repositories), and `report` compares both and posts one verdict.
 #
@@ -57,6 +58,20 @@ jobs:
           mix compile
           mix bench.run --out /tmp/results-head.json --ref head --seeds 1,2,3,4 --budget-cap 60
 
+      # The EU 561 weeks stop on iteration counts with the local search cap lifted, so every
+      # count repeats per seed and ref and runs may share the four cores without moving one.
+      # Tiny and medium (about a minute) run four seeds, the full week (several minutes a run)
+      # two. A step that fails leaves its file missing: on HEAD, bench.compare then fails
+      # each of the baseline's runs as missing; on BASE it notes them. So these steps may fail
+      # without stopping the job, and the verdict still says what happened.
+      - name: EU 561 corpus, tiny + medium, HEAD
+        continue-on-error: true
+        run: mix bench.eu561 --sizes tiny,medium --seeds 1,2,3,4 --iterations 400 --concurrency 4 --out /tmp/eu561-small-head.json --ref head
+
+      - name: EU 561 corpus, full, HEAD
+        continue-on-error: true
+        run: mix bench.eu561 --sizes full --seeds 1,2 --iterations 100 --concurrency 4 --out /tmp/eu561-full-head.json --ref head
+
       # NOTE: We only revert the solver sources (lib/ and c_src/) to the PR base.
       # The benchmark harness (dev/, priv/benchmark_data/, mix tasks) intentionally stays at
       # HEAD for both runs so that both refs are evaluated under identical harness conditions.
@@ -80,11 +95,23 @@ jobs:
           mix compile --force
           mix bench.run --out /tmp/results-base.json --ref base --seeds 1,2,3,4 --budget-cap 60
 
+      # A rule mode the BASE solver lacks (reduced rests before 0.28.0) is skipped and listed
+      # in the JSON, and the report notes it instead of comparing it.
+      - name: EU 561 corpus, tiny + medium, BASE
+        continue-on-error: true
+        run: mix bench.eu561 --sizes tiny,medium --seeds 1,2,3,4 --iterations 400 --concurrency 4 --out /tmp/eu561-small-base.json --ref base
+
+      - name: EU 561 corpus, full, BASE
+        continue-on-error: true
+        run: mix bench.eu561 --sizes full --seeds 1,2 --iterations 100 --concurrency 4 --out /tmp/eu561-full-base.json --ref base
+
       - name: Upload quality results
         uses: actions/upload-artifact@v7
         with:
           name: quality-results
-          path: /tmp/results-*.json
+          path: |
+            /tmp/results-*.json
+            /tmp/eu561-*.json
 
   speed:
     if: contains(github.event.pull_request.labels.*.name, 'benchmark') && github.event.pull_request.head.repo.full_name == github.repository
@@ -196,14 +223,18 @@ jobs:
           merge-multiple: true
 
       # A job that failed leaves its results missing; bench.compare then fails on the
-      # missing file, and the comment says the benchmark produced no report.
+      # missing file, and the comment says the benchmark produced no report. A missing EU 561
+      # file is not fatal: see the EU 561 steps of `quality`.
       # set -o pipefail returns bench.compare's exit code (1 on regression), not tee's.
       - name: Compare
         run: |
           set -o pipefail
           mix deps.get
-          mix bench.compare "$RUNNER_TEMP/results/results-base.json" "$RUNNER_TEMP/results/results-head.json" \
-            --speed-base "$RUNNER_TEMP/results/speed-base.json" --speed-head "$RUNNER_TEMP/results/speed-head.json" \
+          results="$RUNNER_TEMP/results"
+          mix bench.compare "$results/results-base.json" "$results/results-head.json" \
+            --speed-base "$results/speed-base.json" --speed-head "$results/speed-head.json" \
+            --eu561-base "$results/eu561-small-base.json" --eu561-base "$results/eu561-full-base.json" \
+            --eu561-head "$results/eu561-small-head.json" --eu561-head "$results/eu561-full-head.json" \
             --markdown "$RUNNER_TEMP/report.md"
 
       - name: Post report comment
