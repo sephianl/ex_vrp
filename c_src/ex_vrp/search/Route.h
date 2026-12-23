@@ -1294,7 +1294,8 @@ public:
     /**
      * @return The true duty overrun on this route: duty past
      *         maxDutyPeriod and driving past maxDutyDrive, summed over its
-     *         duty periods, less the reduced-rest savings (DutySegment).
+     *         duty periods, less the reduced-rest and extended-drive
+     *         savings (DutySegment).
      *         Part of timeWarp(), as ex_vrp::Route counts it
      *         (dutyExcess()), on top of the virtualRests() that would fix it:
      *         a virtual rest only lengthens the route at its end, so it
@@ -2476,6 +2477,8 @@ bool Route::foldsDutyAs(size_t vehicleType) const
            && other.maxDutyDrive == vehicleType_.maxDutyDrive
            && other.reducedMaxDutyPeriod == vehicleType_.reducedMaxDutyPeriod
            && other.maxReducedRests == vehicleType_.maxReducedRests
+           && other.extendedMaxDutyDrive == vehicleType_.extendedMaxDutyDrive
+           && other.maxExtendedDrives == vehicleType_.maxExtendedDrives
            && other.breakDuration == vehicleType_.breakDuration;
 }
 

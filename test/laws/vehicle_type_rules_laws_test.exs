@@ -340,12 +340,16 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
         (fun x mem => by simp [(each x mem).2.2.2.2.1])
       have reduced := fun errors message => add_invalid_none (e + 1) errors
         (.function false "Elixir.ExVrp.Rests" "invalid_reduced_rests?" 1 #[]) message xs
-        (fun x mem => by simp [(each x mem).2.2.2.2.2])
+        (fun x mem => by simp [(each x mem).2.2.2.2.2.1])
+      have extended := fun errors message => add_invalid_none (e + 1) errors
+        (.function false "Elixir.ExVrp.Rests" "invalid_extended_drives?" 1 #[]) message xs
+        (fun x mem => by simp [(each x mem).2.2.2.2.2.2])
       simp [«rests_add_no_error_when_every_vehicle_type_keeps_the_rules:ensures/2», Elixir.ExVrp.Rests.«validate/2»,
         Lynx.Term.getMapKeys, Lynx.Term.compareExact_atoms, Elixir.ExVrp.Rests.«not_a_duty_rule_message/0»,
         Elixir.ExVrp.Rests.«non_positive_limit_message/0», Elixir.ExVrp.Rests.«non_integer_duration_message/0»,
         Elixir.ExVrp.Rests.«half_configured_message/0», Elixir.ExVrp.Rests.«carry_overruns_message/0»,
-        Elixir.ExVrp.Rests.«invalid_reduced_rests_message/0», rule, limit, duration, half, carry, reduced]
+        Elixir.ExVrp.Rests.«invalid_reduced_rests_message/0», Elixir.ExVrp.Rests.«invalid_extended_drives_message/0»,
+        rule, limit, duration, half, carry, reduced, extended]
       """
 
     law extended_drive_adds_no_error_when_every_vehicle_type_keeps_the_rules(errors, vehicle_types),
@@ -420,8 +424,9 @@ defmodule ExVrp.VehicleTypeRulesLawsTest do
   def keep_rest_rules?([vehicle_type | rest]) do
     case {Rests.not_a_duty_rule?(vehicle_type), Rests.non_positive_limit?(vehicle_type),
           Rests.non_integer_duration?(vehicle_type), Rests.half_configured?(vehicle_type),
-          Rests.carry_overruns?(vehicle_type), Rests.invalid_reduced_rests?(vehicle_type)} do
-      {false, false, false, false, false, false} -> keep_rest_rules?(rest)
+          Rests.carry_overruns?(vehicle_type), Rests.invalid_reduced_rests?(vehicle_type),
+          Rests.invalid_extended_drives?(vehicle_type)} do
+      {false, false, false, false, false, false, false} -> keep_rest_rules?(rest)
       _broken -> false
     end
   end

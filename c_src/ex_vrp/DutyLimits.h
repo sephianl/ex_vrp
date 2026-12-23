@@ -16,6 +16,10 @@ namespace ex_vrp
  * ``reducedDuty`` instead of ``duty``: those before a reduced daily rest
  * (EU 561/2006 art. 8(4)). The route's last period ends at its end depot, not
  * at a rest, so it never does.
+ *
+ * Up to ``maxExtendedDrives`` periods of a route, its last one included, may
+ * drive to ``extendedDrive`` instead of ``drive``: the extended daily driving
+ * times of EU 561/2006 art. 6(1). A period may take both allowances.
  */
 struct DutyLimits
 {
@@ -23,13 +27,19 @@ struct DutyLimits
     // between two weekly rests. DutySegment keeps this many savings.
     static constexpr size_t MAX_REDUCED_RESTS = 3;
 
-    Duration duty;                // Elapsed time, waiting included
-    Duration drive;               // Travel only
-    Duration dutyCarryIn;         // Duty before the route, in its first period
-    Duration driveCarryIn;        // Driving before the route, in its first
-    Duration dutyAfterEnd;        // Duty after the route, in its last period
-    Duration reducedDuty = duty;  // Duty before a reduced rest, >= duty
-    size_t maxReducedRests = 0;   // Periods that may run to reducedDuty
+    // The most extended drives a route can take: art. 6(1) allows two a
+    // week. DutySegment keeps this many savings.
+    static constexpr size_t MAX_EXTENDED_DRIVES = 2;
+
+    Duration duty;                   // Elapsed time, waiting included
+    Duration drive;                  // Travel only
+    Duration dutyCarryIn;            // Duty before the route, in its first
+    Duration driveCarryIn;           // Driving before the route, in its first
+    Duration dutyAfterEnd;           // Duty after the route, in its last
+    Duration reducedDuty = duty;     // Duty before a reduced rest, >= duty
+    size_t maxReducedRests = 0;      // Periods that may run to reducedDuty
+    Duration extendedDrive = drive;  // Driving of an extended period, >= drive
+    size_t maxExtendedDrives = 0;    // Periods that may drive extendedDrive
 };
 }  // namespace ex_vrp
 

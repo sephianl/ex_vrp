@@ -280,8 +280,10 @@ public:
      * Duty past the vehicle type's ``max_duty_period`` plus driving past its
      * ``max_duty_drive``, each summed over the duty periods between rests,
      * less what the ``max_reduced_rests`` periods it saves the most on save
-     * by running to ``reduced_max_duty_period`` (see DutySegment). Also
-     * counted in :meth:`time_warp`.
+     * by running to ``reduced_max_duty_period``, and what the
+     * ``max_extended_drives`` periods it saves the most on save by driving to
+     * ``extended_max_duty_drive`` (see DutySegment). Also counted in
+     * :meth:`time_warp`.
      */
     [[nodiscard]] Duration dutyExcess() const;
 

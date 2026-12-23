@@ -644,6 +644,15 @@ public:
      *     How many of a route's periods may run to
      *     ``reduced_max_duty_period``, at most 3. The cost picks them: those
      *     it saves the most excess on (see DutySegment).
+     * extended_max_duty_drive
+     *     Maximum travel of a period on at most ``max_extended_drives``
+     *     periods of a route, its last included: an extended daily driving
+     *     time (EU 561/2006 art. 6(1)). Equal to ``max_duty_drive`` when not
+     *     provided.
+     * max_extended_drives
+     *     How many of a route's periods may drive to
+     *     ``extended_max_duty_drive``, at most 2. The cost picks them, as it
+     *     picks the reduced rests, and a period may take both.
      * extended_drive_start
      *     Travel duration past which driving is priced: every unit of the
      *     route's travel beyond it costs ``unit_extended_drive_cost``.
@@ -718,6 +727,8 @@ public:
         Duration const dutyAfterEnd;          // Duty after the route ends
         Duration const reducedMaxDutyPeriod;  // Before a reduced rest
         size_t const maxReducedRests;         // Periods that may run so long
+        Duration const extendedMaxDutyDrive;  // Travel of an extended period
+        size_t const maxExtendedDrives;       // Periods that may drive so long
         Duration const extendedDriveStart;    // Travel past which driving costs
         Cost const unitExtendedDriveCost;     // Cost per unit of that travel
         std::vector<std::pair<Duration, Duration>> const
@@ -765,7 +776,9 @@ public:
             Duration extendedDriveStart = std::numeric_limits<Duration>::max(),
             Cost unitExtendedDriveCost = 0,
             std::optional<Duration> reducedMaxDutyPeriod = std::nullopt,
-            size_t maxReducedRests = 0);
+            size_t maxReducedRests = 0,
+            std::optional<Duration> extendedMaxDutyDrive = std::nullopt,
+            size_t maxExtendedDrives = 0);
 
         // Whether travel past extendedDriveStart is priced at all.
         [[nodiscard]] bool pricesExtendedDrive() const
@@ -825,7 +838,9 @@ public:
                     dutyDriveCarryIn,
                     dutyAfterEnd,
                     reducedMaxDutyPeriod,
-                    maxReducedRests};
+                    maxReducedRests,
+                    extendedMaxDutyDrive,
+                    maxExtendedDrives};
         }
 
         /**

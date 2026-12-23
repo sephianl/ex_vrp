@@ -151,7 +151,7 @@ defmodule ExVrp.ReducedRestsTest do
   end
 
   describe "duty segments" do
-    defp limits(count), do: {@max_duty, @int_max, 0, 0, 0, @reduced_max_duty, count}
+    defp limits(count), do: {@max_duty, @int_max, 0, 0, 0, @reduced_max_duty, count, @int_max, 0}
 
     @long {:visit, {840, 0, 0, @int_max, 0}}
     @tokens [@long, :rest, @long, :rest, @long, :rest, @long]

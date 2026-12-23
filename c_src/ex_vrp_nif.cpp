@@ -746,6 +746,8 @@ ProblemData::VehicleType decode_vehicle_type([[maybe_unused]] ErlNifEnv *env,
     int64_t duty_after_end = 0;
     int64_t reduced_max_duty_period = -1;  // Unset (nil): max_duty_period
     int64_t max_reduced_rests = 0;
+    int64_t extended_max_duty_drive = -1;  // Unset (nil): max_duty_drive
+    int64_t max_extended_drives = 0;
     int64_t extended_drive_start = std::numeric_limits<int64_t>::max();
     int64_t unit_extended_drive_cost = 0;
     int64_t unit_distance_cost = 1;
@@ -974,6 +976,8 @@ ProblemData::VehicleType decode_vehicle_type([[maybe_unused]] ErlNifEnv *env,
                 read("duty_after_end", &duty_after_end);
                 read("reduced_max_duty", &reduced_max_duty_period);
                 read("max_reduced_rests", &max_reduced_rests);
+                read("extended_max_drive", &extended_max_duty_drive);
+                read("max_extended_drives", &max_extended_drives);
             }
             else if (key_str == "unit_distance_cost")
             {
@@ -1179,7 +1183,11 @@ ProblemData::VehicleType decode_vehicle_type([[maybe_unused]] ErlNifEnv *env,
         reduced_max_duty_period < 0
             ? std::nullopt
             : std::optional<Duration>(Duration(reduced_max_duty_period)),
-        static_cast<size_t>(max_reduced_rests));
+        static_cast<size_t>(max_reduced_rests),
+        extended_max_duty_drive < 0
+            ? std::nullopt
+            : std::optional<Duration>(Duration(extended_max_duty_drive)),
+        static_cast<size_t>(max_extended_drives));
 }
 
 static_assert(std::endian::native == std::endian::little,
@@ -2716,8 +2724,15 @@ namespace
 using DurationFields = std::tuple<int64_t, int64_t, int64_t, int64_t, int64_t>;
 using DutyToken
     = std::variant<std::tuple<fine::Atom, DurationFields>, fine::Atom>;
-using DutyLimitFields
-    = std::tuple<int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t>;
+using DutyLimitFields = std::tuple<int64_t,
+                                   int64_t,
+                                   int64_t,
+                                   int64_t,
+                                   int64_t,
+                                   int64_t,
+                                   int64_t,
+                                   int64_t,
+                                   int64_t>;
 
 struct DutyLeaf
 {
@@ -2810,11 +2825,19 @@ std::tuple<int64_t, int64_t> duty_segment_cost_nif(ErlNifEnv *env,
                 driveCarryIn,
                 dutyAfterEnd,
                 reducedDuty,
-                maxReducedRests]
+                maxReducedRests,
+                extendedDrive,
+                maxExtendedDrives]
         = limitFields;
     if (reducedDuty < duty || maxReducedRests < 0
         || static_cast<size_t>(maxReducedRests) > DutyLimits::MAX_REDUCED_RESTS)
         throw std::invalid_argument("duty_segment_cost_nif: bad reduced rests");
+
+    if (extendedDrive < drive || maxExtendedDrives < 0
+        || static_cast<size_t>(maxExtendedDrives)
+               > DutyLimits::MAX_EXTENDED_DRIVES)
+        throw std::invalid_argument(
+            "duty_segment_cost_nif: bad extended drives");
 
     DutyLimits const limits = {duty,
                                drive,
@@ -2822,7 +2845,9 @@ std::tuple<int64_t, int64_t> duty_segment_cost_nif(ErlNifEnv *env,
                                driveCarryIn,
                                dutyAfterEnd,
                                reducedDuty,
-                               static_cast<size_t>(maxReducedRests)};
+                               static_cast<size_t>(maxReducedRests),
+                               extendedDrive,
+                               static_cast<size_t>(maxExtendedDrives)};
 
     if (tokens.empty())
         throw std::invalid_argument("duty_segment_cost_nif: no tokens");

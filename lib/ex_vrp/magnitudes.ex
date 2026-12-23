@@ -65,7 +65,8 @@ defmodule ExVrp.Magnitudes do
     :duty_carry_in,
     :drive_carry_in,
     :duty_after_end,
-    :reduced_max_duty
+    :reduced_max_duty,
+    :extended_max_drive
   ]
   @vehicle_type_distances [:max_distance, :max_distance_per_trip]
   @vehicle_type_time_unit_costs [:unit_duration_cost, :unit_overtime_cost]
@@ -82,6 +83,7 @@ defmodule ExVrp.Magnitudes do
     :overtime_start,
     :max_duty,
     :reduced_max_duty,
+    :extended_max_drive,
     :max_distance,
     :max_distance_per_trip,
     :capacity,
@@ -91,7 +93,8 @@ defmodule ExVrp.Magnitudes do
     :max_drive_between_breaks,
     :max_work_between_breaks,
     :max_duty,
-    :reduced_max_duty
+    :reduced_max_duty,
+    :extended_max_drive
   ]
 
   @doc "The largest finite number a model may hold."

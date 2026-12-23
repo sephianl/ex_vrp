@@ -5,26 +5,29 @@ defmodule ExVrp.Reference.DutySegment do
   and Lynx can prove its laws in Lean.
 
   Limits are the tuple of the C++ `DutyLimits`, `{duty, drive, duty_carry_in, drive_carry_in,
-  duty_after_end, reduced_duty, max_reduced_rests}`, and a cost is `{excess, missing}`. As in
-  the C++, only the fields a segment's rests make live are kept up to date: `first` once there
-  are two rests, `tail` once there is one. Elixir integers do not overflow, so the model agrees
-  with the NIF only where the C++'s `int64_t` sums stay in range.
+  duty_after_end, reduced_duty, max_reduced_rests, extended_drive, max_extended_drives}`, and a
+  cost is `{excess, missing}`. As in the C++, only the fields a segment's rests make live are
+  kept up to date: `first` once there are two rests, `tail` once there is one. Elixir integers
+  do not overflow, so the model agrees with the NIF only where the C++'s `int64_t` sums stay in
+  range.
 
-  `savings` holds the largest savings of the closed periods, `{excess, missing}`, largest first
-  and at most three, as `DutySavings` does; it stays empty when `max_reduced_rests` is 0.
+  A period's load is `{on_duty, driving}`, carries included. `reduced` and `extended` hold the
+  loads of the closed periods each allowance saves the most on, largest saving first, at most
+  three and two, as `LargestSavings` does; each stays empty when its allowance's count is 0.
   """
 
   alias ExVrp.Reference.DurationSegment
 
   @int_max 9_223_372_036_854_775_807
   @unconstrained {0, 0, 0, @int_max, 0, 0, 0, @int_max, 0}
-  @max_reduced_rests 3
+  @kept %{reduced: 3, extended: 2}
 
   defstruct head: @unconstrained,
             first: @unconstrained,
             tail: @unconstrained,
             closed: {0, 0},
-            savings: [],
+            reduced: [],
+            extended: [],
             rests: 0,
             head_located: false,
             tail_located: false
@@ -34,13 +37,18 @@ defmodule ExVrp.Reference.DutySegment do
           first: DurationSegment.t(),
           tail: DurationSegment.t(),
           closed: cost(),
-          savings: [cost()],
+          reduced: [load()],
+          extended: [load()],
           rests: non_neg_integer(),
           head_located: boolean(),
           tail_located: boolean()
         }
   @type cost :: {integer(), integer()}
-  @type limits :: {integer(), integer(), integer(), integer(), integer(), integer(), non_neg_integer()}
+  @type load :: {integer(), integer()}
+  @type allowance :: :reduced | :extended
+  @type limits ::
+          {integer(), integer(), integer(), integer(), integer(), integer(), non_neg_integer(), integer(),
+           non_neg_integer()}
 
   @spec visit(DurationSegment.t()) :: t()
   def visit(segment), do: %__MODULE__{head: segment, head_located: true}
@@ -81,50 +89,84 @@ defmodule ExVrp.Reference.DutySegment do
 
   @spec cost(t(), limits()) :: cost()
   def cost(%__MODULE__{rests: 0, head: head}, limits) do
-    {_duty, _drive, duty_carry_in, drive_carry_in, duty_after_end, _reduced, _count} = limits
-    {cost, _saving} = period(head, duty_carry_in + duty_after_end, drive_carry_in, limits)
-    cost
+    {_duty, _drive, duty_carry_in, drive_carry_in, duty_after_end, _reduced, _count, _extended, _drives} = limits
+    only = load(head, duty_carry_in + duty_after_end, drive_carry_in)
+
+    subtract(price(only, limits), chosen([], keep([], :extended, only, limits), limits))
   end
 
-  def cost(%__MODULE__{rests: rests, head: head, first: first, tail: tail, closed: closed, savings: savings}, limits) do
-    {_duty, _drive, duty_carry_in, drive_carry_in, duty_after_end, _reduced, count} = limits
-    {head_cost, head_saving} = period(head, duty_carry_in, drive_carry_in, limits)
-    {first_cost, first_saving} = first_period(rests, first, limits)
-    {tail_cost, _saving} = period(tail, duty_after_end, 0, limits)
+  def cost(%__MODULE__{rests: rests, head: head, first: first, tail: tail, closed: closed} = segment, limits) do
+    {_duty, _drive, duty_carry_in, drive_carry_in, duty_after_end, _reduced, _count, _extended, _drives} = limits
+    head_load = load(head, duty_carry_in, drive_carry_in)
+    first_load = first_load(rests, first)
+    tail_load = load(tail, duty_after_end, 0)
 
-    total = head_cost |> add(first_cost) |> add(closed) |> add(tail_cost)
-    chosen = savings |> keep_saving(head_saving, count) |> keep_saving(first_saving, count) |> best(count)
-    subtract(total, chosen)
+    total =
+      head_load
+      |> price(limits)
+      |> add(price(first_load, limits))
+      |> add(closed)
+      |> add(price(tail_load, limits))
+
+    reduced = Enum.reduce([head_load, first_load], segment.reduced, &keep(&2, :reduced, &1, limits))
+    extended = Enum.reduce([head_load, first_load, tail_load], segment.extended, &keep(&2, :extended, &1, limits))
+
+    subtract(total, chosen(reduced, extended, limits))
+  end
+
+  @doc "A period's duty and driving, carries included."
+  @spec load(DurationSegment.t(), integer(), integer()) :: load()
+  def load(segment, duty, drive) do
+    on_duty = max(DurationSegment.duration(segment) - DurationSegment.time_warp(segment), 0) + duty
+    {on_duty, DurationSegment.drive(segment) + drive}
+  end
+
+  @doc "A period's cost against the plain limits."
+  @spec price(load(), limits()) :: cost()
+  def price({on_duty, driving} = load, limits) do
+    {duty_limit, drive_limit, _duty_carry_in, _drive_carry_in, _duty_after_end, _reduced, _count, _extended, _drives} =
+      limits
+
+    {over(on_duty, duty_limit) + over(driving, drive_limit), needed(load, duty_limit, drive_limit) - 1}
   end
 
   @doc """
-  A period's cost, and what running it to the reduced limit saves on it: its duty past the
-  plain limit, up to the extra the reduced one allows, and the rests it then no longer lacks.
+  What an allowance alone saves on a period: its duty or driving past the plain limit, up to the
+  extra the allowance gives, and the rests it then no longer lacks.
   """
-  @spec period(DurationSegment.t(), integer(), integer(), limits()) :: {cost(), cost()}
-  def period(segment, duty, drive, limits) do
-    {duty_limit, drive_limit, _duty_carry_in, _drive_carry_in, _duty_after_end, reduced_limit, count} = limits
-    on_duty = max(DurationSegment.duration(segment) - DurationSegment.time_warp(segment), 0) + duty
-    driving = DurationSegment.drive(segment) + drive
-    drive_pieces = pieces(driving, drive_limit)
-    needed = max(pieces(on_duty, duty_limit), drive_pieces)
-    cost = {over(on_duty, duty_limit) + over(driving, drive_limit), needed - 1}
+  @spec saving(allowance(), load(), limits()) :: cost()
+  def saving(:reduced, {on_duty, _driving} = load, limits) do
+    {duty_limit, drive_limit, _duty_carry_in, _drive_carry_in, _duty_after_end, reduced_limit, _count, _extended,
+     _drives} = limits
 
-    {cost, saving(count, on_duty, duty_limit, reduced_limit, drive_pieces, needed)}
+    {min(on_duty, reduced_limit) - duty_limit,
+     needed(load, duty_limit, drive_limit) - needed(load, reduced_limit, drive_limit)}
   end
 
-  defp saving(count, on_duty, duty_limit, reduced_limit, drive_pieces, needed)
-       when count > 0 and on_duty > duty_limit do
-    reduced = max(pieces(on_duty, reduced_limit), drive_pieces)
-    {min(on_duty, reduced_limit) - duty_limit, needed - reduced}
+  def saving(:extended, {_on_duty, driving} = load, limits) do
+    {duty_limit, drive_limit, _duty_carry_in, _drive_carry_in, _duty_after_end, _reduced, _count, extended_limit,
+     _drives} = limits
+
+    {min(driving, extended_limit) - drive_limit,
+     needed(load, duty_limit, drive_limit) - needed(load, duty_limit, extended_limit)}
   end
 
-  defp saving(_count, _on_duty, _duty_limit, _reduced_limit, _drive_pieces, _needed), do: {0, 0}
+  @doc "The rests both allowances together save on a period."
+  @spec both_missing(load(), limits()) :: integer()
+  def both_missing(load, limits) do
+    {duty_limit, drive_limit, _duty_carry_in, _drive_carry_in, _duty_after_end, reduced_limit, _count, extended_limit,
+     _drives} = limits
+
+    needed(load, duty_limit, drive_limit) - needed(load, reduced_limit, extended_limit)
+  end
 
   @spec pieces(integer(), integer()) :: integer()
   def pieces(_amount, @int_max), do: 1
   def pieces(amount, limit) when amount <= limit, do: 1
   def pieces(amount, limit), do: div(amount + limit - 1, limit)
+
+  defp needed({on_duty, driving}, duty_limit, drive_limit),
+    do: max(pieces(on_duty, duty_limit), pieces(driving, drive_limit))
 
   defp over(amount, limit) when amount > limit, do: amount - limit
   defp over(_amount, _limit), do: 0
@@ -132,20 +174,59 @@ defmodule ExVrp.Reference.DutySegment do
   defp add({excess, missing}, {more_excess, more_missing}), do: {excess + more_excess, missing + more_missing}
   defp subtract({excess, missing}, {less_excess, less_missing}), do: {excess - less_excess, missing - less_missing}
 
-  # The largest savings, largest first, no more than the C++ keeps. A saving of nothing is no
-  # saving, so it is not kept.
-  defp keep_saving(savings, _saving, 0), do: savings
-  defp keep_saving(savings, {0, _missing}, _count), do: savings
+  defp count(:reduced, limits), do: elem(limits, 6)
+  defp count(:extended, limits), do: elem(limits, 8)
 
-  defp keep_saving(savings, saving, _count), do: [saving | savings] |> Enum.sort(:desc) |> Enum.take(@max_reduced_rests)
+  defp eligible?(:reduced, {on_duty, _driving}, limits),
+    do: on_duty > elem(limits, 0) and elem(limits, 5) > elem(limits, 0)
 
-  defp keep_savings(savings, _more, 0), do: savings
-  defp keep_savings(savings, more, count), do: Enum.reduce(more, savings, &keep_saving(&2, &1, count))
+  defp eligible?(:extended, {_on_duty, driving}, limits),
+    do: driving > elem(limits, 1) and elem(limits, 7) > elem(limits, 1)
 
-  defp best(savings, count), do: savings |> Enum.take(count) |> Enum.reduce({0, 0}, &add/2)
+  # The loads an allowance saves the most on, largest first, no more than the C++ keeps. Ties
+  # break on the load, so only loads alike tie.
+  defp keep(loads, allowance, load, limits),
+    do: keep(loads, allowance, load, limits, count(allowance, limits) > 0 and eligible?(allowance, load, limits))
 
-  defp first_period(rests, first, limits) when rests >= 2, do: period(first, 0, 0, limits)
-  defp first_period(_rests, _first, _limits), do: {{0, 0}, {0, 0}}
+  defp keep(loads, allowance, load, limits, true) do
+    [load | loads]
+    |> Enum.sort_by(&order(allowance, &1, limits), :desc)
+    |> Enum.take(Map.fetch!(@kept, allowance))
+  end
+
+  defp keep(loads, _allowance, _load, _limits, false), do: loads
+
+  defp order(allowance, {on_duty, driving} = load, limits) do
+    {excess, missing} = saving(allowance, load, limits)
+    {excess, missing, on_duty, driving}
+  end
+
+  # What the chosen periods save: each allowance's excess, and the rests of each period against
+  # the limits its allowances give it. A load both chose counts once, with both.
+  defp chosen(reduced, extended, limits) do
+    chosen_reduced = Enum.take(reduced, count(:reduced, limits))
+    chosen_extended = Enum.take(extended, count(:extended, limits))
+
+    excess =
+      Enum.sum(Enum.map(chosen_reduced, &elem(saving(:reduced, &1, limits), 0))) +
+        Enum.sum(Enum.map(chosen_extended, &elem(saving(:extended, &1, limits), 0)))
+
+    {extended_missing, unpaired} =
+      Enum.reduce(chosen_extended, {0, chosen_reduced}, fn load, {missing, unpaired} ->
+        pair(load, unpaired, missing, limits, load in unpaired)
+      end)
+
+    reduced_missing = Enum.sum(Enum.map(unpaired, &elem(saving(:reduced, &1, limits), 1)))
+    {excess, extended_missing + reduced_missing}
+  end
+
+  defp pair(load, unpaired, missing, limits, true),
+    do: {missing + both_missing(load, limits), List.delete(unpaired, load)}
+
+  defp pair(load, unpaired, missing, limits, false), do: {missing + elem(saving(:extended, load, limits), 1), unpaired}
+
+  defp first_load(rests, first) when rests >= 2, do: load(first, 0, 0)
+  defp first_load(_rests, _first), do: {0, 0}
 
   defp split_edge(edge, true), do: {edge, 0}
   defp split_edge(edge, false), do: {0, edge}
@@ -171,19 +252,16 @@ defmodule ExVrp.Reference.DutySegment do
     open(%{merged | tail: closing, tail_located: true}, prepend(after_rest, next), located, limits)
   end
 
-  defp append_rests(
-         merged,
-         %__MODULE__{rests: rests, tail: tail, tail_located: located, closed: closed, savings: savings},
-         limits
-       )
+  defp append_rests(merged, %__MODULE__{rests: rests, tail: tail, tail_located: located} = second, limits)
        when rests >= 2 do
     opened = open(merged, tail, located, limits)
 
     %{
       opened
       | rests: opened.rests + rests - 2,
-        closed: add(opened.closed, closed),
-        savings: keep_savings(opened.savings, savings, elem(limits, 6))
+        closed: add(opened.closed, second.closed),
+        reduced: Enum.reduce(second.reduced, opened.reduced, &keep(&2, :reduced, &1, limits)),
+        extended: Enum.reduce(second.extended, opened.extended, &keep(&2, :extended, &1, limits))
     }
   end
 
@@ -193,14 +271,14 @@ defmodule ExVrp.Reference.DutySegment do
     %{merged | first: tail, tail: next, tail_located: located, rests: 2}
   end
 
-  defp open(%__MODULE__{rests: rests, tail: tail, closed: closed, savings: savings} = merged, next, located, limits)
-       when rests >= 2 do
-    {cost, saving} = period(tail, 0, 0, limits)
+  defp open(%__MODULE__{rests: rests, tail: tail} = merged, next, located, limits) when rests >= 2 do
+    closing = load(tail, 0, 0)
 
     %{
       merged
-      | closed: add(closed, cost),
-        savings: keep_saving(savings, saving, elem(limits, 6)),
+      | closed: add(merged.closed, price(closing, limits)),
+        reduced: keep(merged.reduced, :reduced, closing, limits),
+        extended: keep(merged.extended, :extended, closing, limits),
         tail: next,
         tail_located: located,
         rests: rests + 1

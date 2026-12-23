@@ -644,7 +644,9 @@ ProblemData::VehicleType::VehicleType(
     Duration extendedDriveStart,
     Cost unitExtendedDriveCost,
     std::optional<Duration> reducedMaxDutyPeriod,
-    size_t maxReducedRests)
+    size_t maxReducedRests,
+    std::optional<Duration> extendedMaxDutyDrive,
+    size_t maxExtendedDrives)
     : numAvailable(numAvailable),
       startDepot(startDepot),
       endDepot(endDepot),
@@ -680,6 +682,8 @@ ProblemData::VehicleType::VehicleType(
       dutyAfterEnd(dutyAfterEnd),
       reducedMaxDutyPeriod(reducedMaxDutyPeriod.value_or(maxDutyPeriod)),
       maxReducedRests(maxReducedRests),
+      extendedMaxDutyDrive(extendedMaxDutyDrive.value_or(maxDutyDrive)),
+      maxExtendedDrives(maxExtendedDrives),
       extendedDriveStart(extendedDriveStart),
       unitExtendedDriveCost(unitExtendedDriveCost),
       forbiddenWindows(std::move(forbiddenWindows)),
@@ -775,6 +779,13 @@ ProblemData::VehicleType::VehicleType(
     if (maxReducedRests > DutyLimits::MAX_REDUCED_RESTS)
         throw std::invalid_argument("max_reduced_rests must be <= 3.");
 
+    if (this->extendedMaxDutyDrive < maxDutyDrive)
+        throw std::invalid_argument(
+            "extended_max_duty_drive must be >= max_duty_drive.");
+
+    if (maxExtendedDrives > DutyLimits::MAX_EXTENDED_DRIVES)
+        throw std::invalid_argument("max_extended_drives must be <= 2.");
+
     if (unitOvertimeCost < 0)
         throw std::invalid_argument("unit_overtime_cost must be >= 0.");
 
@@ -835,6 +846,8 @@ ProblemData::VehicleType::VehicleType(VehicleType const &vehicleType)
       dutyAfterEnd(vehicleType.dutyAfterEnd),
       reducedMaxDutyPeriod(vehicleType.reducedMaxDutyPeriod),
       maxReducedRests(vehicleType.maxReducedRests),
+      extendedMaxDutyDrive(vehicleType.extendedMaxDutyDrive),
+      maxExtendedDrives(vehicleType.maxExtendedDrives),
       extendedDriveStart(vehicleType.extendedDriveStart),
       unitExtendedDriveCost(vehicleType.unitExtendedDriveCost),
       forbiddenWindows(vehicleType.forbiddenWindows),
@@ -878,6 +891,8 @@ ProblemData::VehicleType::VehicleType(VehicleType &&vehicleType)
       dutyAfterEnd(vehicleType.dutyAfterEnd),
       reducedMaxDutyPeriod(vehicleType.reducedMaxDutyPeriod),
       maxReducedRests(vehicleType.maxReducedRests),
+      extendedMaxDutyDrive(vehicleType.extendedMaxDutyDrive),
+      maxExtendedDrives(vehicleType.maxExtendedDrives),
       extendedDriveStart(vehicleType.extendedDriveStart),
       unitExtendedDriveCost(vehicleType.unitExtendedDriveCost),
       forbiddenWindows(std::move(vehicleType.forbiddenWindows)),
@@ -931,6 +946,8 @@ bool ProblemData::VehicleType::operator==(VehicleType const &other) const
         && dutyAfterEnd == other.dutyAfterEnd
         && reducedMaxDutyPeriod == other.reducedMaxDutyPeriod
         && maxReducedRests == other.maxReducedRests
+        && extendedMaxDutyDrive == other.extendedMaxDutyDrive
+        && maxExtendedDrives == other.maxExtendedDrives
         && unitOvertimeCost == other.unitOvertimeCost
         && overtimeStart == other.overtimeStart
         && extendedDriveStart == other.extendedDriveStart
