@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Under a duty rule the solver places breaks and daily rests while it prices a route
+  (VRP-22).** It used to price a missing rest as a virtual one at the route's end, with the
+  duty excess as time warp, and let `BreakRepair` place real ones after each search round; on a
+  real week only 55-86% of the gain the search claimed survived that repair. Now the local
+  search, every move it evaluates and `ExVrp.Route` place them the same way, so placing them
+  changes no cost. Behaviour changes, all only under a `DutyRule` with a limit:
+  - A rest or break falls as late as possible, **part-way along a leg** where a clock or the
+    duty period runs out, so a leg longer than a day's driving plans with rests along it
+    (ZELO-4811). `Route.breaks/1` gains `:drive_before`, the driving on that leg before it.
+  - A rest also comes on arrival before a visit that would end past the period's duty, and
+    before one the vehicle waits for at least `:rest_duration` (taking the wait as the rest).
+  - The solver places the **breaks** of such a vehicle type the same way, not `BreakRepair`.
+  - Reduced rests and extended drives go to the **first periods** that would otherwise rest
+    for their duty or driving, no longer to those they save the most on. The last period never
+    runs reduced: when it would end past `:max_duty`, a rest comes on arrival at the end depot.
+  - Rests and breaks placed by hand are kept, each where the solver's next pause of its kind
+    would fall on its leg, or at the leg's end.
+  - `duty_excess/1` is only what no rest fixes, such as a service longer than a period.
+
+### Removed
+
+- `DutySegment` and its test NIF `duty_segment_cost_nif/4`, unused now.
+
 ## 0.28.0
 
 ### Added

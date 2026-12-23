@@ -199,10 +199,9 @@ defmodule ExVrp.Route do
   @doc """
   Returns the duty past the vehicle type's `duty_rule.max_duty` plus the driving past its
   `duty_rule.max_drive`, each summed over the duty periods between rests (`ExVrp.DutyRule`),
-  less what the `duty_rule.max_reduced_rests` periods it saves the most on save by running to
-  `duty_rule.reduced_max_duty`, and what the `duty_rule.max_extended_drives` periods it saves the
-  most on save by driving to `duty_rule.extended_max_drive`. The vehicle type's own `:max_drive`,
-  a whole-route cap, counts in `drive_excess/1` instead.
+  that no rest the solver places fixes, such as a service longer than a period; reduced and
+  extended periods count against their raised limits. The vehicle type's own `:max_drive`, a
+  whole-route cap, counts in `drive_excess/1` instead.
 
   Also counted in `time_warp/1`.
   """
