@@ -261,6 +261,33 @@ public:
         numBreaks_ = 0;
     }
 
+    /**
+     * The least the pauses still to come last, with ``drive`` left to drive
+     * from here. The walk pauses wherever the drive clock or the period's
+     * driving runs out, so each period drives at most its longest limit and
+     * each stretch between two pauses at most the drive clock's.
+     */
+    [[nodiscard]] Duration pauseFloor(Duration drive,
+                                      PauseRules const &rules) const
+    {
+        auto const needed = [&](Duration used, Duration limit)
+        {
+            if (limit <= 0 || limit == std::numeric_limits<Duration>::max())
+                return Duration(0);
+
+            auto const excess = over(used + drive, limit);
+            return (excess + limit - Duration(1)) / limit;
+        };
+
+        auto const rests
+            = needed(state_.periodDrive,
+                     std::max(rules.duty.drive, rules.duty.extendedDrive));
+        auto const pauses
+            = std::max(needed(state_.clockDrive, rules.breaks.drive), rests);
+        auto const shortest = std::min(rules.restDuration, rules.breakDuration);
+        return rests * (rules.restDuration - shortest) + pauses * shortest;
+    }
+
     [[nodiscard]] State const &state() const { return state_; }
     [[nodiscard]] Excess const &excess() const { return excess_; }
     [[nodiscard]] size_t numRests() const { return numRests_; }

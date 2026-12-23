@@ -277,7 +277,8 @@ private:
     // sees it. A route without excess has every penalty at zero, so its cost
     // is the sum the route keeps, one subtraction instead of six terms.
     template <bool skipLoad, typename Route>
-    inline void subtractRouteCost(Cost &out, Route const *route) const;
+    [[gnu::always_inline]] inline void
+    subtractRouteCost(Cost &out, Route const *route) const;
 };
 
 template <bool skipLoad, typename Route>

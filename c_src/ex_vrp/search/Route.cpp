@@ -119,12 +119,6 @@ Route::Iterator Route::begin() const { return Iterator(nodes, 1); }
 
 Route::Iterator Route::end() const { return Iterator(nodes, nodes.size() - 1); }
 
-size_t Route::vehicleType() const
-{
-    auto const &vehicleTypes = data.vehicleTypes();
-    return std::distance(&vehicleTypes[0], &vehicleType_);
-}
-
 void Route::clear()
 {
     if (nodes.size() == 2)  // then the route is already empty and we have
@@ -728,6 +722,286 @@ ex_vrp::DurationSegment Route::updatePauses()
     }
 
     return fold.duration();
+}
+
+namespace
+{
+// A proposal's walk prices it, so it reports no pause.
+struct IgnorePause
+{
+    void operator()(ex_vrp::PauseKind, ex_vrp::Duration, bool) const {}
+};
+}  // namespace
+
+Route::ProposalWalk::ProposalWalk(Route const &proposed,
+                                  Prune prune,
+                                  Ahead const *ahead)
+    : proposed_(proposed),
+      data_(proposed.data),
+      matrix_(proposed.data.durationMatrix(proposed.profile())),
+      prune_(prune),
+      ahead_(ahead)
+{
+}
+
+bool Route::ProposalWalk::paused()
+{
+    auto const &walk = fold_.walk();
+    auto const pauses = walk.numRests() + walk.numBreaks();
+    if (pauses == boundedPauses_)
+        return false;
+
+    boundedPauses_ = pauses;
+    return true;
+}
+
+void Route::ProposalWalk::boundPast()
+{
+    auto const &ahead = ahead_[segment_];
+    if (!ahead.known || fold_.afterReload() || !paused())
+        return;
+
+    prunedBefore(fold_.duration(),
+                 ahead.edge,
+                 ahead.rest,
+                 ahead.rest.drive(),
+                 ahead.edge + ahead.rest.drive(),
+                 excess_.total() + fold_.walk().excess().total());
+}
+
+void Route::ProposalWalk::boundWithin(Route const &route,
+                                      size_t idx,
+                                      size_t end)
+{
+    if (idx == end)
+    {
+        boundPast();
+        return;
+    }
+
+    // The rest of the segment as its route's own duration segment, which
+    // takes a reload depot or break node otherwise than the walk does, and
+    // holds for this route's own profile only.
+    auto const &ahead = ahead_[segment_];
+    if (!ahead.known || route.hasReloads_ || route.hasBreaks_
+        || route.profile() != proposed_.profile() || !paused())
+        return;
+
+    auto const rest = DurationSegment::merge(
+        ahead.edge, route.durationOver(idx + 1, end), ahead.rest);
+    auto const edge = matrix_(route.visits[idx], route.visits[idx + 1]);
+    auto const service = route.serviceTo_[end] - route.serviceTo_[idx];
+    prunedBefore(fold_.duration(),
+                 edge,
+                 rest,
+                 rest.drive() + service,
+                 edge + rest.drive(),
+                 excess_.total() + fold_.walk().excess().total());
+}
+
+bool Route::ProposalWalk::pruned(std::pair<Cost, Duration> const &bound)
+{
+    if (!prune_(bound.first, bound.second))
+        return false;
+
+    finished_ = bound;
+    stopped_ = true;
+    return true;
+}
+
+void Route::ProposalWalk::located(size_t location,
+                                  DurationSegment const &node,
+                                  Duration work,
+                                  bool reload)
+{
+    fold_.visit(matrix_(last_, location),
+                fixed_.data(),
+                fixed_.size(),
+                node,
+                work,
+                reload,
+                false,
+                proposed_.pauseRules_,
+                IgnorePause{});
+    fixed_.clear();
+    last_ = location;
+    boundPast();
+}
+
+void Route::ProposalWalk::client(size_t client)
+{
+    ProblemData::Client const &clientData = data_.location(client);
+    located(client, {clientData}, clientData.serviceDuration, false);
+}
+
+void Route::ProposalWalk::reload(size_t depot)
+{
+    ProblemData::Depot const &depotData = data_.location(depot);
+    located(depot,
+            DurationSegment::reload(depotData),
+            depotData.serviceDuration,
+            true);
+}
+
+void Route::ProposalWalk::pause(PauseKind kind, size_t count)
+{
+    fixed_.insert(fixed_.end(), count, kind);
+}
+
+void Route::ProposalWalk::pauseNode(size_t client)
+{
+    pause(data_.isRest(client) ? PauseKind::REST : PauseKind::BREAK, 1);
+}
+
+void Route::ProposalWalk::resume(Route const &route, size_t end)
+{
+    assert(&route == &proposed_);
+    auto at = end;
+    while (data_.isBreak(route.visits[at]))
+        --at;
+
+    fold_.resume(route.walkAt_[at],
+                 route.restedBefore_[at],
+                 route.durAt[at],
+                 route.nodes[at]->isReloadDepot());
+    excess_ = route.excessTo_[at];
+    last_ = route.visits[at];
+    for (auto idx = at + 1; idx <= end; ++idx)
+        pauseNode(route.visits[idx]);
+
+    started_ = true;
+
+    if (at == end)
+        boundPast();
+}
+
+bool Route::ProposalWalk::prunedBefore(DurationSegment const &walked,
+                                       Duration edge,
+                                       DurationSegment const &ahead,
+                                       Duration aheadWork,
+                                       Duration drive,
+                                       Duration excess)
+{
+    auto const floor = walked.durationFloor() + edge + aheadWork
+                       + fold_.walk().pauseFloor(drive, proposed_.pauseRules_);
+    return pruned(proposed_.durationBound(
+        DurationSegment::merge(edge, walked, ahead), excess, floor));
+}
+
+void Route::ProposalWalk::span(Route const &route, size_t start, size_t end)
+{
+    if (!started_)
+    {
+        assert(start == 0);
+        resume(route, end);
+        return;
+    }
+
+    // On the proposal's own route a node's segment, work and legs are its
+    // own. A tail of it that the proposal ends with walks on as the route's
+    // own walk once the two agree on a node. Until then, the tail without
+    // the pauses still ahead bounds the proposal from below, as the rest of
+    // any other segment does (boundWithin()).
+    auto const own = &route == &proposed_;
+    auto const endIdx = route.nodes.size() - 1;
+    auto const mayJoin = own && lastSegment_ && end == endIdx;
+    auto prev = endIdx + 1;  // the last located node of this span
+
+    for (auto idx = start; idx <= end; ++idx)
+    {
+        auto const location = route.visits[idx];
+        if (data_.isBreak(location))
+        {
+            pauseNode(location);
+            continue;
+        }
+
+        auto const edge = own && prev <= endIdx
+                              ? route.travelTo_[idx] - route.travelTo_[prev]
+                              : matrix_(last_, location);
+        auto const &node = route.durAt[idx];
+        auto const reload = route.nodes[idx]->isReloadDepot();
+
+        fold_.arrive(edge,
+                     fixed_.data(),
+                     fixed_.size(),
+                     node,
+                     route.clockAt<ClockQuantity::Work>(idx),
+                     own && idx == endIdx,
+                     proposed_.pauseRules_,
+                     IgnorePause{});
+        fixed_.clear();
+
+        if (mayJoin)
+        {
+            auto const &walk = fold_.walk();
+            auto const tail = [&](std::vector<DurationSegment> const &after)
+            { return reload ? after[idx].finaliseFront() : after[idx]; };
+
+            if (walk.state() == route.walkAt_[idx])
+            {
+                excess_ += walk.excess();
+                excess_ += route.excessTo_[endIdx];
+                excess_ -= route.excessTo_[idx];
+                finished_ = priced(
+                    DurationSegment::merge(
+                        edge, fold_.beforeNode(), tail(route.restedAfter_)),
+                    excess_.total());
+                stopped_ = true;
+                return;
+            }
+
+            if (paused())
+            {
+                auto const travel
+                    = route.travelTo_[endIdx] - route.travelTo_[idx];
+                auto const service
+                    = route.clientService_ - route.serviceTo_[idx - 1];
+                if (prunedBefore(fold_.beforeNode(),
+                                 edge,
+                                 tail(route.durAfter),
+                                 travel + service,
+                                 travel,
+                                 excess_.total() + walk.excess().total()))
+                    return;
+            }
+        }
+
+        fold_.commit(edge, node, reload);
+        last_ = location;
+        prev = idx;
+
+        if (!mayJoin)
+        {
+            boundWithin(route, idx, end);
+            if (stopped_)
+                return;
+        }
+    }
+}
+
+std::pair<ex_vrp::Cost, ex_vrp::Duration> Route::ProposalWalk::cost()
+{
+    if (stopped_)
+        return finished_;
+
+    excess_ += fold_.walk().excess();
+    return priced(fold_.duration(), excess_.total());
+}
+
+std::pair<ex_vrp::Cost, ex_vrp::Duration>
+Route::ProposalWalk::priced(DurationSegment const &ds, Duration excess) const
+{
+    auto const &vehType = proposed_.vehicleTypeData();
+    auto const summary = summarise(ds, proposed_.maxDuration(), 0, 0);
+    auto const overtime = vehType.overtime(summary.endTime, summary.duration);
+    auto const cost
+        = proposed_.unitDurationCost() * static_cast<Cost>(summary.duration)
+          + proposed_.unitOvertimeCost() * static_cast<Cost>(overtime)
+          + vehType.extendedDriveCost(ds.drive());
+
+    return std::make_pair(
+        cost, summary.timeWarp + ds.driveExcess(proposed_.maxDrive()) + excess);
 }
 
 Route::DurationSummary Route::summariseWithBreaks(DurationSegment ds,
