@@ -438,6 +438,7 @@ Route::Route(ProblemData const &data, Trips trips, size_t vehType)
     startTime_ = ds.startEarly();
     slack_ = ds.slack();
     timeWarp_ = ds.timeWarp(vehData.maxDuration);
+    durationExcess_ = timeWarp_ - ds.timeWarp();
 
     // Travel past extended_drive_start is priced with the duration, like
     // overtime; the forbidden-window recompute below keeps it, since waiting
@@ -445,10 +446,9 @@ Route::Route(ProblemData const &data, Trips trips, size_t vehType)
     auto const extendedDriveCost = vehData.extendedDriveCost(ds.drive());
 
     // overtime_ reads timeWarp_ through endTime(), which subtracts
-    // timelineTimeWarp() rather than timeWarp_ directly; driveExcess_ is
-    // still its default (0) here, so this is equivalent either way, and
-    // computing it before driveExcess_ is folded into timeWarp_ below keeps
-    // that invariant obviously true rather than incidental.
+    // timelineTimeWarp(), so the excess over max_duration is left out of the
+    // end time; computing it before driveExcess_ is folded into timeWarp_
+    // below keeps the other penalty-only terms out by construction too.
     overtime_ = vehData.overtime(endTime(), duration_);
     durationCost_ = vehData.unitDurationCost * static_cast<Cost>(duration_)
                     + vehData.unitOvertimeCost * static_cast<Cost>(overtime_)
@@ -480,8 +480,10 @@ Route::Route(ProblemData const &data, Trips trips, size_t vehType)
         timeWarp_ = 0;
         for (auto const &visit : schedule_)
             timeWarp_ += visit.timeWarp;
-        if (duration_ > vehData.maxDuration)
-            timeWarp_ += duration_ - vehData.maxDuration;
+        durationExcess_ = duration_ > vehData.maxDuration
+                              ? duration_ - vehData.maxDuration
+                              : 0;
+        timeWarp_ += durationExcess_;
         timeWarp_
             += driveExcess_ + clockExcess_ + workClockExcess_ + dutyExcess_;
     }
@@ -671,8 +673,8 @@ Duration Route::dutyExcess() const { return dutyExcess_; }
 
 Duration Route::timelineTimeWarp() const
 {
-    return timeWarp_ - driveExcess_ - clockExcess_ - workClockExcess_
-           - dutyExcess_;
+    return timeWarp_ - durationExcess_ - driveExcess_ - clockExcess_
+           - workClockExcess_ - dutyExcess_;
 }
 
 Duration Route::waitDuration() const

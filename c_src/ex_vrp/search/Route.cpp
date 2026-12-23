@@ -824,21 +824,25 @@ Route::DurationSummary Route::summariseWithBreaks(DurationSegment ds,
     // Lateness is the time warp of ending by latestEnd once the pauses are
     // taken, merged on as a segment, rather than read off ds.startEarly():
     // on a segment with time warp, the earliest start depends on how its
-    // nodes were grouped, so a route and a proposal for it disagreed. Time
-    // warp already charged for running past maxDuration moves the end
-    // earlier, so it is not charged as lateness again.
-    auto const overMaxDuration = ds.timeWarp(maxDuration) - ds.timeWarp();
+    // nodes were grouped, so a route and a proposal for it disagreed. The
+    // net duration past maxDuration does not move the end, so it is taken
+    // below, net of this lateness, and no minute is charged twice.
     DurationSegment const breaks(
         extra, 0, 0, std::numeric_limits<Duration>::max(), 0);
     DurationSegment const end(0, 0, 0, latestEnd, 0);
     ds = DurationSegment::merge(0, ds, breaks);
-    auto const pastEnd
+    auto const late
         = DurationSegment::merge(0, ds, end).timeWarp() - ds.timeWarp();
-    auto const late = std::max<Duration>(pastEnd - overMaxDuration, 0);
 
     auto const duration = ds.duration();
-    auto const timeWarp = ds.timeWarp(maxDuration) + late;
-    return {duration, timeWarp, ds.startEarly() + duration - timeWarp};
+    auto const timelineWarp = ds.timeWarp() + late;
+    auto const netDuration = duration - timelineWarp;
+    auto const durationExcess
+        = netDuration > maxDuration ? netDuration - maxDuration : 0;
+    return {duration,
+            timelineWarp + durationExcess,
+            durationExcess,
+            ds.startEarly() + duration - timelineWarp};
 }
 
 void Route::update()
@@ -1144,6 +1148,7 @@ void Route::update()
 
     duration_ = summary.duration;
     timeWarp_ = summary.timeWarp;
+    durationExcess_ = summary.durationExcess;
     auto const driveExcess = durAfter[0].driveExcess(maxDrive());
 
     // Save DurationSegment-only values before forbidden window corrections.

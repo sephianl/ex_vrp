@@ -10,6 +10,14 @@
   each vehicle type's `num_available` at the number of clients, which loses no solution: a route
   in use visits a client, an unused one costs nothing, and nothing requires a vehicle to be used.
   `Model.num_vehicles/1` still counts what the model asks for.
+- **A route over its `max_duration` reports when it really ends.** The net duration past the cap
+  counts as time warp, and it still does, but it was also subtracted from the end time, as if
+  the vehicle had come back earlier. A route back at 10 on a `max_duration` of 0 reported
+  `end_time` 0, and overtime from `overtime_start` was priced against that earlier end, in the
+  search as in the final route. Only time warp that shifts the timeline (arriving after a window
+  closes) now pulls the end time back. This changes only routes already infeasible on duration.
+  `test/route_evaluation_differential_test.exs` now generates exceeded caps too, and crosses caps
+  missed by one.
 
 ## 0.28.0
 

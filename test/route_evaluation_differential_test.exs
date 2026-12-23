@@ -132,6 +132,68 @@ defmodule ExVrp.RouteEvaluationDifferentialTest do
     end
   end
 
+  describe "a route back at 10 on a max_duration of 0, overtime from 4" do
+    setup do
+      {:ok, problem_data} =
+        Model.new()
+        |> Model.add_depot([])
+        |> Model.add_client(delivery: [0])
+        |> Model.add_vehicle_type(num_available: 1, capacity: [0], max_duration: 0, overtime_start: 4)
+        |> Model.set_distance_matrices([[[0, 0], [10, 0]]])
+        |> Model.set_duration_matrices([[[0, 0], [10, 0]]])
+        |> Model.to_problem_data()
+
+      %{problem_data: problem_data}
+    end
+
+    test "ends at 10, with all 10 as time warp and 6 of overtime", %{problem_data: problem_data} do
+      {:ok, solution} =
+        Native.create_solution_from_routes_with_types(problem_data, [
+          {0, {:trips, [%{reload_depot: nil, clients: [1]}]}}
+        ])
+
+      assert Native.solution_route_end_time(solution, 0) == 10
+      assert Native.solution_route_time_warp(solution, 0) == 10
+      assert Native.solution_route_overtime(solution, 0) == 6
+    end
+
+    test "in the search as well, where the 10 is no shift along the timeline", %{problem_data: problem_data} do
+      route = Native.make_search_route_nif(problem_data, [1], 0, 0)
+
+      assert Native.search_route_time_warp_nif(route) == 10
+      assert Native.search_route_timeline_time_warp_nif(route) == 0
+      assert Native.search_route_overtime_nif(route) == 6
+    end
+  end
+
+  describe "a search route back at 300 that lacks a 45 break, due back by 300 on a max_duration of 100" do
+    setup do
+      {:ok, problem_data} =
+        Model.new()
+        |> Model.add_depot([])
+        |> Model.add_client(delivery: [0])
+        |> Model.add_vehicle_type(
+          num_available: 1,
+          capacity: [0],
+          time_windows: [{0, 300}],
+          max_duration: 100,
+          max_drive_between_breaks: 270,
+          break_duration: 45
+        )
+        |> Model.set_distance_matrices([[[0, 300], [0, 0]]])
+        |> Model.set_duration_matrices([[[0, 300], [0, 0]]])
+        |> Model.to_problem_data()
+
+      %{route: Native.make_search_route_nif(problem_data, [1], 0, 0)}
+    end
+
+    test "is 45 late for the break, and 200 over its cap once that is warped back", %{route: route} do
+      assert Native.search_route_virtual_breaks_nif(route) == 1
+      assert Native.search_route_timeline_time_warp_nif(route) == 45
+      assert Native.search_route_time_warp_nif(route) == 45 + 200
+    end
+  end
+
   test "every combination of boundary values evaluates as the oracle walks it" do
     failures =
       (time_boundaries() ++ load_boundaries() ++ distance_boundaries())
@@ -173,9 +235,7 @@ defmodule ExVrp.RouteEvaluationDifferentialTest do
         trips: trips
       }
 
-      spec
-      |> without_release_against_duration_cap()
-      |> without_exceeded_duration_cap()
+      without_release_against_duration_cap(spec)
     end
   end
 
@@ -263,16 +323,6 @@ defmodule ExVrp.RouteEvaluationDifferentialTest do
     |> Enum.map(fn {row, i} -> List.replace_at(row, i, 0) end)
   end
 
-  defp without_exceeded_duration_cap(%{vehicle: %{max_duration: :infinity}} = spec), do: spec
-
-  defp without_exceeded_duration_cap(spec) do
-    within_cap? = elapsed(%{spec | vehicle: %{spec.vehicle | max_duration: :infinity}}) <= spec.vehicle.max_duration
-    without_exceeded_duration_cap(spec, within_cap?)
-  end
-
-  defp without_exceeded_duration_cap(spec, true = _within_cap?), do: spec
-  defp without_exceeded_duration_cap(spec, false = _within_cap?), do: put_in(spec, [:vehicle, :max_duration], :infinity)
-
   defp without_release_against_duration_cap(%{vehicle: %{max_duration: :infinity}} = spec), do: spec
 
   defp without_release_against_duration_cap(spec), do: %{spec | clients: Enum.map(spec.clients, &%{&1 | release: 0})}
@@ -350,7 +400,7 @@ defmodule ExVrp.RouteEvaluationDifferentialTest do
   end
 
   defp duration_caps(_elapsed, true = _released?), do: [:infinity]
-  defp duration_caps(elapsed, false = _released?), do: Enum.uniq([:infinity, max(elapsed, 0)])
+  defp duration_caps(elapsed, false = _released?), do: Enum.uniq([:infinity, max(elapsed, 0), max(elapsed - 1, 0)])
 
   defp elapsed(spec) do
     walked = RouteOracle.evaluate(spec)
