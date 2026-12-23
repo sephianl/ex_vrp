@@ -546,6 +546,11 @@ private:
         [[gnu::noinline]] Cost recomputePenalty(size_t profile,
                                                 size_t vehicleType) const;
 
+        // distance()'s slow path, for another profile, likewise.
+        template <bool WithBreaks>
+        [[gnu::noinline]] Distance recomputeDistance(size_t profile,
+                                                     size_t firstReal) const;
+
     public:
         [[gnu::always_inline]] inline Route const *route() const;
 
@@ -563,7 +568,7 @@ private:
 
         inline SegmentBetween(Route const &route, size_t start, size_t end);
         template <bool WithBreaks = true>
-        inline Distance distance(size_t profile) const;
+        [[gnu::always_inline]] inline Distance distance(size_t profile) const;
         inline TripDistance tripDistance(size_t profile) const;
         inline Cost penalty(size_t profile, size_t vehicleType) const;
         template <bool WithBreaks = true>
@@ -815,6 +820,56 @@ private:
     // Walks the route from its start (PauseWalk), building the structures
     // above, and returns its duration segment with the walk's pauses.
     DurationSegment updatePauses();
+
+    // A proposal's pause walk (Proposal::walkPauses()). The segments hand it
+    // their nodes in order (their walk()): a route's stretch as span(), others
+    // node by node. Out of line, so that every Proposal type shares one copy
+    // of the walk instead of inlining its own.
+    class ProposalWalk
+    {
+        Route const &proposed_;
+        ProblemData const &data_;
+        MatrixView<Duration> const &matrix_;
+        RestedFold fold_ = {};
+        PauseWalk::Excess excess_ = {};  // of the head and the joined tail
+        std::vector<PauseKind> fixed_ = {};
+        DurationSegment joinedDs_ = {};
+        size_t last_ = 0;  // the location the walk is at
+        bool started_ = false;
+        bool joined_ = false;
+        bool lastSegment_ = false;
+
+        void located(size_t location,
+                     DurationSegment const &node,
+                     Duration work,
+                     bool reload);
+
+        void pauseNode(size_t client);
+
+        // The proposal keeps the route's nodes up to `end`: the walk resumes
+        // from the route's own at its last located node, and the pauses after
+        // it are taken as they are.
+        void resume(Route const &route, size_t end);
+
+    public:
+        explicit ProposalWalk(Route const &proposed);
+
+        void client(size_t client);
+        void reload(size_t depot);
+        void pause(PauseKind kind, size_t count);
+        void span(Route const &route, size_t start, size_t end);
+
+        // Whether the segment handed next is the proposal's last.
+        void setLastSegment(bool lastSegment) { lastSegment_ = lastSegment; }
+
+        // Whether the walk joined the route's own over the proposal's tail,
+        // so that no later node changes it.
+        [[nodiscard]] bool joined() const { return joined_; }
+
+        // The proposal's (duration cost, time warp), once every segment was
+        // handed over.
+        [[nodiscard]] std::pair<Cost, Duration> cost();
+    };
 
     struct DurationSummary
     {
@@ -1435,7 +1490,7 @@ public:
     /**
      * @return This route's vehicle type.
      */
-    [[nodiscard]] size_t vehicleType() const;
+    [[nodiscard, gnu::always_inline]] inline size_t vehicleType() const;
 
     /**
      * Clears all clients on this route. After calling this method, ``empty()``
@@ -1872,26 +1927,31 @@ Distance Route::SegmentBetween::distance(size_t profile) const
     auto const firstReal = route_.realAt<WithBreaks>(start);
 
     if (profile != route_.profile())  // then we have to compute the distance
-    {                                 // segment from scratch.
-        auto const &mat = route_.data.distanceMatrix(profile);
-        Distance distance = 0;
-
-        for (size_t step = firstReal; step != end; ++step)
-        {
-            auto const from = route_.locAt<WithBreaks>(step);
-            auto const to = route_.locAt<WithBreaks>(step + 1);
-            assert(!route_.data.isBreak(from) && !route_.data.isBreak(to));
-            distance += mat(from, to);
-        }
-
-        return distance;
-    }
+        return recomputeDistance<WithBreaks>(profile, firstReal);
 
     auto const startDist = route_.cumDist[firstReal];
     auto const endDist = route_.cumDist[end];
 
     assert(startDist <= endDist);
     return endDist - startDist;
+}
+
+template <bool WithBreaks>
+Distance Route::SegmentBetween::recomputeDistance(size_t profile,
+                                                  size_t firstReal) const
+{
+    auto const &mat = route_.data.distanceMatrix(profile);
+    Distance distance = 0;
+
+    for (size_t step = firstReal; step != end; ++step)
+    {
+        auto const from = route_.locAt<WithBreaks>(step);
+        auto const to = route_.locAt<WithBreaks>(step + 1);
+        assert(!route_.data.isBreak(from) && !route_.data.isBreak(to));
+        distance += mat(from, to);
+    }
+
+    return distance;
 }
 
 TripDistance Route::SegmentBetween::tripDistance(size_t profile) const
@@ -2468,6 +2528,12 @@ size_t Route::numUpdates() const { return numUpdates_; }
 
 size_t Route::profile() const { return vehicleType_.profile; }
 
+size_t Route::vehicleType() const
+{
+    auto const &vehicleTypes = data.vehicleTypes();
+    return std::distance(&vehicleTypes[0], &vehicleType_);
+}
+
 bool Route::hasForbiddenWindows() const
 {
     return !vehicleType_.forbiddenWindows.empty();
@@ -2992,162 +3058,7 @@ Duration Route::Proposal<Segments...>::foldFloor() const
 template <Segment... Segments>
 std::pair<Cost, Duration> Route::Proposal<Segments...>::walkPauses() const
 {
-    // The segments hand their nodes to this walk in order (their walk()):
-    // a route's stretch as span(), others node by node.
-    struct Walk
-    {
-        // Pricing needs no pause reported.
-        struct Ignore
-        {
-            void operator()(PauseKind, Duration, bool) const {}
-        };
-
-        Route const &proposed;
-        ProblemData const &data;
-        MatrixView<Duration> const &matrix;
-        RestedFold fold = {};
-        PauseWalk::Excess excess = {};  // of the head and the joined tail
-        std::vector<PauseKind> fixed = {};
-        DurationSegment joinedDs = {};
-        size_t last = 0;  // the location the walk is at
-        bool started = false;
-        bool joined = false;
-        bool lastSegment = false;
-        Ignore ignore = {};
-
-        void located(size_t location,
-                     DurationSegment const &node,
-                     Duration work,
-                     bool reload)
-        {
-            auto const edge = matrix(last, location);
-            fold.visit(edge,
-                       fixed.data(),
-                       fixed.size(),
-                       node,
-                       work,
-                       reload,
-                       false,
-                       proposed.pauseRules_,
-                       ignore);
-            fixed.clear();
-            last = location;
-        }
-
-        void client(size_t client)
-        {
-            ProblemData::Client const &clientData = data.location(client);
-            located(client, {clientData}, clientData.serviceDuration, false);
-        }
-
-        void reload(size_t depot)
-        {
-            ProblemData::Depot const &depotData = data.location(depot);
-            located(depot,
-                    DurationSegment::reload(depotData),
-                    depotData.serviceDuration,
-                    true);
-        }
-
-        void pause(PauseKind kind, size_t count)
-        {
-            fixed.insert(fixed.end(), count, kind);
-        }
-
-        void pauseNode(size_t client)
-        {
-            pause(data.isRest(client) ? PauseKind::REST : PauseKind::BREAK, 1);
-        }
-
-        // The proposal keeps the route's nodes up to `end`: the walk resumes
-        // from the route's own at its last located node, and the pauses after
-        // it are taken as they are.
-        void resume(Route const &route, size_t end)
-        {
-            assert(&route == &proposed);
-            auto at = end;
-            while (data.isBreak(route.visits[at]))
-                --at;
-
-            fold.resume(route.walkAt_[at],
-                        route.restedBefore_[at],
-                        route.durAt[at],
-                        route.nodes[at]->isReloadDepot());
-            excess = route.excessTo_[at];
-            last = route.visits[at];
-            for (auto idx = at + 1; idx <= end; ++idx)
-                pauseNode(route.visits[idx]);
-
-            started = true;
-        }
-
-        void span(Route const &route, size_t start, size_t end)
-        {
-            if (!started)
-            {
-                assert(start == 0);
-                resume(route, end);
-                return;
-            }
-
-            // On the proposal's own route a node's segment, work and legs are
-            // its own. A tail of it that the proposal ends with walks on as
-            // the route's own walk once the two agree on a node.
-            auto const own = &route == &proposed;
-            auto const endIdx = route.nodes.size() - 1;
-            auto const mayJoin = own && lastSegment && end == endIdx;
-            auto prev = endIdx + 1;  // the last located node of this span
-
-            for (auto idx = start; idx <= end; ++idx)
-            {
-                auto const location = route.visits[idx];
-                if (data.isBreak(location))
-                {
-                    pauseNode(location);
-                    continue;
-                }
-
-                auto const edge
-                    = own && prev <= endIdx
-                          ? route.travelTo_[idx] - route.travelTo_[prev]
-                          : matrix(last, location);
-                auto const &node = route.durAt[idx];
-                auto const reload = route.nodes[idx]->isReloadDepot();
-
-                fold.arrive(edge,
-                            fixed.data(),
-                            fixed.size(),
-                            node,
-                            route.clockAt<ClockQuantity::Work>(idx),
-                            own && idx == endIdx,
-                            proposed.pauseRules_,
-                            ignore);
-                fixed.clear();
-
-                if (mayJoin && fold.walk().state() == route.walkAt_[idx])
-                {
-                    auto const after
-                        = reload ? route.restedAfter_[idx].finaliseFront()
-                                 : route.restedAfter_[idx];
-                    joinedDs = DurationSegment::merge(
-                        edge, fold.beforeNode(), after);
-                    excess += fold.walk().excess();
-                    excess += route.excessTo_[endIdx];
-                    excess -= route.excessTo_[idx];
-                    joined = true;
-                    return;
-                }
-
-                fold.commit(edge, node, reload);
-                last = location;
-                prev = idx;
-            }
-        }
-    };
-
-    auto const *proposed = route();
-    auto const &data = proposed->data;
-    Walk walk{*proposed, data, data.durationMatrix(proposed->profile())};
+    ProposalWalk walk(*route());
 
     std::apply(
         [&](auto const &...segments)
@@ -3155,8 +3066,8 @@ std::pair<Cost, Duration> Route::Proposal<Segments...>::walkPauses() const
             size_t remaining = sizeof...(segments);
             auto const step = [&](auto const &segment)
             {
-                walk.lastSegment = --remaining == 0;
-                if (!walk.joined)
+                walk.setLastSegment(--remaining == 0);
+                if (!walk.joined())
                     segment.walk(walk);
             };
 
@@ -3164,22 +3075,7 @@ std::pair<Cost, Duration> Route::Proposal<Segments...>::walkPauses() const
         },
         segments_);
 
-    if (!walk.joined)
-        walk.excess += walk.fold.walk().excess();
-
-    auto const &ds = walk.joined ? walk.joinedDs : walk.fold.duration();
-    auto const &vehType = proposed->vehicleTypeData();
-    auto const summary = summarise(ds, proposed->maxDuration(), 0, 0);
-    auto const overtime = vehType.overtime(summary.endTime, summary.duration);
-    auto const cost
-        = proposed->unitDurationCost() * static_cast<Cost>(summary.duration)
-          + proposed->unitOvertimeCost() * static_cast<Cost>(overtime)
-          + vehType.extendedDriveCost(ds.drive());
-
-    return std::make_pair(cost,
-                          summary.timeWarp
-                              + ds.driveExcess(proposed->maxDrive())
-                              + walk.excess.total());
+    return walk.cost();
 }
 
 template <Segment... Segments>
