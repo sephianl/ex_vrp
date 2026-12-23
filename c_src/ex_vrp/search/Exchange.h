@@ -35,6 +35,9 @@ template <size_t N, size_t M> class Exchange : public NodeOperator
     // Tests if the segments of U and V are adjacent in the same route
     bool adjacent(Route::Node *U, Route::Node *V) const;
 
+    // U's segment taken off its route, priced once per U across its V's.
+    mutable RemovalDelta<N> removal_;
+
     // Special case that's applied when M == 0
     Cost evalRelocateMove(Route::Node *U,
                           Route::Node *V,
@@ -51,6 +54,12 @@ public:
                   CostEvaluator const &costEvaluator) override;
 
     void apply(Route::Node *U, Route::Node *V) const override;
+
+    void init(ex_vrp::Solution const &solution) override
+    {
+        NodeOperator::init(solution);
+        removal_.clear();
+    }
 
     // Within a route, a relocated segment may leave its partners behind as
     // long as every pickup stays first: that is how a pickup or delivery
@@ -134,16 +143,15 @@ Cost Exchange<N, M>::evalRelocateMove(Route::Node *U,
         if (uRoute->numClients() == N - moved.numBreaks())
             deltaCost -= uRoute->fixedVehicleCost();
 
-        auto const uProposal = Route::Proposal(uRoute->before(U->idx() - 1),
-                                               uRoute->after(U->idx() + N));
+        deltaCost += removal_(U, costEvaluator);
 
         auto const vProposal
             = Route::Proposal(vRoute->before(V->idx()),
                               uRoute->between(U->idx(), U->idx() + N - 1),
                               vRoute->after(V->idx() + 1));
 
-        // deltaCost floors both proposals' duration itself.
-        costEvaluator.deltaCost(deltaCost, uProposal, vProposal);
+        // deltaCost floors the proposal's duration itself.
+        costEvaluator.deltaCost(deltaCost, vProposal);
     }
     else  // within same route
     {
