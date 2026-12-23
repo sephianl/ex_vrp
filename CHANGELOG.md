@@ -22,6 +22,9 @@
   - Rests and breaks placed by hand are kept, each where the solver's next pause of its kind
     would fall on its leg, or at the leg's end.
   - `duty_excess/1` is only what no rest fixes, such as a service longer than a period.
+  - The search prunes a move from exact lower bounds while it places that move's pauses, so
+    an iteration on the EU 561 medium week costs about as much as on 0.28.0, and models
+    without a duty rule pay nothing for it.
 
 ### Removed
 
