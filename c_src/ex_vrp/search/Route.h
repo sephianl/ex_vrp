@@ -562,14 +562,15 @@ private:
             return route_.extendFold(clocks, edge, start, end, profile, limits);
         }
 
-        // Folded node by node when short, or when another route's is priced
-        // for the proposal's vehicle type; a long one of the route itself,
-        // such as the stretch an intra-route move jumps, reads its table.
+        // Folded node by node when short, or when priced for a vehicle type
+        // that folds duty differently; a long one, such as the stretch an
+        // intra-route move jumps or a tail another route takes over, reads
+        // the route's table.
         DutySegment duty(size_t profile, size_t vehicleType) const
         {
             if (end - start >= MIN_TABLE_DUTY_SPAN
                 && profile == route_.profile()
-                && vehicleType == route_.vehicleType())
+                && route_.foldsDutyAs(vehicleType))
                 return route_.rangeDuty(start, end);
 
             return route_.foldDuty(start, end, profile, vehicleType);
@@ -814,6 +815,12 @@ private:
     // foldDuty() over [start, end], start < end, for this route's own
     // profile and vehicle type, read from dutyTable_.
     [[nodiscard]] DutySegment rangeDuty(size_t start, size_t end) const;
+
+    // Whether foldDuty() for the given vehicle type is this route's own, so
+    // rangeDuty() holds for it: the same limits on each period, which merges
+    // read, and the same break duration, which its pauses take. The carries
+    // only enter a whole route's cost, and rests last nothing in the fold.
+    [[nodiscard]] inline bool foldsDutyAs(size_t vehicleType) const;
 
     struct DurationSummary
     {
@@ -2430,6 +2437,19 @@ bool Route::hasDeltaExcess() const
 }
 
 size_t Route::numUpdates() const { return numUpdates_; }
+
+bool Route::foldsDutyAs(size_t vehicleType) const
+{
+    if (vehicleType == this->vehicleType())
+        return true;
+
+    auto const &other = data.vehicleType(vehicleType);
+    return other.maxDutyPeriod == vehicleType_.maxDutyPeriod
+           && other.maxDutyDrive == vehicleType_.maxDutyDrive
+           && other.reducedMaxDutyPeriod == vehicleType_.reducedMaxDutyPeriod
+           && other.maxReducedRests == vehicleType_.maxReducedRests
+           && other.breakDuration == vehicleType_.breakDuration;
+}
 
 size_t Route::profile() const { return vehicleType_.profile; }
 
