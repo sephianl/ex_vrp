@@ -213,9 +213,8 @@ public:
      * append(0, pause(segment)), without building that one-node segment: a
      * node fold appends a node at a time.
      */
-    inline void appendNode(Duration edge,
-                           DurationSegment const &segment,
-                           bool located);
+    inline void
+    appendNode(Duration edge, DurationSegment const &segment, bool located);
 
     /**
      * What this segment's periods cost, as a whole route: the first period

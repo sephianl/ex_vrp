@@ -678,14 +678,13 @@ void Route::appendNodeDuty(DutySegment &duty,
     else if (data.isRest(client))
         duty.append(edge, DutySegment::rest(), vehicleType.dutyLimits());
     else
-        duty.appendNode(
-            edge,
-            DurationSegment(data.pauseDuration(vehicleType, client),
-                            0,
-                            0,
-                            std::numeric_limits<Duration>::max(),
-                            0),
-            false);
+        duty.appendNode(edge,
+                        DurationSegment(data.pauseDuration(vehicleType, client),
+                                        0,
+                                        0,
+                                        std::numeric_limits<Duration>::max(),
+                                        0),
+                        false);
 }
 
 DutySegment Route::foldDuty(size_t start,
@@ -1073,7 +1072,8 @@ void Route::update()
         for (size_t idx = 0; idx != nodes.size(); ++idx)
         {
             auto const &node = loadAt[dim][idx];
-            cumDelivery_[dim][idx + 1] = cumDelivery_[dim][idx] + node.delivery();
+            cumDelivery_[dim][idx + 1]
+                = cumDelivery_[dim][idx] + node.delivery();
             deliveriesOnly_[dim] = deliveriesOnly_[dim] && node.pickup() == 0
                                    && node.delivery() >= 0
                                    && node.load() == node.delivery();
