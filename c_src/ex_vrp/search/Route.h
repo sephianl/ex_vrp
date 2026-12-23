@@ -141,6 +141,98 @@ public:
         bool fixed;
     };
 
+private:
+    // A proposal's pause walk (Proposal::walkPauses()). The segments hand it
+    // their nodes in order (their walk()): a route's stretch as span(), others
+    // node by node. Out of line, so that every Proposal type shares one copy
+    // of the walk instead of inlining its own.
+    class ProposalWalk
+    {
+    public:
+        // A Proposal's prune (see Proposal::duration()), called through a
+        // pointer so that the walk is one function for every prune type.
+        struct Prune
+        {
+            void const *prune = nullptr;
+            bool (*call)(void const *prune, Cost cost, Duration timeWarp)
+                = nullptr;
+
+            [[nodiscard]] bool operator()(Cost cost, Duration timeWarp) const
+            {
+                return call(prune, cost, timeWarp);
+            }
+        };
+
+        // The proposal past its head, without pauses, and the travel into
+        // it from the head's last node: what the walk does not resume from
+        // the route's own. Unknown when the head ends at a reload depot.
+        struct AfterHead
+        {
+            DurationSegment rest = {};
+            Duration edge = 0;
+            bool known = false;
+        };
+
+    private:
+        Route const &proposed_;
+        ProblemData const &data_;
+        MatrixView<Duration> const &matrix_;
+        Prune const prune_;
+        AfterHead const &afterHead_;
+        RestedFold fold_ = {};
+        PauseWalk::Excess excess_ = {};  // of the head and the joined tail
+        std::vector<PauseKind> fixed_ = {};
+        std::pair<Cost, Duration> finished_ = {};  // once stopped_
+        size_t last_ = 0;  // the location the walk is at
+        bool started_ = false;
+        bool stopped_ = false;
+        bool lastSegment_ = false;
+
+        void located(size_t location,
+                     DurationSegment const &node,
+                     Duration work,
+                     bool reload);
+
+        void pauseNode(size_t client);
+
+        // The proposal keeps the route's nodes up to `end`: the walk resumes
+        // from the route's own at its last located node, and the pauses after
+        // it are taken as they are. When that node is `end`, the head with
+        // its pauses joined to afterHead_ bounds the proposal from below.
+        void resume(Route const &route, size_t end);
+
+        // Stops the walk with `bound` when the prune rules it out.
+        bool pruned(std::pair<Cost, Duration> const &bound);
+
+        // The proposal's (duration cost, time warp) with duration segment
+        // `ds` and `excess` that no pause fixes.
+        [[nodiscard]] std::pair<Cost, Duration>
+        priced(DurationSegment const &ds, Duration excess) const;
+
+    public:
+        ProposalWalk(Route const &proposed,
+                     Prune prune,
+                     AfterHead const &afterHead);
+
+        void client(size_t client);
+        void reload(size_t depot);
+        void pause(PauseKind kind, size_t count);
+        void span(Route const &route, size_t start, size_t end);
+
+        // Whether the segment handed next is the proposal's last.
+        void setLastSegment(bool lastSegment) { lastSegment_ = lastSegment; }
+
+        // Whether the walk is done before its last node: it joined the
+        // route's own walk over the proposal's tail, or the prune ruled the
+        // proposal out.
+        [[nodiscard]] bool stopped() const { return stopped_; }
+
+        // The proposal's (duration cost, time warp), once every segment was
+        // handed over, or the bound the prune ruled it out on.
+        [[nodiscard]] std::pair<Cost, Duration> cost();
+    };
+
+public:
     /**
      * A simple class that tracks a proposed route structure. This new structure
      * can be efficiently evaluated by calling appropriate member functions,
@@ -201,10 +293,13 @@ public:
         // Route::updatePauses()). Resumes from the route's own walk where the
         // proposal keeps its head, and takes the rest from the route's own
         // walk once the two agree on a node of the tail it keeps. Offers
-        // ``prune`` a lower bound as it walks that tail, as duration() does.
+        // ``prune`` a lower bound where it resumes, with ``afterHead`` the
+        // rest of the proposal unwalked, and as it walks that tail, as
+        // duration() does.
         template <typename Prune>
         [[gnu::noinline]] std::pair<Cost, Duration>
-        walkPauses(Prune const &prune) const;
+        walkPauses(Prune const &prune,
+                   ProposalWalk::AfterHead const &afterHead) const;
 
         // missingBreaks() past its rule check. Kept out of line, so that the
         // check inlines into duration() for models without a break rule.
@@ -823,79 +918,6 @@ private:
     // Walks the route from its start (PauseWalk), building the structures
     // above, and returns its duration segment with the walk's pauses.
     DurationSegment updatePauses();
-
-    // A proposal's pause walk (Proposal::walkPauses()). The segments hand it
-    // their nodes in order (their walk()): a route's stretch as span(), others
-    // node by node. Out of line, so that every Proposal type shares one copy
-    // of the walk instead of inlining its own.
-    class ProposalWalk
-    {
-    public:
-        // A Proposal's prune (see Proposal::duration()), called through a
-        // pointer so that the walk is one function for every prune type.
-        struct Prune
-        {
-            void const *prune = nullptr;
-            bool (*call)(void const *prune, Cost cost, Duration timeWarp)
-                = nullptr;
-
-            [[nodiscard]] bool operator()(Cost cost, Duration timeWarp) const
-            {
-                return call(prune, cost, timeWarp);
-            }
-        };
-
-    private:
-        Route const &proposed_;
-        ProblemData const &data_;
-        MatrixView<Duration> const &matrix_;
-        Prune const prune_;
-        RestedFold fold_ = {};
-        PauseWalk::Excess excess_ = {};  // of the head and the joined tail
-        std::vector<PauseKind> fixed_ = {};
-        std::pair<Cost, Duration> finished_ = {};  // once stopped_
-        size_t last_ = 0;  // the location the walk is at
-        bool started_ = false;
-        bool stopped_ = false;
-        bool lastSegment_ = false;
-
-        void located(size_t location,
-                     DurationSegment const &node,
-                     Duration work,
-                     bool reload);
-
-        void pauseNode(size_t client);
-
-        // The proposal keeps the route's nodes up to `end`: the walk resumes
-        // from the route's own at its last located node, and the pauses after
-        // it are taken as they are.
-        void resume(Route const &route, size_t end);
-
-        // The proposal's (duration cost, time warp) with duration segment
-        // `ds` and `excess` that no pause fixes.
-        [[nodiscard]] std::pair<Cost, Duration>
-        priced(DurationSegment const &ds, Duration excess) const;
-
-    public:
-        ProposalWalk(Route const &proposed, Prune prune);
-
-        void client(size_t client);
-        void reload(size_t depot);
-        void pause(PauseKind kind, size_t count);
-        void span(Route const &route, size_t start, size_t end);
-
-        // Whether the segment handed next is the proposal's last.
-        void setLastSegment(bool lastSegment) { lastSegment_ = lastSegment; }
-
-        // Whether the walk is done before its last node: it joined the
-        // route's own walk over the proposal's tail, or the prune ruled the
-        // proposal out there.
-        [[nodiscard]] bool stopped() const { return stopped_; }
-
-        // The proposal's (duration cost, time warp), once every segment was
-        // handed over, or the bound the prune ruled it out on.
-        [[nodiscard]] std::pair<Cost, Duration> cost();
-    };
 
     struct DurationSummary
     {
@@ -2912,6 +2934,7 @@ std::pair<Cost, Duration> Route::Proposal<Segments...>::foldDuration(
         if (segment.startsAtReloadDepot())
             ds = ds.finaliseFront();
 
+        [[maybe_unused]] ProposalWalk::AfterHead afterHead;
         auto const merge = [&](auto const &self, auto &&other, auto &&...args)
         {
             // A segment of only breaks has no edge and cannot end at a reload
@@ -2938,6 +2961,14 @@ std::pair<Cost, Duration> Route::Proposal<Segments...>::foldDuration(
                          .finaliseFront();
                 edgeDur = 0;  // we are already there!
             }
+
+            // The rest of the proposal past its head, which the pause walk
+            // resumes from the route's own walk, bounds it with the head's
+            // pauses priced.
+            if constexpr (WithBreaks && sizeof...(args) == 0)
+                if (route()->hasRestRule_ && hasLocation
+                    && !other.endsAtReloadDepot())
+                    afterHead = {ds, edgeDur, true};
 
             ds = DurationSegment::merge(
                 edgeDur,
@@ -2978,7 +3009,7 @@ std::pair<Cost, Duration> Route::Proposal<Segments...>::foldDuration(
             // none is missing: the bound above holds, as pauses only lengthen
             // the route and its time warp.
             if (route()->hasRestRule_)
-                return walkPauses(prune);
+                return walkPauses(prune, afterHead);
 
             extra = static_cast<Duration>(missingBreaks())
                     * vehType.breakDuration;
@@ -3095,14 +3126,14 @@ Duration Route::Proposal<Segments...>::foldFloor() const
 
 template <Segment... Segments>
 template <typename Prune>
-std::pair<Cost, Duration>
-Route::Proposal<Segments...>::walkPauses(Prune const &prune) const
+std::pair<Cost, Duration> Route::Proposal<Segments...>::walkPauses(
+    Prune const &prune, ProposalWalk::AfterHead const &afterHead) const
 {
     ProposalWalk::Prune const erased{
         &prune,
         [](void const *erasedPrune, Cost cost, Duration timeWarp)
         { return (*static_cast<Prune const *>(erasedPrune))(cost, timeWarp); }};
-    ProposalWalk walk(*route(), erased);
+    ProposalWalk walk(*route(), erased, afterHead);
 
     std::apply(
         [&](auto const &...segments)

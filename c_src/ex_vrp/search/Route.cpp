@@ -733,12 +733,25 @@ struct IgnorePause
 };
 }  // namespace
 
-Route::ProposalWalk::ProposalWalk(Route const &proposed, Prune prune)
+Route::ProposalWalk::ProposalWalk(Route const &proposed,
+                                  Prune prune,
+                                  AfterHead const &afterHead)
     : proposed_(proposed),
       data_(proposed.data),
       matrix_(proposed.data.durationMatrix(proposed.profile())),
-      prune_(prune)
+      prune_(prune),
+      afterHead_(afterHead)
 {
+}
+
+bool Route::ProposalWalk::pruned(std::pair<Cost, Duration> const &bound)
+{
+    if (!prune_(bound.first, bound.second))
+        return false;
+
+    finished_ = bound;
+    stopped_ = true;
+    return true;
 }
 
 void Route::ProposalWalk::located(size_t location,
@@ -801,6 +814,12 @@ void Route::ProposalWalk::resume(Route const &route, size_t end)
         pauseNode(route.visits[idx]);
 
     started_ = true;
+
+    if (afterHead_.known && at == end)
+        pruned(proposed_.durationBound(
+            DurationSegment::merge(
+                afterHead_.edge, route.restedBefore_[at], afterHead_.rest),
+            excess_.total()));
 }
 
 void Route::ProposalWalk::span(Route const &route, size_t start, size_t end)
@@ -875,14 +894,9 @@ void Route::ProposalWalk::span(Route const &route, size_t start, size_t end)
             auto const excess = excess_.total() + walk.excess().total();
             if (pauses != boundedPauses || excess != boundedExcess)
             {
-                auto const bound
-                    = proposed_.durationBound(tail(route.durAfter), excess);
-                if (prune_(bound.first, bound.second))
-                {
-                    finished_ = bound;
-                    stopped_ = true;
+                if (pruned(
+                        proposed_.durationBound(tail(route.durAfter), excess)))
                     return;
-                }
 
                 boundedPauses = pauses;
                 boundedExcess = excess;
