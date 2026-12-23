@@ -33,10 +33,11 @@
   term saturates at `MAX_PENALTY` (2^50); at a maximum penalty of 3.3e11 that is a route about
   an hour late. Past it the max-penalty repair descent sees no cost in more lateness: on a
   2,508-client EU 561 week it piled clients onto late routes and the trim then spent up to a
-  minute failing, and on small seeds it emptied whole routes, clients that fit included. When a
-  seed's worst route term reaches the cap (`PenaltyManager.saturates_max_penalty?/2`), setup
-  now skips the descent and the trim and hands the seed to the ILS. Below the cap nothing
-  changes.
+  minute failing, and on small seeds it emptied whole routes, clients that fit included. When at
+  least half of a seed's routes, and two or more, reach the cap
+  (`PenaltyManager.saturates_max_penalty?/2`), setup now skips the descent and the trim and
+  hands the seed to the ILS, 70-160 s sooner on such a week. A seed with fewer routes past the
+  cap, such as a production warm start late on one route of four, is repaired as before.
 
 ## 0.28.0
 

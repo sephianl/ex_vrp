@@ -524,7 +524,7 @@ defmodule ExVrp.Solver do
 
   defp repair_if_infeasible(false, seed, problem_data, local_search, penalty_manager, opts, solve_start) do
     repair_unless_past_penalty_cap(
-      PenaltyManager.saturates_max_penalty?(penalty_manager, largest_route_violation(seed)),
+      broken_past_penalty_cap?(seed, penalty_manager),
       seed,
       problem_data,
       local_search,
@@ -562,13 +562,19 @@ defmodule ExVrp.Solver do
     {:repair_descent, kept}
   end
 
-  # Each route's time warp, excess distance and excess load per dimension is a penalty term of its
-  # own in the search, so the largest of them is the first to saturate.
-  defp largest_route_violation(solution) do
-    solution
-    |> route_indices()
-    |> Enum.map(&largest_violation_on_route(solution, &1))
-    |> Enum.max(fn -> 0 end)
+  # Past the cap means at least half of the seed's routes, and two or more, saturate their largest
+  # penalty term. A production warm start that runs late on one route of four (an hour past a
+  # window or two) still repairs well and keeps today's repair; the rule-breaking weeks it is meant
+  # for have 80 to 100% of their routes past the cap. A route's time warp, excess distance and
+  # excess load per dimension are penalty terms of their own, so its largest is the first to
+  # saturate.
+  defp broken_past_penalty_cap?(seed, penalty_manager) do
+    routes = seed |> route_indices() |> Enum.to_list()
+
+    saturated =
+      Enum.count(routes, &PenaltyManager.saturates_max_penalty?(penalty_manager, largest_violation_on_route(seed, &1)))
+
+    saturated >= 2 and 2 * saturated >= length(routes)
   end
 
   defp largest_violation_on_route(solution, route_idx) do
