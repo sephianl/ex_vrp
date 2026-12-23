@@ -212,7 +212,7 @@ private:
     struct Next
     {
         Duration at;
-        PauseKind kind;
+        PauseKind kind = PauseKind::BREAK;
     };
 
     inline Next next(Duration remaining, PauseRules const &rules);

@@ -52,10 +52,10 @@ public:
      */
     struct Pause
     {
-        size_t leg;
+        size_t leg = 0;
         Duration at;
-        PauseKind kind;
-        size_t client;
+        PauseKind kind = PauseKind::BREAK;
+        size_t client = 0;
     };
     /**
      * Forward iterator through the clients visited by this route.

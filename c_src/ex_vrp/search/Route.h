@@ -135,10 +135,10 @@ public:
      */
     struct Pause
     {
-        size_t idx;
+        size_t idx = 0;
         Duration at;
-        PauseKind kind;
-        bool fixed;
+        PauseKind kind = PauseKind::BREAK;
+        bool fixed = false;
     };
 
     /**
@@ -3001,6 +3001,13 @@ std::pair<Cost, Duration> Route::Proposal<Segments...>::walkPauses() const
         {
             void operator()(PauseKind, Duration, bool) const {}
         };
+
+        Walk(Route const &proposed,
+             ProblemData const &data,
+             MatrixView<Duration> const &matrix)
+            : proposed(proposed), data(data), matrix(matrix)
+        {
+        }
 
         Route const &proposed;
         ProblemData const &data;
