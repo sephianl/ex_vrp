@@ -303,6 +303,7 @@ Most test files are named for what they cover. The non-obvious ones:
 | `oscillation_prevention_test.exs`                   | Prize-collecting insert/remove oscillation            |
 | `primitives_test.exs`, `pyvrp_api_test.exs`         | Exact parity with PyVRP's own tests/API               |
 | `production_benchmark_test.exs`                     | Real-planning corpus (tagged; excluded by default)    |
+| `eu561_regression_test.exs`, `eu561_pending_test.exs` | EU 561 cases on synthetic long-haul weeks (`dev/eu561_corpus/`) |
 
 Benchmark caveats:
 
@@ -319,6 +320,17 @@ Benchmark caveats:
   more than 1% more. Valgrind cannot run the BEAM JIT, so solves run on the interpreter-only Erlang
   of `dev/ab_benchmark/interpreter_erlang.nix`. Iterations within a wall-clock budget are not a
   speed measure: unchanged code swung −8%…+22% per instance on hosted runners.
+- EU 561 at long-haul scale is `dev/eu561_corpus/` behind `mix bench.eu561`: seeded synthetic
+  weeks (50 / 300 / 2,500 clients, multi-day, every truck its own type, a rule-breaking warm
+  start) per rule mode, reporting setup, first three iterations, steady-state ms/iteration,
+  clients planned and the search/repair price gap of rests and breaks. Costs are in production
+  magnitude on purpose: penalties saturate at `MAX_PENALTY`, and that changes what setup does.
+  The CI A/B runs it on both refs (`EU561Comparison`: counts are exact per seed, so deltas are
+  the code's; fails only on a crash or a mode losing every feasible seed), and `Speed` counts the
+  tiny and medium weeks as `eu561_<size>_<mode>`. The harness is HEAD's on both refs, so it must
+  compile against an older solver: no struct literal with a field the base may lack
+  (`Benchmark.uncapped/0` uses `struct/2`), and a mode the base lacks is skipped via
+  `Fleet.supported?/1`.
 - Literature quality is `dev/literature/` behind `mix bench.lit.fetch`/`bench.lit.run`/`bench.lit.report`:
   gaps on PyVRP/Instances (X, HFVRP, MTVRPTWR, MDVRPTW) and CVRPLib (Solomon, Homberger–Gehring
   200, DIMACS ORTEC/Loggi). PyVRP is compared through its _published_ per-version averages

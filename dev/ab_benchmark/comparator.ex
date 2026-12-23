@@ -19,6 +19,7 @@ defmodule ExVrp.ABBenchmark.Comparator do
   effects on exactly the instances that scatter most.
   """
 
+  alias ExVrp.ABBenchmark.EU561Comparison
   alias ExVrp.ABBenchmark.SpeedComparison
 
   defmodule Row do
@@ -55,8 +56,11 @@ defmodule ExVrp.ABBenchmark.Comparator do
           hard_fails: [String.t()],
           warnings: [String.t()],
           results: [String.t()],
+          eu561_results: [String.t()],
+          notes: [String.t()],
           objective_rows: [Row.t()],
-          speed_rows: [SpeedComparison.Row.t()] | :not_measured
+          speed_rows: [SpeedComparison.Row.t()] | :not_measured,
+          eu561_rows: [EU561Comparison.Row.t()] | :not_measured
         }
 
   @spec analyze(map(), map()) :: %{per_instance: [Row.t()], missing: [String.t()]}
@@ -73,26 +77,31 @@ defmodule ExVrp.ABBenchmark.Comparator do
   end
 
   @doc """
-  Compares quality and, unless both speed results are `nil` (the speed job did not
-  run), speed. Fails on any hard fail of either.
+  Compares quality, unless both speed results are `nil` (the speed job did not run) speed,
+  and unless both lists are empty the `mix bench.eu561` results of each ref
+  (`ExVrp.ABBenchmark.EU561Comparison`). Fails on any hard fail of any of them.
   """
-  @spec compare(map(), map(), map() | nil, map() | nil) :: {:ok | :regression, summary()}
-  def compare(baseline, candidate, speed_baseline, speed_candidate) do
+  @spec compare(map(), map(), map() | nil, map() | nil, [map()], [map()]) :: {:ok | :regression, summary()}
+  def compare(baseline, candidate, speed_baseline, speed_candidate, eu561_baseline \\ [], eu561_candidate \\ []) do
     %{per_instance: rows, missing: missing} = analyze(baseline, candidate)
     speed = analyze_speed(speed_baseline, speed_candidate)
+    eu561 = analyze_eu561(eu561_baseline, eu561_candidate)
 
     hard_fails =
       infeasibility_fails(rows) ++
         missing_fails(missing) ++
         aggregate_objective_fail(rows) ++
-        speed_hard_fails(speed)
+        speed_hard_fails(speed) ++ eu561_hard_fails(eu561)
 
     summary = %{
       hard_fails: hard_fails,
-      warnings: localized_warnings(rows) ++ speed_warnings(speed),
+      warnings: localized_warnings(rows) ++ speed_warnings(speed) ++ eu561_warnings(eu561),
       results: objective_results(rows) ++ speed_results(speed),
+      eu561_results: eu561_results(eu561),
+      notes: speed_notes(speed) ++ eu561_notes(eu561),
       objective_rows: rows,
-      speed_rows: speed_rows(speed)
+      speed_rows: speed_rows(speed),
+      eu561_rows: eu561_rows(eu561)
     }
 
     {verdict(hard_fails), summary}
@@ -181,6 +190,27 @@ defmodule ExVrp.ABBenchmark.Comparator do
 
   defp speed_rows(:not_measured), do: :not_measured
   defp speed_rows(%{rows: rows}), do: rows
+
+  defp speed_notes(:not_measured), do: []
+  defp speed_notes(speed), do: SpeedComparison.notes(speed)
+
+  defp analyze_eu561([], []), do: :not_measured
+  defp analyze_eu561(baseline, candidate), do: EU561Comparison.analyze(baseline, candidate)
+
+  defp eu561_hard_fails(:not_measured), do: []
+  defp eu561_hard_fails(eu561), do: EU561Comparison.hard_fails(eu561)
+
+  defp eu561_warnings(:not_measured), do: []
+  defp eu561_warnings(%{rows: rows}), do: EU561Comparison.warnings(rows)
+
+  defp eu561_results(:not_measured), do: []
+  defp eu561_results(%{rows: rows}), do: EU561Comparison.results(rows)
+
+  defp eu561_notes(:not_measured), do: []
+  defp eu561_notes(%{notes: notes}), do: notes
+
+  defp eu561_rows(:not_measured), do: :not_measured
+  defp eu561_rows(%{rows: rows}), do: rows
 
   defp verdict([]), do: :ok
   defp verdict(_hard_fails), do: :regression

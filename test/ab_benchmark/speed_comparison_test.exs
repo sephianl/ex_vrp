@@ -56,6 +56,16 @@ defmodule ExVrp.ABBenchmark.SpeedComparisonTest do
     assert fail =~ "gone"
   end
 
+  test "an instance only the candidate measured is noted, neither compared nor failed" do
+    base = speed(same_path(%{"a" => 1.0e6}))
+    cand = speed(same_path(%{"a" => 1.0e6, "new" => 1.0e6}))
+    analysis = SpeedComparison.analyze(base, cand)
+
+    assert SpeedComparison.hard_fails(analysis) == []
+    assert [note] = SpeedComparison.notes(analysis)
+    assert note =~ "new: speed measured on the candidate only"
+  end
+
   test "changes within the measurement's repeatability are not results" do
     base = speed(same_path(%{"steady" => 1.0e6, "faster" => 1.0e6}))
     cand = speed(same_path(%{"steady" => 1.002e6, "faster" => 0.97e6}))
