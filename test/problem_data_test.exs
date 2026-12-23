@@ -4,6 +4,7 @@ defmodule ExVrp.ProblemDataTest do
   """
   use ExUnit.Case, async: true
 
+  alias ExVrp.IteratedLocalSearch.Result
   alias ExVrp.Model
   alias ExVrp.Native
 
@@ -225,16 +226,31 @@ defmodule ExVrp.ProblemDataTest do
 
     test "num_vehicles returns total fleet size" do
       model =
+        1..5
+        |> Enum.reduce(Model.add_depot(Model.new(), []), fn _client, model ->
+          Model.add_client(model, delivery: [10])
+        end)
+        |> Model.add_vehicle_type(num_available: 2, capacity: [50])
+        |> Model.add_vehicle_type(num_available: 3, capacity: [100])
+        |> Model.set_euclidean_matrices(Enum.map(0..5, &{&1 * 10, 0}))
+
+      {:ok, problem_data} = Model.to_problem_data(model)
+      assert Native.problem_data_num_vehicles(problem_data) == 2 + 3
+    end
+
+    test "each vehicle type's fleet is capped at the number of clients" do
+      model =
         Model.new()
         |> Model.add_depot([])
         |> Model.add_client(delivery: [10])
-        |> Model.add_vehicle_type(num_available: 2, capacity: [50])
+        |> Model.add_client(delivery: [10])
+        |> Model.add_vehicle_type(num_available: 1, capacity: [50])
         |> Model.add_vehicle_type(num_available: 3, capacity: [100])
-        |> Model.set_euclidean_matrices([{0, 0}, {10, 0}])
+        |> Model.set_euclidean_matrices([{0, 0}, {10, 0}, {20, 0}])
 
       {:ok, problem_data} = Model.to_problem_data(model)
-      # 2 + 3 = 5 vehicles
-      assert Native.problem_data_num_vehicles(problem_data) == 5
+      assert Native.problem_data_num_vehicles(problem_data) == 1 + 2
+      assert Model.num_vehicles(model) == 1 + 3
     end
   end
 
@@ -633,7 +649,7 @@ defmodule ExVrp.ProblemDataTest do
   end
 
   describe "Edge cases (PyVRP parity)" do
-    test "large fleet size" do
+    test "a large fleet is capped at the number of clients" do
       model =
         Model.new()
         |> Model.add_depot([])
@@ -642,7 +658,22 @@ defmodule ExVrp.ProblemDataTest do
         |> Model.set_euclidean_matrices([{0, 0}, {10, 0}])
 
       {:ok, problem_data} = Model.to_problem_data(model)
-      assert Native.problem_data_num_vehicles(problem_data) == 100
+      assert Native.problem_data_num_vehicles(problem_data) == 1
+    end
+
+    test "a fleet of 2^44 vehicles solves at once" do
+      model =
+        Model.new()
+        |> Model.add_depot([])
+        |> Model.add_client(delivery: [10])
+        |> Model.add_client(delivery: [10])
+        |> Model.add_vehicle_type(num_available: Integer.pow(2, 44), capacity: [100])
+        |> Model.set_euclidean_matrices([{0, 0}, {10, 0}, {0, 10}])
+
+      task = Task.async(fn -> ExVrp.solve(model, max_iterations: 3, num_starts: 1, seed: 1) end)
+
+      assert {:ok, {:ok, result}} = Task.yield(task, 30_000) || Task.shutdown(task)
+      assert Result.feasible?(result)
     end
 
     test "many clients" do

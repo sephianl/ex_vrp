@@ -11,8 +11,12 @@ defmodule ExVrp.RouteOracle do
   clients; the first trip also leaves no later than the vehicle's latest start, so a release
   past it is time warp. A reload waits for the next trip's release before its service starts.
 
-  The vehicle's time window bounds its return as well as its departure, so a route that time
-  warps back before the window opens waits at the end depot.
+  The vehicle's start (its time window, latest start and the first trip's release) comes first,
+  then the start depot's window: a depot that opens after the latest start is waited for, not
+  time warp. At the end the vehicle arrives within the end depot's window, then within its own,
+  so a route that time warps back before either opens waits at the end depot. The reload
+  depot's window bounds the start of its service, after the wait for the next trip's release: a
+  release past the depot's closing is time warp, as one past the vehicle's latest start is.
 
   Every departure time is tried. The route starts at the earliest one with the least time warp
   and, among those, the least duration. Elapsed time past `:max_duration` counts as time warp
@@ -20,12 +24,11 @@ defmodule ExVrp.RouteOracle do
 
   `ExVrp.Route.service_duration/1` is documented as time spent serving clients, so a reload
   depot's service is not in it; the route reports that time in `wait_duration/1` instead.
-
-  Depot time windows are left out: the search does not price them yet, and a spec here always
-  opens its depots at 0 and never closes them.
   """
 
   @type limit :: non_neg_integer() | :infinity
+
+  @type window :: %{tw_early: non_neg_integer(), tw_late: limit()}
 
   @type client :: %{
           delivery: [non_neg_integer()],
@@ -48,6 +51,8 @@ defmodule ExVrp.RouteOracle do
         }
 
   @type spec :: %{
+          start_depot: window(),
+          reload_depot: window(),
           reload_service: non_neg_integer(),
           clients: [client()],
           vehicle: vehicle(),
@@ -141,7 +146,8 @@ defmodule ExVrp.RouteOracle do
   defp departure_horizon(spec) do
     finite_times =
       Enum.flat_map(spec.clients, &[&1.service, &1.tw_early, &1.tw_late, &1.release]) ++
-        [spec.reload_service, spec.vehicle.tw_early, spec.vehicle.tw_late, spec.vehicle.start_late]
+        [spec.reload_service, spec.vehicle.tw_early, spec.vehicle.tw_late, spec.vehicle.start_late] ++
+        Enum.flat_map([spec.start_depot, spec.reload_depot], &[&1.tw_early, &1.tw_late])
 
     edges = spec.durations |> Enum.at(spec.vehicle.profile) |> List.flatten()
 
@@ -165,11 +171,10 @@ defmodule ExVrp.RouteOracle do
       visits: []
     }
 
-    opening = max(spec.vehicle.tw_early, release)
-    closing = spec.vehicle.start_late || spec.vehicle.tw_late
-
     start
-    |> arrive_within(opening, closing)
+    |> arrive_within(max(spec.vehicle.tw_early, release), spec.vehicle.start_late || spec.vehicle.tw_late)
+    |> arrive_within(spec.start_depot.tw_early, spec.start_depot.tw_late)
+    |> join_last_two_arrivals()
     |> record(location, trip, 0)
     |> walk_stops(spec, rest)
   end
@@ -189,7 +194,7 @@ defmodule ExVrp.RouteOracle do
   defp walk_stops(state, spec, [{:reload, location, trip, release} | rest]) do
     state
     |> drive(spec, location, trip - 1)
-    |> arrive_within(release, :infinity)
+    |> arrive_within(max(release, spec.reload_depot.tw_early), spec.reload_depot.tw_late)
     |> record(location, trip, spec.reload_service)
     |> count_as_reload(spec.reload_service)
     |> walk_stops(spec, rest)
@@ -198,9 +203,14 @@ defmodule ExVrp.RouteOracle do
   defp walk_stops(state, spec, [{:end, location, trip}]) do
     state
     |> drive(spec, location, trip)
+    |> arrive_within(spec.start_depot.tw_early, spec.start_depot.tw_late)
     |> arrive_within(spec.vehicle.tw_early, spec.vehicle.tw_late)
+    |> join_last_two_arrivals()
     |> record(location, trip + 1, 0)
   end
+
+  defp join_last_two_arrivals(%{visits: [{wait, warp}, {earlier_wait, earlier_warp} | visits]} = state),
+    do: %{state | visits: [{earlier_wait + wait, earlier_warp + warp} | visits]}
 
   defp drive(state, spec, location, trip) do
     profile = spec.vehicle.profile

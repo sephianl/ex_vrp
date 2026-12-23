@@ -87,13 +87,13 @@ public:
 class ReloadDepotSegment
 {
     size_t depot_;
-    Duration service_;  // reload service, which is work
+    DurationSegment reload_;  // service in the depot's window, which is work
 
 public:
     ReloadDepotSegment(ProblemData const &data, size_t depot)
         : depot_(depot),
-          service_(static_cast<ProblemData::Depot const &>(data.location(depot))
-                       .serviceDuration)
+          reload_(DurationSegment::reload(
+              static_cast<ProblemData::Depot const &>(data.location(depot))))
     {
         assert(depot < data.numDepots());  // must be an actual depot
     }
@@ -136,16 +136,15 @@ public:
     DurationSegment duration([[maybe_unused]] size_t profile,
                              [[maybe_unused]] size_t vehicleType) const
     {
-        // Empty segment - depot service time is handled by
-        // Proposal::duration().
-        return DurationSegment(
-            0, 0, 0, std::numeric_limits<Duration>::max(), 0);
+        // Empty, as for any segment ending at a reload depot: the Proposal
+        // fold adds the depot's service and window to the trip it opens.
+        return {};
     }
 
     BreakClocks clocks([[maybe_unused]] size_t profile,
                        [[maybe_unused]] BreakLimits limits) const
     {
-        return BreakClocks::node(0, service_);
+        return BreakClocks::node(0, reload_.duration());
     }
 
     LoadSegment load([[maybe_unused]] size_t dimension) const { return {}; }

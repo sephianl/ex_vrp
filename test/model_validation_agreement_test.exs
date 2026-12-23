@@ -13,10 +13,8 @@ defmodule ExVrp.ModelValidationAgreementTest do
   time (`@numbers` for amounts and times, `indices/1` for indices, list shapes for dimensions),
   starting from one valid model, and list every combination that disagrees.
 
-  A vehicle count stays at most 100 (`@vehicle_counts`, `random_vehicle_type/0`): `validate/1`
-  accepts any positive count, and the solver allocates a route per vehicle, so a few million
-  vehicles take seconds per iteration and 2^44 never returns. Where to bound it is an open
-  question, not something this test settles.
+  `validate/1` accepts any positive vehicle count, and `ExVrp.Model.to_native_model/1` caps it
+  at the number of clients, so the sweep's counts reach `@int_max` and still solve at once.
 
   Random integers come from `Test.Support.BoundaryGenerators.integer_with_bounds/1`, so the ends
   of each range come up a third of the time; the values no range covers (`:infinity`, wrong
@@ -45,7 +43,7 @@ defmodule ExVrp.ModelValidationAgreementTest do
   @max_value 17_592_186_044_416
   @numbers [-1, 0, 1, @max_value - 1, @max_value, @max_value + 1, @int_max, :infinity, 1.5, nil, :soon]
   @shapes [[], [1], [1, 2], 1, nil, :soon, %{}, {1, 2}]
-  @vehicle_counts [-1, 0, 1, 2, 100, @int_max + 1, :infinity, 1.5, nil, :soon]
+  @vehicle_counts [-1, 0, 1, 2, 100, @max_value, @int_max, @int_max + 1, :infinity, 1.5, nil, :soon]
   @solve_timeout 30_000
 
   setup_all do

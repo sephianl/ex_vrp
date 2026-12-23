@@ -229,19 +229,31 @@ void Route::makeSchedule(ProblemData const &data)
         auto const &trip = trips_[tripIdx];
         ProblemData::Depot const &start = data.location(trip.startDepot());
 
-        auto const earliestStart = std::max(
-            start.twEarly, std::min(trip.releaseTime(), start.twLate));
-        auto const latestStart = tripIdx == 0  // first trip also accounts for
-                                               // the latest start constraint
-                                     ? std::min(start.twLate, vehData.startLate)
-                                     : start.twLate;
+        // As in the duration segments: the first trip's release holds the
+        // vehicle's start, and the start depot's window follows it; a later
+        // trip's release holds the reload service, inside the depot's window.
+        // Waiting past a window's close is time warp.
+        Duration wait = 0;
+        Duration tw = 0;
+        auto const arriveWithin = [&](Duration opening, Duration closing)
+        {
+            auto const waited = opening > now ? opening - now : Duration(0);
+            now += waited;
+            auto const warped = now > closing ? now - closing : Duration(0);
+            now -= warped;
+            wait += waited;
+            tw += warped;
+        };
 
-        auto const wait
-            = earliestStart > now ? earliestStart - now : Duration(0);
-        auto const tw = now > latestStart ? now - latestStart : Duration(0);
-
-        now += wait;
-        now -= tw;
+        if (tripIdx == 0)
+        {
+            arriveWithin(std::max(vehData.twEarly, trip.releaseTime()),
+                         vehData.startLate);
+            arriveWithin(start.twEarly, start.twLate);
+        }
+        else
+            arriveWithin(std::max(start.twEarly, trip.releaseTime()),
+                         start.twLate);
 
         // Wait for forbidden window before reload service starts.
         Duration forbiddenWait = 0;
@@ -430,16 +442,16 @@ Route::Route(ProblemData const &data, Trips trips, size_t vehType)
     }
 
     // Duration statistics. We iterate in reverse, that is, from the last to
-    // the first visit.
+    // the first visit. A reload depot opens the trip after it, as in
+    // search::Route, so a trip ending at one only arrives there.
     auto const &durations = data.durationMatrix(vehData.profile);
-    DurationSegment ds = {vehData, vehData.twLate};
+    ProblemData::Depot const &end = data.location(endDepot_);
+    DurationSegment ds
+        = DurationSegment::merge(0, {end}, {vehData, vehData.twLate});
     for (auto trip = trips_.rbegin(); trip != trips_.rend(); ++trip)
     {
         if (trip != trips_.rbegin())  // need to finalise before next trip,
             ds = ds.finaliseFront();  // unless this is the first one
-
-        ProblemData::Depot const &end = data.location(trip->endDepot());
-        ds = DurationSegment::merge(0, {end}, ds);
 
         // Walking backwards, a break takes the location of the nearest
         // non-break node after it, as in search::Route's durAfter: its
@@ -472,11 +484,11 @@ Route::Route(ProblemData const &data, Trips trips, size_t vehType)
         // the first trip). In reverse iteration, trip + 1 == rend means this is
         // the first trip.
         bool const isReloadDepot = (trip + 1) != trips_.rend();
-        Duration const serviceTime = isReloadDepot ? start.serviceDuration : 0;
         if (isReloadDepot)
             reloadCost_ += start.reloadCost;
-        DurationSegment const depotDS(
-            serviceTime, 0, 0, std::numeric_limits<Duration>::max(), 0);
+        DurationSegment const depotDS = isReloadDepot
+                                            ? DurationSegment::reload(start)
+                                            : DurationSegment(start);
 
         ds = DurationSegment::merge(edgeDuration, depotDS, ds);
     }
@@ -487,6 +499,7 @@ Route::Route(ProblemData const &data, Trips trips, size_t vehType)
     startTime_ = ds.startEarly();
     slack_ = ds.slack();
     timeWarp_ = ds.timeWarp(vehData.maxDuration);
+    durationExcess_ = timeWarp_ - ds.timeWarp();
 
     // Travel past extended_drive_start is priced with the duration, like
     // overtime; the forbidden-window recompute below keeps it, since waiting
@@ -494,10 +507,9 @@ Route::Route(ProblemData const &data, Trips trips, size_t vehType)
     auto const extendedDriveCost = vehData.extendedDriveCost(ds.drive());
 
     // overtime_ reads timeWarp_ through endTime(), which subtracts
-    // timelineTimeWarp() rather than timeWarp_ directly; driveExcess_ is
-    // still its default (0) here, so this is equivalent either way, and
-    // computing it before driveExcess_ is folded into timeWarp_ below keeps
-    // that invariant obviously true rather than incidental.
+    // timelineTimeWarp(), so the excess over max_duration is left out of the
+    // end time; computing it before driveExcess_ is folded into timeWarp_
+    // below keeps the other penalty-only terms out by construction too.
     overtime_ = vehData.overtime(endTime(), duration_);
     durationCost_ = vehData.unitDurationCost * static_cast<Cost>(duration_)
                     + vehData.unitOvertimeCost * static_cast<Cost>(overtime_)
@@ -533,8 +545,10 @@ Route::Route(ProblemData const &data, Trips trips, size_t vehType)
         timeWarp_ = 0;
         for (auto const &visit : schedule_)
             timeWarp_ += visit.timeWarp;
-        if (duration_ > vehData.maxDuration)
-            timeWarp_ += duration_ - vehData.maxDuration;
+        durationExcess_ = duration_ > vehData.maxDuration
+                              ? duration_ - vehData.maxDuration
+                              : 0;
+        timeWarp_ += durationExcess_;
         timeWarp_
             += driveExcess_ + clockExcess_ + workClockExcess_ + dutyExcess_;
     }
@@ -545,11 +559,6 @@ void Route::walkPauses(ProblemData const &data)
     auto const &vehData = data.vehicleType(vehicleType_);
     auto const rules = PauseRules::of(vehData);
     auto const &durations = data.durationMatrix(vehData.profile);
-    auto const untimed = [](Duration duration)
-    {
-        return DurationSegment(
-            duration, 0, 0, std::numeric_limits<Duration>::max(), 0);
-    };
 
     // The nodes as search::Route's update() takes them, so that both price
     // a route alike.
@@ -604,7 +613,7 @@ void Route::walkPauses(ProblemData const &data)
             auto const depot = trips_[tripIdx].startDepot();
             ProblemData::Depot const &depotData = data.location(depot);
             visit(depot,
-                  untimed(depotData.serviceDuration),
+                  DurationSegment::reload(depotData),
                   depotData.serviceDuration,
                   true,
                   false);
@@ -645,6 +654,7 @@ void Route::walkPauses(ProblemData const &data)
     clockExcess_ = excess.drive;
     workClockExcess_ = excess.work;
     dutyExcess_ = excess.duty;
+    durationExcess_ = ds.timeWarp(vehData.maxDuration) - ds.timeWarp();
     timeWarp_ = ds.timeWarp(vehData.maxDuration) + driveExcess_ + clockExcess_
                 + workClockExcess_ + dutyExcess_;
 
@@ -783,8 +793,8 @@ Duration Route::dutyExcess() const { return dutyExcess_; }
 
 Duration Route::timelineTimeWarp() const
 {
-    return timeWarp_ - driveExcess_ - clockExcess_ - workClockExcess_
-           - dutyExcess_;
+    return timeWarp_ - durationExcess_ - driveExcess_ - clockExcess_
+           - workClockExcess_ - dutyExcess_;
 }
 
 Duration Route::waitDuration() const
