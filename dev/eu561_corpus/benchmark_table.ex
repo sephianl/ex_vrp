@@ -4,7 +4,7 @@ defmodule ExVrp.EU561Corpus.BenchmarkTable do
   alias ExVrp.EU561Corpus.Benchmark
 
   @columns [
-    {"run", 22},
+    {"run", 24},
     {"setup ms", 9},
     {"setup tw h", 10},
     {"setup kept", 10},
