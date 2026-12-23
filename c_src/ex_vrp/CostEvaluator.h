@@ -572,11 +572,35 @@ bool CostEvaluator::deltaCost(Cost &out,
         if (ruledOut(out, durationBound))
             return false;
 
+    // The least V's duration still adds while U's is folded: its floor, and,
+    // once U's own bound leaves the move open, V's duration with none of its
+    // missing breaks and rests priced (what its duration() offers a prune).
+    // That bound counts V's waiting and time warp, which the floor does not,
+    // so U's breaks and duty need no fold when V's lateness rules the move
+    // out.
+    [[maybe_unused]] Cost vLeast = vFloor;
+    [[maybe_unused]] bool vBounded = !vRoute->hasDurationCost();
+    auto const uPrune = [&](Cost cost, Duration timeWarp)
+    {
+        if constexpr (exact)
+            return false;
+        else
+        {
+            auto const withU = out + cost + twPenalty(timeWarp);
+            if (withU + vLeast >= 0 || vBounded)
+                return withU + vLeast >= 0;
+
+            vBounded = true;
+            auto const [vCost, vTimeWarp]
+                = vProposal.duration([](Cost, Duration) { return true; });
+            vLeast = std::max(vLeast, vCost + twPenalty(vTimeWarp));
+            return withU + vLeast >= 0;
+        }
+    };
+
     if (uRoute->hasDurationCost())
     {
-        Cost const withV = out + vFloor;
-        auto const [cost, timeWarp]
-            = uProposal.duration(pruneFrom<exact>(withV));
+        auto const [cost, timeWarp] = uProposal.duration(uPrune);
         if constexpr (requires { uProposal.durationFloorCost(); })
             assert(uProposal.durationFloorCost() <= cost);
         out += cost;
@@ -584,7 +608,7 @@ bool CostEvaluator::deltaCost(Cost &out,
     }
 
     if constexpr (!exact)
-        if (vFloor > 0 && ruledOut(out, vFloor))
+        if (vLeast > 0 && ruledOut(out, vLeast))
             return false;
 
     if (vRoute->hasDurationCost())
