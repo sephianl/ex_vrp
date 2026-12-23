@@ -227,6 +227,7 @@ defmodule ExVrp.Solver do
 
   defp initial_solution_state(true, _origin), do: :feasible
   defp initial_solution_state(false, :repair_descent), do: :reported_by_repair
+  defp initial_solution_state(false, :past_penalty_cap), do: :reported_by_repair
   defp initial_solution_state(false, _descended_from_empty), do: :infeasible_cold_start
 
   defp log_initial_feasibility(:reported_by_repair, _solution, _label), do: :ok
@@ -291,10 +292,12 @@ defmodule ExVrp.Solver do
   end
 
   defp sum_over_routes(solution, measure) do
-    route_count = Native.solution_num_routes(solution)
-
-    Enum.sum_by(0..(route_count - 1)//1, &measure.(solution, &1))
+    solution
+    |> route_indices()
+    |> Enum.sum_by(&measure.(solution, &1))
   end
+
+  defp route_indices(solution), do: 0..(Native.solution_num_routes(solution) - 1)//1
 
   defp start_label(opts), do: format_label(opts[:log_label], opts[:start_index])
 
@@ -520,6 +523,32 @@ defmodule ExVrp.Solver do
     do: {:warm_start, solution}
 
   defp repair_if_infeasible(false, seed, problem_data, local_search, penalty_manager, opts, solve_start) do
+    repair_unless_past_penalty_cap(
+      PenaltyManager.saturates_max_penalty?(penalty_manager, largest_route_violation(seed)),
+      seed,
+      problem_data,
+      local_search,
+      penalty_manager,
+      opts,
+      solve_start
+    )
+  end
+
+  # The repair descent prices each route's violations at the maximum penalty, and a route past the
+  # cap there looks no worse for being later still: on a 2,508-client EU 561 week the descent piled
+  # clients onto late routes and the trim then spent a minute failing, while on a small seed it
+  # emptied whole routes, clients that fit included. Such a seed goes to the search as it is, whose
+  # adaptive penalties stay below the cap and repair it without giving up its clients.
+  defp repair_unless_past_penalty_cap(true, seed, _problem_data, _local_search, _penalty_manager, opts, _solve_start) do
+    Logger.warning(
+      "#{start_label(opts)}Warm start is infeasible — #{initial_violations(seed)}; " <>
+        "past the penalty cap, so the search repairs it"
+    )
+
+    {:past_penalty_cap, seed}
+  end
+
+  defp repair_unless_past_penalty_cap(false, seed, problem_data, local_search, penalty_manager, opts, solve_start) do
     Logger.warning("#{start_label(opts)}Warm start is infeasible — #{initial_violations(seed)}; repairing it")
 
     kept =
@@ -531,6 +560,23 @@ defmodule ExVrp.Solver do
     log_repair(Native.solution_is_feasible(kept), kept, opts)
 
     {:repair_descent, kept}
+  end
+
+  # Each route's time warp, excess distance and excess load per dimension is a penalty term of its
+  # own in the search, so the largest of them is the first to saturate.
+  defp largest_route_violation(solution) do
+    solution
+    |> route_indices()
+    |> Enum.map(&largest_violation_on_route(solution, &1))
+    |> Enum.max(fn -> 0 end)
+  end
+
+  defp largest_violation_on_route(solution, route_idx) do
+    Enum.max([
+      Native.solution_route_time_warp(solution, route_idx),
+      Native.solution_route_excess_distance(solution, route_idx)
+      | Native.solution_route_excess_load(solution, route_idx)
+    ])
   end
 
   defp keep_cheaper_of(repaired, seed, penalty_manager) do
