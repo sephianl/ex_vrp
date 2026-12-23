@@ -2836,11 +2836,33 @@ Route::Proposal<Segments...>::foldDuration([[maybe_unused]] Prune const &prune) 
             if (prune(bound, boundWarp))
                 return std::make_pair(bound, boundWarp);
 
+            // The missing rests and the duty excess lengthen the route and add
+            // to its time warp as the missing breaks do, so with only them
+            // priced the bound still holds, and a move the duty alone rules
+            // out needs no clocks folded.
             auto const duty = dutyCost();
+            auto const rests
+                = static_cast<Duration>(duty.missing) * vehType.restDuration;
+            if (rests > 0 || duty.excess > 0)
+            {
+                auto const rested = baseDuration + rests;
+                auto const restedOvertime
+                    = vehType.overtimeStart
+                              == std::numeric_limits<Duration>::max()
+                          ? vehType.overtime(0, rested)
+                          : Duration(0);
+                auto const restedBound
+                    = unitDurationCost * static_cast<Cost>(rested)
+                      + unitOvertimeCost * static_cast<Cost>(restedOvertime)
+                      + vehType.extendedDriveCost(ds.drive());
+                auto const restedWarp = boundWarp + duty.excess;
+                if (prune(restedBound, restedWarp))
+                    return std::make_pair(restedBound, restedWarp);
+            }
+
             extra = static_cast<Duration>(missingBreaks())
                         * vehType.breakDuration
-                    + static_cast<Duration>(duty.missing)
-                          * vehType.restDuration;
+                    + rests;
             latestEnd = extra > 0 ? route()->durAt.back().startLate() : 0;
             dutyExcess = duty.excess;
         }
