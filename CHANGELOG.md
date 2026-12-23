@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.28.0
+
+### Added
+
+- **`DutyRule` reduced rests (EU 561/2006 art. 8(4)): `reduced_max_duty` and
+  `max_reduced_rests`.** Up to `max_reduced_rests` (0..3, default 0) duty periods of a route
+  may run to `reduced_max_duty` instead of `max_duty`: the periods before a reduced daily
+  rest. The cost picks the periods it saves most on. `DutySegment` keeps the three largest
+  savings, so merging stays associative. With the defaults nothing changes.
+- **`DutyRule` extended driving days (art. 6(1)): `extended_max_drive` and
+  `max_extended_drives`.** Up to `max_extended_drives` (0..2, default 0) duty periods may
+  drive up to `extended_max_drive` instead of `max_drive`, the twice-weekly 10-hour day. Any
+  period may take it, including the route's last and one that also takes a reduced rest; the
+  drive carry-in counts towards the first period. The caller passes the allowance still left
+  for the week. A route that cannot be made legal anyway may price one rest more than the
+  minimum when both allowances tie; a route that can be made legal is priced exactly.
+- `DutyRule.reduced_max_duty/1`, `longest_duty/1`, `extended_max_drive/1` and
+  `longest_drive/1`; `Model.validate/1` rejects reduced-rest and extended-drive fields out of
+  range.
+- **`max_local_search_ms` (default 5,000) caps every LocalSearch call of the ILS:** the
+  perturbing search, the polish of a new best and the restart descent. Before, the 5 s safety
+  deadline applied only without a `max_runtime`, so with one a single call could run for the
+  whole budget (83 s on a 2,508-client week under EU 561).
+
+### Changed
+
+- **Under a duty rule the search prices duty excess as time warp, as `ex_vrp::Route` does.**
+  It used to price a period past its limit only as virtual rests at the route's end, which
+  misses the windows a real rest pushes later, so search and BreakRepair undid each other and
+  a LocalSearch call never settled. Lateness of the virtual pauses no longer depends on how
+  segments were grouped. The descent searches again after a repair only under a rest rule and
+  only when the repair raised the cost.
+- **Search is faster under driving rules, with identical results per seed.** Duty segments
+  fold in place, long same-route duty is read from a sparse table or the route's duty table
+  for any vehicle type with the same limits, moves are ruled out on a duration floor before
+  break clocks and duty are folded, a removal is priced once across all its insertion points,
+  and short break-free stretches skip the break fold. On a 2,508-client multi-day week with
+  full EU 561 rules, a LocalSearch call that took 3 to 83 s in 0.27.0 now settles, and the
+  last round of these changes alone cut an ILS iteration from 186 to 107 ms; the search
+  without rules is about 20% faster too.
+
 ## 0.27.0
 
 ### Added

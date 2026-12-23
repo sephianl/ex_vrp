@@ -1,7 +1,7 @@
 defmodule ExVrp.MixProject do
   use Mix.Project
 
-  @version "0.27.0"
+  @version "0.28.0"
   @github_url "https://github.com/sephianl/ex_vrp"
 
   def project do
