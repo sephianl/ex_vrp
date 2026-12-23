@@ -9,6 +9,8 @@ defmodule ExVrp.ModelNativeLawsTest do
 
     * every forbidden location is a client location;
     * every vehicle lock locks a client location to an existing vehicle type;
+    * every vehicle lock group and every exclusive vehicle group is a non-empty list of existing
+      vehicle types: integers from zero below the number of vehicle types;
     * every shipment picks up and delivers at client locations;
     * every same-vehicle group and every client group is a non-empty list of client locations;
     * every client names no group, or a client group: an integer from zero below the number of
@@ -95,6 +97,32 @@ defmodule ExVrp.ModelNativeLawsTest do
       obtain ⟨v, hv, heq⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 h
       obtain ⟨structured, _, _, _, _, _, _, _, _, _, _, _, _, _, _, forbidden⟩ := validate_tail hv heq
       exact forbidden_step structured forbidden
+      """
+    )
+
+    law(exclusive_vehicle_groups_within_range(model),
+      requires: Model.validate(model) == :ok,
+      ensures: exclusive_groups_within?(model),
+      proof: ~LEAN"""
+      obtain ⟨bound, requires⟩ := requires
+      have h := requires (bound + 1) (by omega)
+      simp only [Lynx.apply_eq, «exclusive_vehicle_groups_within_range:requires/1»] at h
+      obtain ⟨_, hv, -⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 h
+      obtain ⟨structured, listed, _, _, exclusive⟩ := validate_exclusive hv
+      exact exclusive_step structured listed exclusive
+      """
+    )
+
+    law(vehicle_lock_groups_within_range(model),
+      requires: Model.validate(model) == :ok,
+      ensures: lock_groups_within?(model),
+      proof: ~LEAN"""
+      obtain ⟨bound, requires⟩ := requires
+      have h := requires (bound + 1) (by omega)
+      simp only [Lynx.apply_eq, «vehicle_lock_groups_within_range:requires/1»] at h
+      obtain ⟨_, hv, -⟩ := (Lynx.Except.bind_eq_ok _ _ _).1 h
+      obtain ⟨structured, listed, _, _, lock_grouped⟩ := validate_lock_groups hv
+      exact lock_groups_step structured listed lock_grouped
       """
     )
 
@@ -565,6 +593,23 @@ defmodule ExVrp.ModelNativeLawsTest do
         all_shipments_within?(rest, first, stop)
 
   defp all_shipments_within?(_other, _first, _stop), do: false
+
+  defp exclusive_groups_within?(%Model{exclusive_vehicle_groups: []}), do: true
+
+  defp exclusive_groups_within?(%Model{exclusive_vehicle_groups: groups, vehicle_types: types}),
+    do: type_groups_within?(groups, length(types))
+
+  defp lock_groups_within?(%Model{vehicle_lock_groups: []}), do: true
+
+  defp lock_groups_within?(%Model{vehicle_lock_groups: groups, vehicle_types: types}),
+    do: type_groups_within?(groups, length(types))
+
+  defp type_groups_within?([], _count), do: true
+
+  defp type_groups_within?([[_first | _rest] = group | rest], count),
+    do: within?(group, 0, count) and type_groups_within?(rest, count)
+
+  defp type_groups_within?(_other, _count), do: false
 
   defp locks_within?(%Model{vehicle_locks: []}), do: true
 

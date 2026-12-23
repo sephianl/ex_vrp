@@ -311,8 +311,13 @@ defmodule ExVrp.SameVehicleGroupTest do
     """
     for seed <- [2, 5, 7] do
       test "gets past the warm start on seed #{seed}" do
-        %{model: model, penalty_params: penalty_params, initial_routes: initial_routes} =
+        %{model: saved, penalty_params: penalty_params, initial_routes: initial_routes} =
           @fixture |> File.read!() |> Base.decode64!() |> :erlang.binary_to_term()
+
+        # Rebuilt so that fields added to the model and its duty rules since it was saved take
+        # their defaults.
+        model = struct(Model, Map.from_struct(saved))
+        model = %{model | vehicle_types: Enum.map(model.vehicle_types, &with_current_duty_rule/1)}
 
         {:ok, result} =
           ExVrp.Solver.solve(model,
@@ -917,4 +922,9 @@ defmodule ExVrp.SameVehicleGroupTest do
       end
     end
   end
+
+  defp with_current_duty_rule(%{duty_rule: %ExVrp.DutyRule{} = rule} = vehicle_type),
+    do: %{vehicle_type | duty_rule: struct(ExVrp.DutyRule, Map.from_struct(rule))}
+
+  defp with_current_duty_rule(vehicle_type), do: vehicle_type
 end

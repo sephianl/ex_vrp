@@ -18,16 +18,14 @@ void RelocateWithDepot::evalDepotBefore(Cost fixedCost,
 
     if (uRoute != vRoute)
     {
-        auto const uProposal = Route::Proposal(uRoute->before(U->idx() - 1),
-                                               uRoute->after(U->idx() + 1));
+        auto const removal = removal_(U, costEvaluator);
 
         for (auto const depot : vehType.reloadDepots)
         {
             ProblemData::Depot const &depotData = data.location(depot);
-            auto deltaCost = fixedCost + depotData.reloadCost;
+            auto deltaCost = fixedCost + depotData.reloadCost + removal;
             costEvaluator.deltaCost(
                 deltaCost,
-                uProposal,
                 Route::Proposal(vRoute->before(V->idx()),
                                 ReloadDepotSegment(data, depot),
                                 uRoute->at(U->idx()),
@@ -78,16 +76,14 @@ void RelocateWithDepot::evalDepotAfter(Cost fixedCost,
 
     if (uRoute != vRoute)
     {
-        auto const uProposal = Route::Proposal(uRoute->before(U->idx() - 1),
-                                               uRoute->after(U->idx() + 1));
+        auto const removal = removal_(U, costEvaluator);
 
         for (auto const depot : vehType.reloadDepots)
         {
             ProblemData::Depot const &depotData = data.location(depot);
-            Cost deltaCost = fixedCost + depotData.reloadCost;
+            Cost deltaCost = fixedCost + depotData.reloadCost + removal;
             costEvaluator.deltaCost(
                 deltaCost,
-                uProposal,
                 Route::Proposal(vRoute->before(V->idx()),
                                 uRoute->at(U->idx()),
                                 ReloadDepotSegment(data, depot),

@@ -106,6 +106,23 @@ defmodule ExVrp.IteratedLocalSearchTest do
       assert params.max_no_improvement == 800
       assert params.history_size == 300
       assert params.exhaustive_on_best == true
+      assert params.max_local_search_ms == 5_000
+    end
+  end
+
+  describe "max_local_search_ms" do
+    test "caps each local search call, so a runtime budget still runs many iterations" do
+      model = build_cvrp_model(60)
+      ils_params = %IteratedLocalSearch.Params{max_local_search_ms: 1}
+
+      start = System.monotonic_time(:millisecond)
+
+      {:ok, result} =
+        Solver.solve(model, max_runtime: 500, max_iterations: 1_000_000, seed: 3, ils_params: ils_params)
+
+      assert System.monotonic_time(:millisecond) - start < 1_500
+      assert result.num_iterations > 10
+      assert result.best.num_clients > 0
     end
   end
 

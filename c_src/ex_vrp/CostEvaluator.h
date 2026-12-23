@@ -42,6 +42,12 @@ concept SVGCostEvaluatable = CostEvaluatable<T> && requires(T arg) {
     { arg.numSameVehicleViolations() } -> std::same_as<size_t>;
 };
 
+// Exclusive vehicle group violations, likewise, when the type exposes them.
+template <typename T>
+concept ExclusiveCostEvaluatable = CostEvaluatable<T> && requires(T arg) {
+    { arg.numExclusiveViolations() } -> std::same_as<size_t>;
+};
+
 // The following methods must be available before a type's delta cost can be
 // evaluated by the CostEvaluator.
 template <typename T>
@@ -254,6 +260,19 @@ private:
     // not improving.
     [[nodiscard]] static inline bool ruledOut(Cost &out, Cost durationBound);
 
+    // The prune a proposal's duration() takes: whether `out` plus the given
+    // lower bound on its duration cost and time warp already rules the move
+    // out. Everything still to come adds to `out`, so the move cannot
+    // improve. Never prunes an exact evaluation.
+    template <bool exact> [[nodiscard]] auto pruneFrom(Cost const &out) const
+    {
+        if constexpr (exact)
+            return [](Cost, Duration) { return false; };
+        else
+            return [&out, this](Cost cost, Duration timeWarp)
+            { return out + cost + twPenalty(timeWarp) >= 0; };
+    }
+
     // Takes a non-empty route's current cost off `out`, as delta evaluation
     // sees it. A route without excess has every penalty at zero, so its cost
     // is the sum the route keeps, one subtraction instead of six terms.
@@ -394,6 +413,12 @@ Cost CostEvaluator::penalisedCost(T const &arg) const
     if constexpr (SVGCostEvaluatable<T>)
         total += Cost(arg.numSameVehicleViolations() * 500'000);
 
+    // The search never shares an exclusive group, so a violation can only
+    // come in with a solution handed to it, such as a warm start. Priced as a
+    // same-vehicle split, so such a solution is left as soon as it can be.
+    if constexpr (ExclusiveCostEvaluatable<T>)
+        total += Cost(arg.numExclusiveViolations() * 500'000);
+
     return total;
 }
 
@@ -432,6 +457,15 @@ bool CostEvaluator::deltaCost(Cost &out,
     // route has zero penalty cost, and an empty proposal returns zero.
     out += proposal.penalty();
 
+    // Unless the caller's own bound already rules the move out, the bound is
+    // raised to the proposal's duration floor, which counts waiting and breaks
+    // where the operators' travel-and-service bounds do not, so a move that
+    // cannot improve stops before the load and duration folds.
+    if constexpr (!exact && requires { proposal.durationFloorCost(); })
+        if (out + durationBound < 0)
+            durationBound
+                = std::max(durationBound, proposal.durationFloorCost());
+
     if constexpr (!skipLoad)
     {
         for (auto const dim : route->loadedDimensions())
@@ -452,7 +486,9 @@ bool CostEvaluator::deltaCost(Cost &out,
 
     if (route->hasDurationCost())
     {
-        auto const [cost, timeWarp] = proposal.duration();
+        auto const [cost, timeWarp] = proposal.duration(pruneFrom<exact>(out));
+        if constexpr (requires { proposal.durationFloorCost(); })
+            assert(proposal.durationFloorCost() <= cost);
         out += cost;
         out += twPenalty(timeWarp);
     }
@@ -498,6 +534,17 @@ bool CostEvaluator::deltaCost(Cost &out,
     // single-route overload for why.
     out += uProposal.penalty() + vProposal.penalty();
 
+    // As in the single-route overload. V's floor is kept apart, as the least
+    // its duration still adds while U's is folded.
+    [[maybe_unused]] Cost vFloor = 0;
+    if constexpr (!exact && requires { uProposal.durationFloorCost(); })
+        if (out + durationBound < 0)
+        {
+            vFloor = vProposal.durationFloorCost();
+            durationBound = std::max(durationBound,
+                                     uProposal.durationFloorCost() + vFloor);
+        }
+
     if constexpr (!skipLoad)
     {
         for (auto const dim : uRoute->loadedDimensions())
@@ -523,16 +570,50 @@ bool CostEvaluator::deltaCost(Cost &out,
         if (ruledOut(out, durationBound))
             return false;
 
+    // The least V's duration still adds while U's is folded: its floor, and,
+    // once U's own bound leaves the move open, V's duration with none of its
+    // missing breaks and rests priced (what its duration() offers a prune).
+    // That bound counts V's waiting and time warp, which the floor does not,
+    // so U's breaks and duty need no fold when V's lateness rules the move
+    // out.
+    [[maybe_unused]] Cost vLeast = vFloor;
+    [[maybe_unused]] bool vBounded = !vRoute->hasDurationCost();
+    auto const uPrune = [&](Cost cost, Duration timeWarp)
+    {
+        if constexpr (exact)
+            return false;
+        else
+        {
+            auto const withU = out + cost + twPenalty(timeWarp);
+            if (withU + vLeast >= 0 || vBounded)
+                return withU + vLeast >= 0;
+
+            vBounded = true;
+            auto const [vCost, vTimeWarp]
+                = vProposal.duration([](Cost, Duration) { return true; });
+            vLeast = std::max(vLeast, vCost + twPenalty(vTimeWarp));
+            return withU + vLeast >= 0;
+        }
+    };
+
     if (uRoute->hasDurationCost())
     {
-        auto const [cost, timeWarp] = uProposal.duration();
+        auto const [cost, timeWarp] = uProposal.duration(uPrune);
+        if constexpr (requires { uProposal.durationFloorCost(); })
+            assert(uProposal.durationFloorCost() <= cost);
         out += cost;
         out += twPenalty(timeWarp);
     }
 
+    if constexpr (!exact)
+        if (vLeast > 0 && ruledOut(out, vLeast))
+            return false;
+
     if (vRoute->hasDurationCost())
     {
-        auto const [cost, timeWarp] = vProposal.duration();
+        auto const [cost, timeWarp] = vProposal.duration(pruneFrom<exact>(out));
+        if constexpr (requires { vProposal.durationFloorCost(); })
+            assert(vProposal.durationFloorCost() <= cost);
         out += cost;
         out += twPenalty(timeWarp);
     }

@@ -25,15 +25,6 @@ theorem getMapKeys_three_found {term a b c x y z : Term}
   obtain ⟨entries, rfl, _, lookups⟩ := Term.getMapKeys_eq_cons found
   exact ⟨entries, rfl, lookups (a, x) (by simp), lookups (b, y) (by simp), lookups (c, z) (by simp)⟩
 
-theorem append_nil {left right : Term} (appended : Erlang.erlang.«++/2» left right = .ok .nil) :
-    left = .nil ∧ right = .nil := by
-  cases left with
-  | nil => exact ⟨rfl, by simpa [Erlang.erlang.«++/2»] using appended⟩
-  | cons head tail =>
-    unfold Erlang.erlang.«++/2» at appended
-    cases rest : Erlang.erlang.«++/2» tail right <;> simp [rest] at appended
-  | _ => simp [Erlang.erlang.«++/2»] at appended
-
 theorem is_list_ok (term : Term) : ∃ verdict, Erlang.erlang.«is_list/1» term = .ok verdict := by
   cases term <;> simp [Erlang.erlang.«is_list/1»]
 

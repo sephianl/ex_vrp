@@ -29,6 +29,91 @@ closes it at the planning deadline, past every vehicle's own window, so the wind
 of its plans; the release-before-service fix changes a multi-trip route only where a reload with
 service waits for a client's release time.
 
+## 0.28.0
+
+### Added
+
+- **`DutyRule` reduced rests (EU 561/2006 art. 8(4)): `reduced_max_duty` and
+  `max_reduced_rests`.** Up to `max_reduced_rests` (0..3, default 0) duty periods of a route
+  may run to `reduced_max_duty` instead of `max_duty`: the periods before a reduced daily
+  rest. The cost picks the periods it saves most on. `DutySegment` keeps the three largest
+  savings, so merging stays associative. With the defaults nothing changes.
+- **`DutyRule` extended driving days (art. 6(1)): `extended_max_drive` and
+  `max_extended_drives`.** Up to `max_extended_drives` (0..2, default 0) duty periods may
+  drive up to `extended_max_drive` instead of `max_drive`, the twice-weekly 10-hour day. Any
+  period may take it, including the route's last and one that also takes a reduced rest; the
+  drive carry-in counts towards the first period. The caller passes the allowance still left
+  for the week. A route that cannot be made legal anyway may price one rest more than the
+  minimum when both allowances tie; a route that can be made legal is priced exactly.
+- `DutyRule.reduced_max_duty/1`, `longest_duty/1`, `extended_max_drive/1` and
+  `longest_drive/1`; `Model.validate/1` rejects reduced-rest and extended-drive fields out of
+  range.
+- **`max_local_search_ms` (default 5,000) caps every LocalSearch call of the ILS:** the
+  perturbing search, the polish of a new best and the restart descent. Before, the 5 s safety
+  deadline applied only without a `max_runtime`, so with one a single call could run for the
+  whole budget (83 s on a 2,508-client week under EU 561).
+
+### Changed
+
+- **Under a duty rule the search prices duty excess as time warp, as `ex_vrp::Route` does.**
+  It used to price a period past its limit only as virtual rests at the route's end, which
+  misses the windows a real rest pushes later, so search and BreakRepair undid each other and
+  a LocalSearch call never settled. Lateness of the virtual pauses no longer depends on how
+  segments were grouped. The descent searches again after a repair only under a rest rule and
+  only when the repair raised the cost.
+- **Search is faster under driving rules, with identical results per seed.** Duty segments
+  fold in place, long same-route duty is read from a sparse table or the route's duty table
+  for any vehicle type with the same limits, moves are ruled out on a duration floor before
+  break clocks and duty are folded, a removal is priced once across all its insertion points,
+  and short break-free stretches skip the break fold. On a 2,508-client multi-day week with
+  full EU 561 rules, a LocalSearch call that took 3 to 83 s in 0.27.0 now settles, and the
+  last round of these changes alone cut an ILS iteration from 186 to 107 ms; the search
+  without rules is about 20% faster too.
+
+## 0.27.0
+
+### Added
+
+- **`Model.set_vehicle_lock_groups/2` lets a lock hold a client on a group of vehicle types.**
+  A client locked to a vehicle type is served free by every type in that type's group and pays
+  its lock's price only on a type outside it. Groups are disjoint, non-empty lists of vehicle
+  type indices; a type in no group is its own, so a model without groups prices locks exactly as
+  before. Zelo gives every driver and vehicle pair its own vehicle type, because their shifts
+  differ, and a lock to one of them also tied the load to that driver: grouping interchangeable
+  vehicles lets the solver hand a docked load to another driver free. A move between types of
+  one group keeps the search's prefix-sum penalty path.
+- **`Model.set_exclusive_vehicle_groups/2`: of the vehicle types in one group, a solution uses at
+  most one route.** Groups may overlap. With a vehicle type per driver and vehicle pair, in its
+  driver's group and its vehicle's group, each driver and each vehicle is used at most once and
+  the solver chooses the pairing, where Zelo used to weld a driver to a vehicle before the solve
+  and re-match them after it. The search gates every way into an empty route (the node
+  operators, `Solution::insert` and its shipment and same-vehicle paths) on its type's groups
+  being free; a move that empties the only route holding them may take them over. Two re-type
+  moves run in the route phase: a whole route to an empty type that shares a group with it, and
+  two routes at once, which swaps the drivers of two loads. A third move opens an empty type
+  that one route holds, moving that route on along a chain of up to four, an augmenting path:
+  a free vehicle whose drivers are all busy opens once one of them moves to another vehicle,
+  whose driver moves on, until a free driver is reached. Without it the search kept one vehicle
+  idle on half the seeds. Which empty types may open, and the chains, are worked out when a
+  route opens or closes, not per probe; every move is still checked against the solution.
+  `Solution.num_exclusive_violations/1` counts routes beyond one per group; such a solution is
+  infeasible and priced like a split same-vehicle group. A route with reloads is not re-typed
+  whole, as `SwapTails` moves only a last trip.
+
+  On the recorded 629-client production model with 31 vehicles and 5 drivers each (155 types),
+  the search takes 23.1 M instructions per iteration against 22.4 M with one driver per vehicle
+  (3% more, within the spread between seeds), and 53.2 M without the gates; over six seeds it
+  plans no worse (10,000 iterations, `perf stat -e instructions:u`).
+
+### Fixed
+
+- **`Model.validate/1` returns an error instead of raising on four more malformed shapes:** a
+  client `group` that is not an integer or `nil` on a shipped client (`Enum.at/3` raised), a
+  shipment `amount` that is not a list, a vehicle `capacity` that is not a list next to a
+  shipment (`length/1` raised), and a same-vehicle group whose `clients` is not a list. The
+  agreement property test's random models now generate all four, and two new sweeps go through
+  their shapes. Zelo's `ModelBuilder` never builds them.
+
 ## 0.26.0
 
 ### Changed

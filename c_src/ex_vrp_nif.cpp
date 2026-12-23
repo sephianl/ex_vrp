@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -743,6 +744,10 @@ ProblemData::VehicleType decode_vehicle_type([[maybe_unused]] ErlNifEnv *env,
     int64_t duty_carry_in = 0;
     int64_t duty_drive_carry_in = 0;
     int64_t duty_after_end = 0;
+    int64_t reduced_max_duty_period = -1;  // Unset (nil): max_duty_period
+    int64_t max_reduced_rests = 0;
+    int64_t extended_max_duty_drive = -1;  // Unset (nil): max_duty_drive
+    int64_t max_extended_drives = 0;
     int64_t extended_drive_start = std::numeric_limits<int64_t>::max();
     int64_t unit_extended_drive_cost = 0;
     int64_t unit_distance_cost = 1;
@@ -969,6 +974,10 @@ ProblemData::VehicleType decode_vehicle_type([[maybe_unused]] ErlNifEnv *env,
                 read("duty_carry_in", &duty_carry_in);
                 read("drive_carry_in", &duty_drive_carry_in);
                 read("duty_after_end", &duty_after_end);
+                read("reduced_max_duty", &reduced_max_duty_period);
+                read("max_reduced_rests", &max_reduced_rests);
+                read("extended_max_drive", &extended_max_duty_drive);
+                read("max_extended_drives", &max_extended_drives);
             }
             else if (key_str == "unit_distance_cost")
             {
@@ -1170,7 +1179,15 @@ ProblemData::VehicleType decode_vehicle_type([[maybe_unused]] ErlNifEnv *env,
         Duration(duty_drive_carry_in),
         Duration(duty_after_end),
         Duration(extended_drive_start),
-        Cost(unit_extended_drive_cost));
+        Cost(unit_extended_drive_cost),
+        reduced_max_duty_period < 0
+            ? std::nullopt
+            : std::optional<Duration>(Duration(reduced_max_duty_period)),
+        static_cast<size_t>(max_reduced_rests),
+        extended_max_duty_drive < 0
+            ? std::nullopt
+            : std::optional<Duration>(Duration(extended_max_duty_drive)),
+        static_cast<size_t>(max_extended_drives));
 }
 
 static_assert(std::endian::native == std::endian::little,
@@ -1531,6 +1548,18 @@ create_problem_data([[maybe_unused]] ErlNifEnv *env, fine::Term model_term)
     key = enif_make_atom(env, "vehicle_locks");
     bool has_locks = enif_get_map_value(env, model_term, key, &locks_term);
 
+    // Get vehicle lock groups (optional)
+    ERL_NIF_TERM lock_groups_term;
+    key = enif_make_atom(env, "vehicle_lock_groups");
+    bool has_lock_groups
+        = enif_get_map_value(env, model_term, key, &lock_groups_term);
+
+    // Get exclusive vehicle groups (optional)
+    ERL_NIF_TERM exclusive_groups_term;
+    key = enif_make_atom(env, "exclusive_vehicle_groups");
+    bool has_exclusive_groups
+        = enif_get_map_value(env, model_term, key, &exclusive_groups_term);
+
     // Get forbidden locations (optional)
     ERL_NIF_TERM forbidden_term;
     key = enif_make_atom(env, "forbidden");
@@ -1745,6 +1774,90 @@ create_problem_data([[maybe_unused]] ErlNifEnv *env, fine::Term model_term)
         }
     }
 
+    // Decode vehicle lock groups: disjoint lists of vehicle type indices,
+    // spread into one group id per vehicle type. A group's id is its smallest
+    // member, and a type in no group keeps its own index, so ids never clash.
+    // Empty means every vehicle type is its own group.
+    std::vector<size_t> lock_groups;
+    if (has_lock_groups)
+    {
+        unsigned num_groups;
+        if (!enif_get_list_length(env, lock_groups_term, &num_groups))
+            throw std::invalid_argument(
+                "Expected list for vehicle_lock_groups");
+
+        if (num_groups > 0)
+        {
+            lock_groups.resize(vehicle_types.size());
+            std::iota(lock_groups.begin(), lock_groups.end(), size_t{0});
+        }
+
+        std::vector<bool> grouped(vehicle_types.size(), false);
+        tail = lock_groups_term;
+        for (unsigned idx = 0; idx < num_groups; idx++)
+        {
+            enif_get_list_cell(env, tail, &head, &tail);
+
+            std::vector<size_t> members;
+            ERL_NIF_TERM member_head, member_tail = head;
+            while (enif_get_list_cell(
+                env, member_tail, &member_head, &member_tail))
+            {
+                unsigned long member;
+                if (!enif_get_ulong(env, member_head, &member)
+                    || member >= vehicle_types.size() || grouped[member])
+                    throw std::invalid_argument("Invalid vehicle lock group");
+
+                grouped[member] = true;
+                members.push_back(member);
+            }
+
+            if (members.empty())
+                throw std::invalid_argument("Invalid vehicle lock group");
+
+            auto const group
+                = *std::min_element(members.begin(), members.end());
+            for (auto const member : members)
+                lock_groups[member] = group;
+        }
+    }
+
+    // Decode exclusive vehicle groups: lists of vehicle type indices, which
+    // may overlap. ProblemData refuses empty groups and bad indices.
+    std::vector<std::vector<size_t>> exclusive_groups;
+    if (has_exclusive_groups)
+    {
+        unsigned num_groups;
+        if (!enif_get_list_length(env, exclusive_groups_term, &num_groups))
+            throw std::invalid_argument(
+                "Expected list for exclusive_vehicle_groups");
+
+        exclusive_groups.reserve(num_groups);
+        tail = exclusive_groups_term;
+        for (unsigned idx = 0; idx < num_groups; idx++)
+        {
+            enif_get_list_cell(env, tail, &head, &tail);
+
+            std::vector<size_t> members;
+            ERL_NIF_TERM member_head, member_tail = head;
+            if (!enif_is_list(env, member_tail))
+                throw std::invalid_argument("Invalid exclusive vehicle group");
+
+            while (enif_get_list_cell(
+                env, member_tail, &member_head, &member_tail))
+            {
+                unsigned long member;
+                if (!enif_get_ulong(env, member_head, &member))
+                    throw std::invalid_argument(
+                        "Invalid exclusive vehicle group");
+
+                members.push_back(member);
+            }
+
+            exclusive_groups.push_back(std::move(members));
+        }
+    }
+
     // Decode forbidden: one list of location indices per profile, inverted
     // into an allowed-set bitset.
     std::vector<DynamicBitset> allowed;
@@ -1803,7 +1916,9 @@ create_problem_data([[maybe_unused]] ErlNifEnv *env, fine::Term model_term)
                                         std::move(allowed),
                                         std::move(locks),
                                         std::move(profiles),
-                                        std::move(shipments));
+                                        std::move(shipments),
+                                        std::move(lock_groups),
+                                        std::move(exclusive_groups));
 
     return fine::Ok(fine::make_resource<ProblemDataResource>(problem_data));
 }
@@ -1898,6 +2013,19 @@ int64_t solution_num_same_vehicle_violations(
 }
 
 FINE_NIF(solution_num_same_vehicle_violations, 0);
+
+/**
+ * Number of routes beyond the one each exclusive vehicle group allows.
+ */
+int64_t solution_num_exclusive_violations(
+    [[maybe_unused]] ErlNifEnv *env,
+    fine::ResourcePtr<SolutionResource> solution_resource)
+{
+    return static_cast<int64_t>(
+        solution_resource->solution.numExclusiveViolations());
+}
+
+FINE_NIF(solution_num_exclusive_violations, 0);
 
 /**
  * Check if solution is complete.
@@ -2596,7 +2724,15 @@ namespace
 using DurationFields = std::tuple<int64_t, int64_t, int64_t, int64_t, int64_t>;
 using DutyToken
     = std::variant<std::tuple<fine::Atom, DurationFields>, fine::Atom>;
-using DutyLimitFields = std::tuple<int64_t, int64_t, int64_t, int64_t, int64_t>;
+using DutyLimitFields = std::tuple<int64_t,
+                                   int64_t,
+                                   int64_t,
+                                   int64_t,
+                                   int64_t,
+                                   int64_t,
+                                   int64_t,
+                                   int64_t,
+                                   int64_t>;
 
 struct DutyLeaf
 {
@@ -2683,10 +2819,35 @@ std::tuple<int64_t, int64_t> duty_segment_cost_nif(ErlNifEnv *env,
     auto const tokens = fine::decode<std::vector<DutyToken>>(env, tokensTerm);
     auto const travel = fine::decode<std::vector<int64_t>>(env, travelTerm);
     auto const splits = fine::decode<std::vector<int64_t>>(env, splitsTerm);
-    auto const [duty, drive, dutyCarryIn, driveCarryIn, dutyAfterEnd]
+    auto const [duty,
+                drive,
+                dutyCarryIn,
+                driveCarryIn,
+                dutyAfterEnd,
+                reducedDuty,
+                maxReducedRests,
+                extendedDrive,
+                maxExtendedDrives]
         = limitFields;
-    DutyLimits const limits
-        = {duty, drive, dutyCarryIn, driveCarryIn, dutyAfterEnd};
+    if (reducedDuty < duty || maxReducedRests < 0
+        || static_cast<size_t>(maxReducedRests) > DutyLimits::MAX_REDUCED_RESTS)
+        throw std::invalid_argument("duty_segment_cost_nif: bad reduced rests");
+
+    if (extendedDrive < drive || maxExtendedDrives < 0
+        || static_cast<size_t>(maxExtendedDrives)
+               > DutyLimits::MAX_EXTENDED_DRIVES)
+        throw std::invalid_argument(
+            "duty_segment_cost_nif: bad extended drives");
+
+    DutyLimits const limits = {duty,
+                               drive,
+                               dutyCarryIn,
+                               driveCarryIn,
+                               dutyAfterEnd,
+                               reducedDuty,
+                               static_cast<size_t>(maxReducedRests),
+                               extendedDrive,
+                               static_cast<size_t>(maxExtendedDrives)};
 
     if (tokens.empty())
         throw std::invalid_argument("duty_segment_cost_nif: no tokens");

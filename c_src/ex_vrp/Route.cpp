@@ -522,10 +522,7 @@ ex_vrp::DutyCost Route::foldDuty(ProblemData const &data) const
 
     auto const visit = [&](size_t location, DurationSegment const &segment)
     {
-        duty = DutySegment::merge(durations(last, location),
-                                  duty,
-                                  DutySegment::visit(segment),
-                                  limits);
+        duty.appendNode(durations(last, location), segment, true);
         last = location;
     };
 
@@ -541,14 +538,10 @@ ex_vrp::DutyCost Route::foldDuty(ProblemData const &data) const
         for (auto const client : trips_[tripIdx])
         {
             if (data.isRest(client))
-                duty = DutySegment::merge(0, duty, DutySegment::rest(), limits);
+                duty.append(0, DutySegment::rest(), limits);
             else if (data.isBreak(client))
-                duty = DutySegment::merge(
-                    0,
-                    duty,
-                    DutySegment::pause(
-                        untimed(data.pauseDuration(vehData, client))),
-                    limits);
+                duty.appendNode(
+                    0, untimed(data.pauseDuration(vehData, client)), false);
             else
             {
                 ProblemData::Client const &clientData = data.location(client);

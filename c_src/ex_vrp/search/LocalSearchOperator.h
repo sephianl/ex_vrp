@@ -137,6 +137,46 @@ public:
 };
 
 /**
+ * The exact cost delta of taking the N nodes from U off its route. A node
+ * operator evaluates one U against each of its neighbours V in turn, and for
+ * every V on another route that U's route is the same proposal, so it is
+ * priced once, exactly, while the route and the cost evaluator stay as they
+ * are. Adding it to a delta and pricing V's proposal alone sums the same
+ * terms as pricing the two proposals together.
+ */
+template <size_t N> class RemovalDelta
+{
+    Route const *route_ = nullptr;
+    size_t numUpdates_ = 0;
+    size_t idx_ = 0;
+    CostEvaluator const *costEvaluator_ = nullptr;
+    Cost delta_ = 0;
+
+public:
+    void clear() { route_ = nullptr; }
+
+    Cost operator()(Route::Node const *U, CostEvaluator const &costEvaluator)
+    {
+        auto const *route = U->route();
+        if (route != route_ || route->numUpdates() != numUpdates_
+            || U->idx() != idx_ || &costEvaluator != costEvaluator_)
+        {
+            route_ = route;
+            numUpdates_ = route->numUpdates();
+            idx_ = U->idx();
+            costEvaluator_ = &costEvaluator;
+            delta_ = 0;
+            costEvaluator.deltaCost<true>(
+                delta_,
+                Route::Proposal(route->before(U->idx() - 1),
+                                route->after(U->idx() + N)));
+        }
+
+        return delta_;
+    }
+};
+
+/**
  * Helper template function that may be specialised to determine if an operator
  * can find improving moves for the given data instance.
  */
