@@ -4,10 +4,9 @@ defmodule ExVrp.EU561RegressionTest do
   `ExVrp.EU561Corpus`. Each test names the issue it comes from.
 
   Some pin today's state rather than the goal: without a duty rule the break repair gap has a
-  ceiling at about one and a half times what it measures now, and the setup's repair of a
-  rule-breaking warm start only has to take a tenth of its time warp off. Under a duty rule the
-  search places breaks and rests as it prices a route (VRP-22), so there is no gap. What waits on
-  an open issue is in `ExVrp.EU561PendingTest`.
+  ceiling at about one and a half times what it measures now. Under a duty rule the search places
+  breaks and rests as it prices a route (VRP-22), so there is no gap. What waits on an open issue
+  is in `ExVrp.EU561PendingTest`.
   """
   use ExUnit.Case, async: true
 
@@ -23,7 +22,6 @@ defmodule ExVrp.EU561RegressionTest do
 
   @hour 3_600
   @break_gap_ceiling 1 * @hour
-  @setup_time_warp_ceiling 0.9
 
   defp solve(model, warm_start, iterations, seed),
     do: Benchmark.solve(model, warm_start, iterations, seed, EU561Corpus.penalty_params())
@@ -109,23 +107,6 @@ defmodule ExVrp.EU561RegressionTest do
              |> with_extended_days()
              |> solve(week.warm_start, 100, 1)
              |> planned?(EU561Corpus.long_leg_client())
-    end
-  end
-
-  describe "a warm start that breaks the rules (VRP-23)" do
-    # Pending VRP-23: setup's descent prices at the penalty cap, where both the warm start and
-    # what it descends to saturate (about 2^50), so it cannot see time warp grow. Since VRP-22
-    # prices this week's rests where they fall, its descent lands on more time warp.
-    @tag :pending_vrp23
-    test "comes out of setup with its deliveries and less time warp, if not yet feasible" do
-      week = EU561Corpus.week(:medium, 1)
-      model = Fleet.with_rules(week.model, :defaults)
-      {:ok, problem_data} = Model.to_problem_data(model)
-      warm_start_time_warp = problem_data |> Benchmark.warm_start_solution(week.warm_start) |> Benchmark.time_warp()
-      setup = solve(model, week.warm_start, 0, 1)
-
-      assert setup.best.num_clients >= length(model.clients) / 2
-      assert Benchmark.time_warp(setup.best.solution_ref) <= warm_start_time_warp * @setup_time_warp_ceiling
     end
   end
 
