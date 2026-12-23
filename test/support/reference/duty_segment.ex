@@ -208,15 +208,15 @@ defmodule ExVrp.Reference.DutySegment do
     chosen_extended = Enum.take(extended, count(:extended, limits))
 
     excess =
-      Enum.sum(Enum.map(chosen_reduced, &elem(saving(:reduced, &1, limits), 0))) +
-        Enum.sum(Enum.map(chosen_extended, &elem(saving(:extended, &1, limits), 0)))
+      Enum.sum_by(chosen_reduced, &elem(saving(:reduced, &1, limits), 0)) +
+        Enum.sum_by(chosen_extended, &elem(saving(:extended, &1, limits), 0))
 
     {extended_missing, unpaired} =
       Enum.reduce(chosen_extended, {0, chosen_reduced}, fn load, {missing, unpaired} ->
         pair(load, unpaired, missing, limits, load in unpaired)
       end)
 
-    reduced_missing = Enum.sum(Enum.map(unpaired, &elem(saving(:reduced, &1, limits), 1)))
+    reduced_missing = Enum.sum_by(unpaired, &elem(saving(:reduced, &1, limits), 1))
     {excess, extended_missing + reduced_missing}
   end
 

@@ -127,6 +127,7 @@ private:
     Duration overtime_ = 0;          // Total overtime of this route
     Cost durationCost_ = 0;          // Total cost of route duration
     Duration timeWarp_ = 0;          // Total time warp on this route
+    Duration durationExcess_ = 0;    // Net duration past max_duration
     Duration driveExcess_ = 0;       // Travel past max_drive
     Duration clockExcess_ = 0;       // Travel past max_drive_between_breaks
     Duration workClockExcess_ = 0;   // Work past max_work_between_breaks
@@ -291,9 +292,9 @@ public:
      * The part of :meth:`~timeWarp` that is an actual shift along the
      * timeline, used to derive clock times such as :meth:`~endTime`.
      * Excludes penalty-only terms folded into :meth:`~timeWarp` that do not
-     * move when the route starts or ends (today, :meth:`~driveExcess`,
-     * :meth:`~clockExcess`, :meth:`~workClockExcess` and
-     * :meth:`~dutyExcess`).
+     * move when the route starts or ends (today, the net duration past
+     * ``max_duration``, :meth:`~driveExcess`, :meth:`~clockExcess`,
+     * :meth:`~workClockExcess` and :meth:`~dutyExcess`).
      */
     [[nodiscard]] Duration timelineTimeWarp() const;
 
