@@ -209,6 +209,15 @@ public:
     append(Duration edge, DutySegment const &second, DutyLimits const &limits);
 
     /**
+     * append(edge, visit(segment)) or, when ``located`` is false,
+     * append(0, pause(segment)), without building that one-node segment: a
+     * node fold appends a node at a time.
+     */
+    inline void appendNode(Duration edge,
+                           DurationSegment const &segment,
+                           bool located);
+
+    /**
      * What this segment's periods cost, as a whole route: the first period
      * takes the carries in, the last the duty after the end.
      */
@@ -366,6 +375,22 @@ void DutySegment::append(Duration edge,
         merged.closed_ += second.closed_;
         if (limits.maxReducedRests > 0)
             merged.savings_.add(second.savings_);
+    }
+}
+
+void DutySegment::appendNode(Duration edge,
+                             DurationSegment const &segment,
+                             bool located)
+{
+    if (rests_ == 0)
+    {
+        head_ = DurationSegment::merge(edge, head_, segment);
+        headLocated_ = headLocated_ || located;
+    }
+    else
+    {
+        tail_ = DurationSegment::merge(edge, tail_, segment);
+        tailLocated_ = tailLocated_ || located;
     }
 }
 

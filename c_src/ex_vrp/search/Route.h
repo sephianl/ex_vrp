@@ -779,6 +779,12 @@ private:
     [[nodiscard]] DutySegment
     nodeDuty(size_t idx, ProblemData::VehicleType const &vehicleType) const;
 
+    // duty.append(edge, nodeDuty(idx, vehicleType)), in place.
+    void appendNodeDuty(DutySegment &duty,
+                        Duration edge,
+                        size_t idx,
+                        ProblemData::VehicleType const &vehicleType) const;
+
     // Folds the duty periods over nodes [start, end] for the given profile and
     // vehicle type, travel joining at each located node.
     [[nodiscard]] DutySegment foldDuty(size_t start,

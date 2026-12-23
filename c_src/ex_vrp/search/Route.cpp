@@ -666,13 +666,33 @@ DutySegment Route::nodeDuty(size_t idx,
                         0));
 }
 
+void Route::appendNodeDuty(DutySegment &duty,
+                           Duration edge,
+                           size_t idx,
+                           ProblemData::VehicleType const &vehicleType) const
+{
+    auto const client = visits[idx];
+    if (!data.isBreak(client))
+        duty.appendNode(edge, durAt[idx], true);
+    else if (data.isRest(client))
+        duty.append(edge, DutySegment::rest(), vehicleType.dutyLimits());
+    else
+        duty.appendNode(
+            edge,
+            DurationSegment(data.pauseDuration(vehicleType, client),
+                            0,
+                            0,
+                            std::numeric_limits<Duration>::max(),
+                            0),
+            false);
+}
+
 DutySegment Route::foldDuty(size_t start,
                             size_t end,
                             size_t profile,
                             size_t vehicleType) const
 {
     auto const &type = data.vehicleType(vehicleType);
-    auto const limits = type.dutyLimits();
     auto const &durations = data.durationMatrix(profile);
 
     // Leading breaks take no travel: the Proposal fold travels into this
@@ -693,7 +713,7 @@ DutySegment Route::foldDuty(size_t start,
             last = client;
         }
 
-        duty.append(edge, nodeDuty(idx, type), limits);
+        appendNodeDuty(duty, edge, idx, type);
     }
 
     return duty;
@@ -718,8 +738,8 @@ void Route::updateDuty()
         auto const edge = data.isBreak(visits[idx])
                               ? Duration(0)
                               : durations(locAt<true>(idx - 1), visits[idx]);
-        dutyBefore_[idx] = DutySegment::merge(
-            edge, dutyBefore_[idx - 1], nodeDuty(idx, vehicleType_), limits);
+        dutyBefore_[idx] = dutyBefore_[idx - 1];
+        appendNodeDuty(dutyBefore_[idx], edge, idx, vehicleType_);
     }
 
     dutyAfter_.resize(size);
@@ -770,10 +790,11 @@ void Route::buildDutyLevel(size_t level) const
         auto const blockEnd = std::min(block + 2 * half, size);
         table[mid] = nodeDuty(mid, vehicleType_);
         for (size_t idx = mid + 1; idx != blockEnd; ++idx)
-            table[idx] = DutySegment::merge(dutyEdge(mid, idx, idx),
-                                            table[idx - 1],
-                                            nodeDuty(idx, vehicleType_),
-                                            limits);
+        {
+            table[idx] = table[idx - 1];
+            appendNodeDuty(
+                table[idx], dutyEdge(mid, idx, idx), idx, vehicleType_);
+        }
     }
 
     dutyLevels_ |= uint64_t(1) << level;
