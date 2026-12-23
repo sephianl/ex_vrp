@@ -97,10 +97,20 @@ Route::Route(ProblemData const &data, size_t idx, size_t vehicleType)
       loadAt(data.numLoadDimensions()),
       loadAfter(data.numLoadDimensions()),
       loadBefore(data.numLoadDimensions()),
+      cumDelivery_(data.numLoadDimensions()),
+      deliveriesOnly_(data.numLoadDimensions(), 0),
       load_(data.numLoadDimensions()),
       excessLoad_(data.numLoadDimensions()),
       loadedDimensions_(data.loadedDimensions())
 {
+    pauseFloor_ = vehicleType_.breakDuration;
+    for (size_t loc = data.numDepots(); loc != data.numLocations(); ++loc)
+        if (data.isBreak(loc) && data.isRest(loc))
+        {
+            pauseFloor_ = std::min(pauseFloor_, vehicleType_.restDuration);
+            break;
+        }
+
     clear();
 }
 
@@ -628,10 +638,9 @@ Route::SegmentBetween::durationWithBreaks(size_t profile,
         Duration edge = 0;
         if (step >= firstReal)
         {
-            auto const from = route_.locs_[step];
-            auto const to = route_.locs_[step + 1];
-            assert(!route_.data.isBreak(from) && !route_.data.isBreak(to));
-            edge = mat(from, to);
+            assert(!route_.data.isBreak(route_.locs_[step])
+                   && !route_.data.isBreak(route_.locs_[step + 1]));
+            edge = route_.legInto(step + 1, profile);
         }
 
         durSegment = DurationSegment::merge(edge, durSegment, at(step + 1));
@@ -658,34 +667,51 @@ DutySegment Route::nodeDuty(size_t idx,
                         0));
 }
 
+void Route::appendNodeDuty(DutySegment &duty,
+                           Duration edge,
+                           size_t idx,
+                           ProblemData::VehicleType const &vehicleType) const
+{
+    auto const client = visits[idx];
+    if (!data.isBreak(client))
+        duty.appendNode(edge, durAt[idx], true);
+    else if (data.isRest(client))
+        duty.append(edge, DutySegment::rest(), vehicleType.dutyLimits());
+    else
+        duty.appendNode(edge,
+                        DurationSegment(data.pauseDuration(vehicleType, client),
+                                        0,
+                                        0,
+                                        std::numeric_limits<Duration>::max(),
+                                        0),
+                        false);
+}
+
 DutySegment Route::foldDuty(size_t start,
                             size_t end,
                             size_t profile,
                             size_t vehicleType) const
 {
     auto const &type = data.vehicleType(vehicleType);
-    auto const limits = type.dutyLimits();
-    auto const &durations = data.durationMatrix(profile);
 
     // Leading breaks take no travel: the Proposal fold travels into this
-    // segment's first located node.
+    // segment's first located node. After one, the travel into each located
+    // node is the leg from the one before it, as legInto() reads it.
     auto duty = nodeDuty(start, type);
-    auto last = data.isBreak(visits[start]) ? std::optional<size_t>{}
-                                            : std::optional{visits[start]};
+    auto located = !data.isBreak(visits[start]);
 
     for (size_t idx = start + 1; idx <= end; ++idx)
     {
-        auto const client = visits[idx];
         Duration edge = 0;
-        if (!data.isBreak(client))
+        if (!data.isBreak(visits[idx]))
         {
-            if (last)
-                edge = durations(*last, client);
+            if (located)
+                edge = legInto(idx, profile);
 
-            last = client;
+            located = true;
         }
 
-        duty = DutySegment::merge(edge, duty, nodeDuty(idx, type), limits);
+        appendNodeDuty(duty, edge, idx, type);
     }
 
     return duty;
@@ -693,6 +719,7 @@ DutySegment Route::foldDuty(size_t start,
 
 void Route::updateDuty()
 {
+    dutyLevels_ = 0;
     if (!hasRestRule_)
         return;
 
@@ -709,8 +736,8 @@ void Route::updateDuty()
         auto const edge = data.isBreak(visits[idx])
                               ? Duration(0)
                               : durations(locAt<true>(idx - 1), visits[idx]);
-        dutyBefore_[idx] = DutySegment::merge(
-            edge, dutyBefore_[idx - 1], nodeDuty(idx, vehicleType_), limits);
+        dutyBefore_[idx] = dutyBefore_[idx - 1];
+        appendNodeDuty(dutyBefore_[idx], edge, idx, vehicleType_);
     }
 
     dutyAfter_.resize(size);
@@ -726,6 +753,67 @@ void Route::updateDuty()
     }
 }
 
+ex_vrp::Duration Route::dutyEdge(size_t start, size_t mid, size_t end) const
+{
+    auto const firstAfter = realAt<true>(mid);
+    if (realAt<true>(start) >= mid || firstAfter > end)
+        return 0;
+
+    return data.durationMatrix(profile())(locAt<true>(mid - 1),
+                                          visits[firstAfter]);
+}
+
+void Route::buildDutyLevel(size_t level) const
+{
+    auto const size = nodes.size();
+    auto const levels = static_cast<size_t>(std::bit_width(size - 1));
+    if (dutyTable_.size() < levels * size)
+        dutyTable_.resize(levels * size);
+
+    auto const limits = vehicleType_.dutyLimits();
+    auto *table = dutyTable_.data() + level * size;
+    auto const half = size_t(1) << level;
+
+    for (size_t block = 0; block + half < size; block += 2 * half)
+    {
+        auto const mid = block + half;
+
+        table[mid - 1] = nodeDuty(mid - 1, vehicleType_);
+        for (size_t idx = mid - 1; idx-- != block;)
+            table[idx] = DutySegment::merge(dutyEdge(idx, idx + 1, mid - 1),
+                                            nodeDuty(idx, vehicleType_),
+                                            table[idx + 1],
+                                            limits);
+
+        auto const blockEnd = std::min(block + 2 * half, size);
+        table[mid] = nodeDuty(mid, vehicleType_);
+        for (size_t idx = mid + 1; idx != blockEnd; ++idx)
+        {
+            table[idx] = table[idx - 1];
+            appendNodeDuty(
+                table[idx], dutyEdge(mid, idx, idx), idx, vehicleType_);
+        }
+    }
+
+    dutyLevels_ |= uint64_t(1) << level;
+}
+
+DutySegment Route::rangeDuty(size_t start, size_t end) const
+{
+    assert(hasRestRule_ && start < end && end < nodes.size());
+
+    auto const level = static_cast<size_t>(std::bit_width(start ^ end)) - 1;
+    if (!(dutyLevels_ & (uint64_t(1) << level)))
+        buildDutyLevel(level);
+
+    auto const *table = dutyTable_.data() + level * nodes.size();
+    auto const mid = (end >> level) << level;
+    return DutySegment::merge(dutyEdge(start, mid, end),
+                              table[start],
+                              table[end],
+                              vehicleType_.dutyLimits());
+}
+
 Route::DurationSummary Route::summariseWithBreaks(DurationSegment ds,
                                                   Duration maxDuration,
                                                   Duration extra,
@@ -733,14 +821,20 @@ Route::DurationSummary Route::summariseWithBreaks(DurationSegment ds,
 {
     assert(extra > 0);
 
-    auto const baseEnd
-        = ds.startEarly() + ds.duration() - ds.timeWarp(maxDuration);
-
+    // Lateness is the time warp of ending by latestEnd once the pauses are
+    // taken, merged on as a segment, rather than read off ds.startEarly():
+    // on a segment with time warp, the earliest start depends on how its
+    // nodes were grouped, so a route and a proposal for it disagreed. Time
+    // warp already charged for running past maxDuration moves the end
+    // earlier, so it is not charged as lateness again.
+    auto const overMaxDuration = ds.timeWarp(maxDuration) - ds.timeWarp();
     DurationSegment const breaks(
         extra, 0, 0, std::numeric_limits<Duration>::max(), 0);
+    DurationSegment const end(0, 0, 0, latestEnd, 0);
     ds = DurationSegment::merge(0, ds, breaks);
-    auto const late
-        = baseEnd + extra > latestEnd ? baseEnd + extra - latestEnd : 0;
+    auto const pastEnd
+        = DurationSegment::merge(0, ds, end).timeWarp() - ds.timeWarp();
+    auto const late = std::max<Duration>(pastEnd - overMaxDuration, 0);
 
     auto const duration = ds.duration();
     auto const timeWarp = ds.timeWarp(maxDuration) + late;
@@ -972,6 +1066,19 @@ void Route::update()
                                    ? LoadSegment{}
                                    : LoadSegment{data, visits[idx], dim};
 
+        cumDelivery_[dim].resize(nodes.size() + 1);
+        cumDelivery_[dim][0] = 0;
+        deliveriesOnly_[dim] = true;
+        for (size_t idx = 0; idx != nodes.size(); ++idx)
+        {
+            auto const &node = loadAt[dim][idx];
+            cumDelivery_[dim][idx + 1]
+                = cumDelivery_[dim][idx] + node.delivery();
+            deliveriesOnly_[dim] = deliveriesOnly_[dim] && node.pickup() == 0
+                                   && node.delivery() >= 0
+                                   && node.load() == node.delivery();
+        }
+
         loadBefore[dim].resize(nodes.size());
         loadBefore[dim][0] = loadAt[dim][0];
         for (size_t idx = 1; idx != nodes.size(); ++idx)
@@ -1047,7 +1154,7 @@ void Route::update()
     // come from the summary alone, and the excess is folded into timeWarpDS_
     // only afterwards, to match Proposal::duration().
     auto const durationDS = duration_;
-    timeWarpDS_ = timeWarp_ + driveExcess;
+    timeWarpDS_ = timeWarp_ + driveExcess + totalDutyExcess_;
 
     // Clock time at which the route ends. The DurationSegment view is the
     // right answer only while no forbidden window is in play; once one is, the
@@ -1209,7 +1316,7 @@ void Route::update()
         endTime = now;
     }
 
-    timeWarp_ += driveExcess;
+    timeWarp_ += driveExcess + totalDutyExcess_;
     driveExcess_ = driveExcess;
 
     // Waiting never changes how long the vehicle drove, so the DS-only and

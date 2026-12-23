@@ -185,7 +185,9 @@ theorem keep_rest_rules_list (dispatch : Dispatcher) (vts : Term)
       Elixir.ExVrp.Rests.«non_positive_limit?/1» x = .ok (.atom "false") ∧
       Elixir.ExVrp.Rests.«non_integer_duration?/1» dispatch x = .ok (.atom "false") ∧
       Elixir.ExVrp.Rests.«half_configured?/1» x = .ok (.atom "false") ∧
-      Elixir.ExVrp.Rests.«carry_overruns?/1» x = .ok (.atom "false") := by
+      Elixir.ExVrp.Rests.«carry_overruns?/1» x = .ok (.atom "false") ∧
+      Elixir.ExVrp.Rests.«invalid_reduced_rests?/1» x = .ok (.atom "false") ∧
+      Elixir.ExVrp.Rests.«invalid_extended_drives?/1» x = .ok (.atom "false") := by
   induction vts using «keep_rest_rules?/1».induct with
   | case1 x rest ih =>
     unfold «keep_rest_rules?/1» at valid
@@ -194,14 +196,16 @@ theorem keep_rest_rules_list (dispatch : Dispatcher) (vts : Term)
       cases h3 : Elixir.ExVrp.Rests.«non_integer_duration?/1» dispatch x <;>
       cases h4 : Elixir.ExVrp.Rests.«half_configured?/1» x <;>
       cases h5 : Elixir.ExVrp.Rests.«carry_overruns?/1» x <;>
-      simp [h1, h2, h3, h4, h5] at valid
+      cases h6 : Elixir.ExVrp.Rests.«invalid_reduced_rests?/1» x <;>
+      cases h7 : Elixir.ExVrp.Rests.«invalid_extended_drives?/1» x <;>
+      simp [h1, h2, h3, h4, h5, h6, h7] at valid
     split at valid
     · obtain ⟨xs, rfl, each⟩ := ih valid
       refine ⟨x :: xs, rfl, ?_⟩
       intro y mem
       simp at mem
       rcases mem with rfl | mem
-      · exact ⟨h1, h2, h3, h4, h5⟩
+      · exact ⟨h1, h2, h3, h4, h5, h6, h7⟩
       · exact each y mem
     · simp at valid
   | case2 => exact ⟨[], rfl, by simp⟩

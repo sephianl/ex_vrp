@@ -176,7 +176,7 @@ theorem place_ok (m : Nat) {U : Term → Prop} {group : Term} (grouped : Group U
           ∀ x, ClientOf x merged → ClientOf x group ∨ ∃ t ∈ linked, ClientOf x (fstT t)
   | [], _ => by
     refine ⟨apart ++ [group], by
-      simpa [Elixir.ExVrp.SameVehicleGroup.«place_merged/3»] using Erlang.erlang.«++/2_lists» apart [group], ?_,
+      simp [Elixir.ExVrp.SameVehicleGroup.«place_merged/3»], ?_,
       within_self (by simp), by simp, group, List.perm_append_comm, fun x client => .inl client⟩
     intro r mem
     rcases List.mem_append.1 mem with mem | mem
@@ -337,7 +337,6 @@ theorem merge_into_apart (n : Nat) {U : Term → Prop} {group linking : Term} {s
   simp [Elixir.ExVrp.SameVehicleGroup.«merge_into/3», Elixir.Enum.«with_index/1», Elixir.Enum.«with_index/2»,
     ys_ok, Elixir.Enum.«split_with/2», split_ok, reverse_list, reverse_nil, Elixir.Enum.«map/2»,
     apart_ok, Elixir.ExVrp.SameVehicleGroup.«place_merged/3»]
-  simpa using Erlang.erlang.«++/2_lists» acc [.map others]
 
 /-- `merge_through/2` returns groups of clients `U` holds for, from groups of them, never more groups than it was
 given, keeps every client of them, and no two of the groups it returns share a linking client. -/

@@ -134,9 +134,38 @@ ex_vrp::Solution LocalSearch::search(ex_vrp::Solution const &solution,
 
     insertConstrainedFirst(costEvaluator);
 
-    search(costEvaluator, Reach::UntilConverged);
+    // As in operator(): the search prices missing breaks and rests as
+    // virtual, and the real ones repair places can leave the routes costing
+    // more than the search thought, so it searches again around them while
+    // that keeps lowering the cost. A single repair after the descent left a
+    // multi-day warm start under rest rules with days of time warp. A repair
+    // that costs no more than the search priced needs no second look, and
+    // breaks alone are short enough that their repair needs none either.
+    auto const &types = data.vehicleTypes();
+    auto const withRests
+        = std::any_of(types.begin(),
+                      types.end(),
+                      [](auto const &type) { return type.hasRestRule(); });
+    int const maxRounds = withRests ? 15 : 1;
+    auto previousCost = std::numeric_limits<Cost>::max();
+    for (int round = 0; round < maxRounds; ++round)
+    {
+        search(costEvaluator, Reach::UntilConverged);
 
-    repairBreaks(costEvaluator);
+        auto const searched = penalisedCost(costEvaluator);
+        if (!repairBreaks(costEvaluator))
+            break;
+
+        if (has_timeout_
+            && std::chrono::steady_clock::now() >= timeout_deadline_)
+            break;
+
+        auto const cost = penalisedCost(costEvaluator);
+        if (cost <= searched || cost >= previousCost)
+            break;
+
+        previousCost = cost;
+    }
 
     // After the main search, repair routes that have forbidden window
     // violations by moving late clients to new trips.
