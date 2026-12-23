@@ -97,6 +97,8 @@ Route::Route(ProblemData const &data, size_t idx, size_t vehicleType)
       loadAt(data.numLoadDimensions()),
       loadAfter(data.numLoadDimensions()),
       loadBefore(data.numLoadDimensions()),
+      cumDelivery_(data.numLoadDimensions()),
+      deliveriesOnly_(data.numLoadDimensions(), 0),
       load_(data.numLoadDimensions()),
       excessLoad_(data.numLoadDimensions()),
       loadedDimensions_(data.loadedDimensions())
@@ -1067,6 +1069,18 @@ void Route::update()
             loadAt[dim][idx] = nodes[idx]->isReloadDepot()
                                    ? LoadSegment{}
                                    : LoadSegment{data, visits[idx], dim};
+
+        cumDelivery_[dim].resize(nodes.size() + 1);
+        cumDelivery_[dim][0] = 0;
+        deliveriesOnly_[dim] = true;
+        for (size_t idx = 0; idx != nodes.size(); ++idx)
+        {
+            auto const &node = loadAt[dim][idx];
+            cumDelivery_[dim][idx + 1] = cumDelivery_[dim][idx] + node.delivery();
+            deliveriesOnly_[dim] = deliveriesOnly_[dim] && node.pickup() == 0
+                                   && node.delivery() >= 0
+                                   && node.load() == node.delivery();
+        }
 
         loadBefore[dim].resize(nodes.size());
         loadBefore[dim][0] = loadAt[dim][0];

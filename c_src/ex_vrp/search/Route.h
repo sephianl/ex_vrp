@@ -900,6 +900,13 @@ private:
     std::vector<LoadSegments> loadAfter;   // Load of node -> end (incl)
     std::vector<LoadSegments> loadBefore;  // Load of start -> node (incl)
 
+    // Per dimension: the deliveries of nodes [0, idx) at idx, and whether
+    // every node only delivers (no pickup, its load its delivery). Then a
+    // stretch's load is its deliveries, which SegmentBetween::load() reads
+    // off these sums instead of merging node by node.
+    std::vector<std::vector<Load>> cumDelivery_;
+    std::vector<char> deliveriesOnly_;
+
     std::vector<Load> load_;        // Route loads (for each dimension)
     std::vector<Load> excessLoad_;  // Route excess load (for each dimension)
 
@@ -1968,6 +1975,13 @@ DurationSegment Route::SegmentBetween::duration(size_t profile,
 
 LoadSegment Route::SegmentBetween::load(size_t dimension) const
 {
+    if (route_.deliveriesOnly_[dimension])
+    {
+        auto const &cum = route_.cumDelivery_[dimension];
+        auto const delivery = cum[end + 1] - cum[start];
+        return {delivery, 0, delivery, 0};
+    }
+
     auto const &loads = route_.loadAt[dimension];
 
     auto loadSegment = loads[start];
