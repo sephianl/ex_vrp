@@ -577,6 +577,7 @@ class RestedFold
     PauseWalk walk_;
     DurationSegment ds_;        // Up to the last committed node
     DurationSegment before_;    // ds_ and the pauses on the leg after it
+    DurationSegment reload_;    // That node's segment, when it reloads
     bool afterReload_ = false;  // Whether the last committed node reloads
 
 public:
@@ -592,15 +593,18 @@ public:
 
     /**
      * Resumes the fold from a node a cached fold committed: its walk state
-     * there, and the route's segment up to and including it.
+     * there, the route's segment as the fold left it there, and the node's
+     * own segment, which opens the next trip when it is a reload depot.
      */
     void resume(PauseWalk::State const &state,
                 DurationSegment const &ds,
-                bool afterReload)
+                DurationSegment const &node,
+                bool reload)
     {
         walk_.resume(state);
         ds_ = ds;
-        afterReload_ = afterReload;
+        reload_ = node;
+        afterReload_ = reload;
     }
 
     /**
@@ -618,7 +622,11 @@ public:
                 PauseRules const &rules,
                 OnPause &&onPause)
     {
-        before_ = afterReload_ ? ds_.finaliseBack() : ds_;
+        // A reload depot ends its trip on arrival and opens the next one with
+        // its service, in its time window, as search::Route's durBefore.
+        before_ = afterReload_
+                      ? DurationSegment::merge(0, ds_.finaliseBack(), reload_)
+                      : ds_;
         auto const add = [&](PauseKind kind, Duration at, bool isFixed)
         {
             before_
@@ -638,11 +646,19 @@ public:
 
     /**
      * Adds the node arrive() arrived at, ``reload`` saying whether it is a
-     * reload depot, which ends a trip.
+     * reload depot, which ends a trip: then only the travel there joins this
+     * trip, and the depot's segment opens the next.
      */
     void commit(Duration edge, DurationSegment const &node, bool reload)
     {
-        ds_ = DurationSegment::merge(edge, before_, node);
+        if (reload)
+        {
+            ds_ = DurationSegment::merge(edge, before_, {});
+            reload_ = node;
+        }
+        else
+            ds_ = DurationSegment::merge(edge, before_, node);
+
         afterReload_ = reload;
     }
 

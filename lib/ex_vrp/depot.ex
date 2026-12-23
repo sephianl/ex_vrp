@@ -27,8 +27,13 @@ defmodule ExVrp.Depot do
 
   ## Optional Options
 
-  - `:tw_early` - Earliest departure time (default: `0`)
-  - `:tw_late` - Latest return time (default: `:infinity`)
+  - `:tw_early` - Opening time (default: `0`)
+  - `:tw_late` - Closing time (default: `:infinity`)
+
+  The window bounds every time a vehicle is at the depot, alongside the vehicle's own: the
+  departure from its start depot, the return to its end depot, and the start of a reload's
+  service, which waits for the next trip's release time first. A vehicle that gets there early
+  waits; one that gets there late, or whose next trip is released after closing, is time warp.
   - `:service_duration` - Time required for loading/unloading at this depot during reloads (default: `0`)
   - `:reload_cost` - Cost incurred when a vehicle reloads at this depot (default: `0`)
   - `:name` - Depot name for identification (default: `""`)

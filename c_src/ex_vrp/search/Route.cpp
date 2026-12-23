@@ -740,21 +740,25 @@ Route::DurationSummary Route::summariseWithBreaks(DurationSegment ds,
     // Lateness is the time warp of ending by latestEnd once the pauses are
     // taken, merged on as a segment, rather than read off ds.startEarly():
     // on a segment with time warp, the earliest start depends on how its
-    // nodes were grouped, so a route and a proposal for it disagreed. Time
-    // warp already charged for running past maxDuration moves the end
-    // earlier, so it is not charged as lateness again.
-    auto const overMaxDuration = ds.timeWarp(maxDuration) - ds.timeWarp();
+    // nodes were grouped, so a route and a proposal for it disagreed. The
+    // net duration past maxDuration does not move the end, so it is taken
+    // below, net of this lateness, and no minute is charged twice.
     DurationSegment const breaks(
         extra, 0, 0, std::numeric_limits<Duration>::max(), 0);
     DurationSegment const end(0, 0, 0, latestEnd, 0);
     ds = DurationSegment::merge(0, ds, breaks);
-    auto const pastEnd
+    auto const late
         = DurationSegment::merge(0, ds, end).timeWarp() - ds.timeWarp();
-    auto const late = std::max<Duration>(pastEnd - overMaxDuration, 0);
 
     auto const duration = ds.duration();
-    auto const timeWarp = ds.timeWarp(maxDuration) + late;
-    return {duration, timeWarp, ds.startEarly() + duration - timeWarp};
+    auto const timelineWarp = ds.timeWarp() + late;
+    auto const netDuration = duration - timelineWarp;
+    auto const durationExcess
+        = netDuration > maxDuration ? netDuration - maxDuration : 0;
+    return {duration,
+            timelineWarp + durationExcess,
+            durationExcess,
+            ds.startEarly() + duration - timelineWarp};
 }
 
 void Route::update()
@@ -909,13 +913,8 @@ void Route::update()
         }
         else
         {
-            // Reload depot - apply service time
             ProblemData::Depot const &depot = data.location(node->client());
-            durAt[idx] = DurationSegment(depot.serviceDuration,
-                                         0,
-                                         0,
-                                         std::numeric_limits<Duration>::max(),
-                                         0);
+            durAt[idx] = DurationSegment::reload(depot);
         }
     }
 
@@ -923,20 +922,27 @@ void Route::update()
 
     auto const &durations = data.durationMatrix(profile());
 
+    // A reload depot opens the trip after it, as it does in durAfter: the
+    // prefix up to it ends on arrival there, and its service and window join
+    // the next trip once this one is finalised.
     durBefore.resize(nodes.size());
     durBefore[0] = durAt[0];
     for (size_t idx = 1; idx != nodes.size(); ++idx)
     {
         auto const prev = idx - 1;
-        auto const before = nodes[prev]->isReloadDepot()
-                                ? durBefore[prev].finaliseBack()
-                                : durBefore[prev];
+        auto const before
+            = nodes[prev]->isReloadDepot()
+                  ? DurationSegment::merge(
+                        0, durBefore[prev].finaliseBack(), durAt[prev])
+                  : durBefore[prev];
 
         auto const from = locAt<true>(prev);
         auto const to = locAt<true>(idx);
         assert(!data.isBreak(from) && !data.isBreak(to));
         auto const edgeDur = durations(from, to);
-        durBefore[idx] = DurationSegment::merge(edgeDur, before, durAt[idx]);
+        DurationSegment const at
+            = nodes[idx]->isReloadDepot() ? DurationSegment{} : durAt[idx];
+        durBefore[idx] = DurationSegment::merge(edgeDur, before, at);
     }
 
     // A suffix must not look back past its own start for a location, so here
@@ -1074,6 +1080,7 @@ void Route::update()
 
     duration_ = summary.duration;
     timeWarp_ = summary.timeWarp;
+    durationExcess_ = summary.durationExcess;
     auto const driveExcess = durAfter[0].driveExcess(maxDrive());
 
     // Save DurationSegment-only values before forbidden window corrections.
@@ -1178,7 +1185,7 @@ void Route::update()
             {
                 ProblemData::Depot const &depot
                     = data.location(nodes[idx]->client());
-                now += depot.serviceDuration;
+                now = std::max(now, depot.twEarly) + depot.serviceDuration;
 
                 // After reload service, the vehicle may now be in a
                 // forbidden window.  Wait at the depot until it ends.

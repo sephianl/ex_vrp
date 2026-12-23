@@ -6,10 +6,10 @@ on:
   pull_request:
     branches: [main]
 
-# Three jobs run in parallel, each on its own runner: `lint` (formatting, static analysis,
-# mix check, reach), `test` (unit tests and Lean laws, production benchmarks, quality smoke)
-# and `asan` (the suite under AddressSanitizer). Run back to back they took over a quarter of
-# an hour.
+# Four jobs run in parallel, each on its own runner: `lint` (formatting, static analysis,
+# mix check, reach), `test` (unit tests and Lean laws), `bench` (production benchmarks,
+# quality smoke) and `asan` (the suite under AddressSanitizer). The benchmarks have a runner of
+# their own so they no longer wait about four minutes behind the laws.
 #
 # Lynx, a test dependency, builds its Lean library into deps/lynx/Lean/.lake when it compiles,
 # with the toolchain that devenv's elan installs into ~/.elan. Both take minutes and change only
@@ -138,6 +138,29 @@ jobs:
           LYNX_JOBS: 4
         run: |
           mix test --only laws --max-cases 1
+
+  bench:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-devenv
+
+      - name: Restore Mix dependencies
+        uses: actions/cache/restore@v6
+        with: *mix-cache
+
+      - name: Get dependencies
+        run: |
+          mix deps.get
+
+      - name: Cache Lean toolchain and Lynx build
+        uses: actions/cache@v6
+        with: *lean-cache
+
+      - name: Compile
+        run: |
+          mix compile
 
       - name: Run production benchmarks
         timeout-minutes: 10
