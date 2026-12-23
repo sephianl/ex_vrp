@@ -204,6 +204,17 @@ private:
         // Stops the walk with `bound` when the prune rules it out.
         bool pruned(std::pair<Cost, Duration> const &bound);
 
+        // pruned() with the bound on a proposal made of `walked`, as the walk
+        // priced it, and `ahead` past `edge` without its pauses, whose travel
+        // and service take at least `aheadWork`, and which drives `drive`
+        // more from the walk's state, and `excess` so far.
+        bool prunedBefore(DurationSegment const &walked,
+                          Duration edge,
+                          DurationSegment const &ahead,
+                          Duration aheadWork,
+                          Duration drive,
+                          Duration excess);
+
         // The proposal's (duration cost, time warp) with duration segment
         // `ds` and `excess` that no pause fixes.
         [[nodiscard]] std::pair<Cost, Duration>
@@ -959,13 +970,14 @@ private:
     // A lower bound on the (duration cost, time warp) Proposal::duration()
     // prices for a route whose duration segment is ``ds`` once breaks and
     // rests that ``ds`` lacks are added, and ``excess`` that no pause fixes:
-    // pauses only lengthen the route and its time warp. Overtime counts only
-    // when it counts duration, since pauses can move the end time either way.
-    [[nodiscard]] std::pair<Cost, Duration>
-    durationBound(DurationSegment const &ds, Duration excess) const
+    // pauses only lengthen the route and its time warp. ``floor`` is another
+    // lower bound on its duration. Overtime counts only when it counts
+    // duration, since pauses can move the end time either way.
+    [[nodiscard]] std::pair<Cost, Duration> durationBound(
+        DurationSegment const &ds, Duration excess, Duration floor) const
     {
         auto const &vehType = vehicleTypeData();
-        auto const duration = ds.duration();
+        auto const duration = std::max(ds.duration(), floor);
         auto const overtime
             = vehType.overtimeStart == std::numeric_limits<Duration>::max()
                   ? vehType.overtime(0, duration)
@@ -3001,7 +3013,7 @@ std::pair<Cost, Duration> Route::Proposal<Segments...>::foldDuration(
         Duration latestEnd = 0;
         if constexpr (WithBreaks)
         {
-            auto const bound = route()->durationBound(ds, 0);
+            auto const bound = route()->durationBound(ds, 0, 0);
             if (prune(bound.first, bound.second))
                 return bound;
 

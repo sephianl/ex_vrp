@@ -816,10 +816,25 @@ void Route::ProposalWalk::resume(Route const &route, size_t end)
     started_ = true;
 
     if (afterHead_.known && at == end)
-        pruned(proposed_.durationBound(
-            DurationSegment::merge(
-                afterHead_.edge, route.restedBefore_[at], afterHead_.rest),
-            excess_.total()));
+        prunedBefore(route.restedBefore_[at],
+                     afterHead_.edge,
+                     afterHead_.rest,
+                     afterHead_.rest.drive(),
+                     afterHead_.edge + afterHead_.rest.drive(),
+                     excess_.total());
+}
+
+bool Route::ProposalWalk::prunedBefore(DurationSegment const &walked,
+                                       Duration edge,
+                                       DurationSegment const &ahead,
+                                       Duration aheadWork,
+                                       Duration drive,
+                                       Duration excess)
+{
+    auto const floor = walked.durationFloor() + edge + aheadWork
+                       + fold_.walk().pauseFloor(drive, proposed_.pauseRules_);
+    return pruned(proposed_.durationBound(
+        DurationSegment::merge(edge, walked, ahead), excess, floor));
 }
 
 void Route::ProposalWalk::span(Route const &route, size_t start, size_t end)
@@ -873,19 +888,17 @@ void Route::ProposalWalk::span(Route const &route, size_t start, size_t end)
         {
             auto const &walk = fold_.walk();
             auto const tail = [&](std::vector<DurationSegment> const &after)
-            {
-                return DurationSegment::merge(
-                    edge,
-                    fold_.beforeNode(),
-                    reload ? after[idx].finaliseFront() : after[idx]);
-            };
+            { return reload ? after[idx].finaliseFront() : after[idx]; };
 
             if (walk.state() == route.walkAt_[idx])
             {
                 excess_ += walk.excess();
                 excess_ += route.excessTo_[endIdx];
                 excess_ -= route.excessTo_[idx];
-                finished_ = priced(tail(route.restedAfter_), excess_.total());
+                finished_ = priced(
+                    DurationSegment::merge(
+                        edge, fold_.beforeNode(), tail(route.restedAfter_)),
+                    excess_.total());
                 stopped_ = true;
                 return;
             }
@@ -894,8 +907,16 @@ void Route::ProposalWalk::span(Route const &route, size_t start, size_t end)
             auto const excess = excess_.total() + walk.excess().total();
             if (pauses != boundedPauses || excess != boundedExcess)
             {
-                if (pruned(
-                        proposed_.durationBound(tail(route.durAfter), excess)))
+                auto const travel
+                    = route.travelTo_[endIdx] - route.travelTo_[idx];
+                auto const service
+                    = route.clientService_ - route.serviceTo_[idx - 1];
+                if (prunedBefore(fold_.beforeNode(),
+                                 edge,
+                                 tail(route.durAfter),
+                                 travel + service,
+                                 travel,
+                                 excess))
                     return;
 
                 boundedPauses = pauses;
