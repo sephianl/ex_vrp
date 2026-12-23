@@ -455,8 +455,8 @@ private:
 
         // Travel over the segment's own edges plus its clients' service, a
         // floor on its duration (service only in another profile).
-        [[gnu::always_inline]] inline Duration floorDuration(
-            Route const *proposed) const;
+        [[gnu::always_inline]] inline Duration
+        floorDuration(Route const *proposed) const;
     };
 
     /**
@@ -495,8 +495,8 @@ private:
         inline DutySegment const &duty(size_t profile,
                                        size_t vehicleType) const;
         inline LoadSegment const &load(size_t dimension) const;
-        [[gnu::always_inline]] inline Duration floorDuration(
-            Route const *proposed) const;
+        [[gnu::always_inline]] inline Duration
+        floorDuration(Route const *proposed) const;
 
     private:
         template <ClockQuantity Quantity> inline DriveClock clockOver() const;
@@ -576,8 +576,8 @@ private:
             return route_.foldDuty(start, end, profile, vehicleType);
         }
         inline LoadSegment load(size_t dimension) const;
-        [[gnu::always_inline]] inline Duration floorDuration(
-            Route const *proposed) const;
+        [[gnu::always_inline]] inline Duration
+        floorDuration(Route const *proposed) const;
     };
 
     ProblemData const &data;
@@ -2790,8 +2790,8 @@ Route::Proposal<Segments...>::durationWithBreaks(Prune const &prune) const
 
 template <Segment... Segments>
 template <bool WithBreaks, typename Prune>
-std::pair<Cost, Duration>
-Route::Proposal<Segments...>::foldDuration([[maybe_unused]] Prune const &prune) const
+std::pair<Cost, Duration> Route::Proposal<Segments...>::foldDuration(
+    [[maybe_unused]] Prune const &prune) const
 {
     auto const &data = route()->data;
     auto const unitDurationCost = route()->unitDurationCost();
@@ -2917,9 +2917,9 @@ Route::Proposal<Segments...>::foldDuration([[maybe_unused]] Prune const &prune) 
                     return std::make_pair(restedBound, restedWarp);
             }
 
-            extra = static_cast<Duration>(missingBreaks())
-                        * vehType.breakDuration
-                    + rests;
+            extra
+                = static_cast<Duration>(missingBreaks()) * vehType.breakDuration
+                  + rests;
             latestEnd = extra > 0 ? route()->durAt.back().startLate() : 0;
             dutyExcess = duty.excess;
         }
