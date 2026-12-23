@@ -536,12 +536,16 @@ bool CostEvaluator::deltaCost(Cost &out,
     // single-route overload for why.
     out += uProposal.penalty() + vProposal.penalty();
 
-    // As in the single-route overload.
+    // As in the single-route overload. V's floor is kept apart, as the least
+    // its duration still adds while U's is folded.
+    [[maybe_unused]] Cost vFloor = 0;
     if constexpr (!exact && requires { uProposal.durationFloorCost(); })
         if (out + durationBound < 0)
+        {
+            vFloor = vProposal.durationFloorCost();
             durationBound = std::max(durationBound,
-                                     uProposal.durationFloorCost()
-                                         + vProposal.durationFloorCost());
+                                     uProposal.durationFloorCost() + vFloor);
+        }
 
     if constexpr (!skipLoad)
     {
@@ -570,12 +574,18 @@ bool CostEvaluator::deltaCost(Cost &out,
 
     if (uRoute->hasDurationCost())
     {
-        auto const [cost, timeWarp] = uProposal.duration(pruneFrom<exact>(out));
+        Cost const withV = out + vFloor;
+        auto const [cost, timeWarp]
+            = uProposal.duration(pruneFrom<exact>(withV));
         if constexpr (requires { uProposal.durationFloorCost(); })
             assert(uProposal.durationFloorCost() <= cost);
         out += cost;
         out += twPenalty(timeWarp);
     }
+
+    if constexpr (!exact)
+        if (vFloor > 0 && ruledOut(out, vFloor))
+            return false;
 
     if (vRoute->hasDurationCost())
     {
