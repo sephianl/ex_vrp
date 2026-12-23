@@ -102,7 +102,7 @@ defmodule ExVrp.PauseWalkTest do
     end
 
     test "a break falls where the drive clock runs out, and the clock restarts there" do
-      route = [600] |> line_model([0], [max_drive: 600, max_duty: 900]) |> stored_route([1])
+      route = [600] |> line_model([0], max_drive: 600, max_duty: 900) |> stored_route([1])
 
       # The 600 of driving out use up the period's, so it rests where the way back begins.
       assert pauses(route) == [{0, 270, false}, {0, 540, false}, {1, 0, true}, {1, 270, false}, {1, 540, false}]
@@ -175,7 +175,7 @@ defmodule ExVrp.PauseWalkTest do
 
     test "writing the walk's own pauses onto the route prices it the same" do
       for positions <- [[250, 500, 800], [660], [300, 600, 1200, 1300]] do
-        services = Enum.map(positions, fn _ -> 30 end)
+        services = Enum.map(positions, fn _position -> 30 end)
         model = line_model(positions, services)
         {:ok, data} = Model.to_problem_data(model)
         visits = Enum.to_list(1..length(positions))
@@ -195,7 +195,7 @@ defmodule ExVrp.PauseWalkTest do
     test "price a route's pauses as the stored route does" do
       for positions <- [[250, 500, 800], [660], [300, 600, 1200, 1300]],
           rule_opts <- [[], [reduced_max_duty: 900, max_reduced_rests: 2], [duty_carry_in: 200, duty_after_end: 100]] do
-        services = Enum.map(positions, fn _ -> 30 end)
+        services = Enum.map(positions, fn _position -> 30 end)
         model = line_model(positions, services, rule_opts)
         {:ok, data} = Model.to_problem_data(model)
         visits = Enum.to_list(1..length(positions))
@@ -233,10 +233,17 @@ defmodule ExVrp.PauseWalkTest do
 
     defp pause_before(state, idx, at, %{duty: duty, drive: drive, break: break} = limits) do
       cond do
-        state.drive + 1 > drive or state.duty + 1 > duty -> pause_before(rest(state, idx, at), idx, at, limits)
-        state.clock + 1 > break and state.duty + @break_duration > duty -> pause_before(rest(state, idx, at), idx, at, limits)
-        state.clock + 1 > break -> pause_before(take_break(state, idx, at), idx, at, limits)
-        true -> state
+        state.drive + 1 > drive or state.duty + 1 > duty ->
+          pause_before(rest(state, idx, at), idx, at, limits)
+
+        state.clock + 1 > break and state.duty + @break_duration > duty ->
+          pause_before(rest(state, idx, at), idx, at, limits)
+
+        state.clock + 1 > break ->
+          pause_before(take_break(state, idx, at), idx, at, limits)
+
+        true ->
+          state
       end
     end
 
@@ -259,8 +266,8 @@ defmodule ExVrp.PauseWalkTest do
       mismatches =
         for _case <- 1..150,
             num_clients = Enum.random(1..5),
-            positions = Enum.scan(1..num_clients, 0, fn _, at -> at + Enum.random(0..500) end),
-            services = Enum.map(positions, fn _ -> Enum.random(0..200) end),
+            positions = Enum.scan(1..num_clients, 0, fn _client, at -> at + Enum.random(0..500) end),
+            services = Enum.map(positions, fn _position -> Enum.random(0..200) end),
             limits = %{duty: Enum.random(400..900), drive: Enum.random(250..600), break: Enum.random(100..400)},
             model =
               line_model(positions, services, [max_duty: limits.duty, max_drive: limits.drive],

@@ -105,7 +105,10 @@ defmodule ExVrp.EU561RegressionTest do
     test "the search inserts a client a 9.5 hour leg reaches, with the 10 hour days (VRP-22, VRP-21)" do
       week = EU561Corpus.long_leg_week(9.5)
 
-      assert week.model |> with_extended_days() |> solve(week.warm_start, 100, 1) |> planned?(EU561Corpus.long_leg_client())
+      assert week.model
+             |> with_extended_days()
+             |> solve(week.warm_start, 100, 1)
+             |> planned?(EU561Corpus.long_leg_client())
     end
   end
 

@@ -997,8 +997,7 @@ defmodule ExVrp.Native do
   """
   @spec solution_route_breaks(reference(), non_neg_integer()) ::
           [
-            {non_neg_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer(),
-             boolean()}
+            {non_neg_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer(), boolean()}
           ]
   def solution_route_breaks(_solution, _route_idx), do: :erlang.nif_error(:nif_not_loaded)
 

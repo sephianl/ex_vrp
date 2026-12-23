@@ -107,7 +107,7 @@ defmodule ExVrp.ExtendedDrivesTest do
     test "the first periods that need it drive long, as many as max_extended_drives" do
       # Three 570 legs: plain periods rest 540, 510 and 480 into them; the first extended one
       # drives on 30 into the second leg, the second extended one 60 into the third.
-      counts = for count <- 0..2, do: route([1, 2, 3], max_extended_drives: count) |> rests() |> length()
+      counts = for count <- 0..2, do: [1, 2, 3] |> route(max_extended_drives: count) |> rests() |> length()
 
       assert counts == [3, 3, 2]
       assert rests(route([1, 2, 3], max_extended_drives: 2)) == [{1, 30}, {2, 60}]
