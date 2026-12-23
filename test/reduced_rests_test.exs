@@ -1,14 +1,15 @@
 defmodule ExVrp.ReducedRestsTest do
   @moduledoc """
   Reduced daily rests: up to `:max_reduced_rests` duty periods of a route that end at a rest
-  may run to `:reduced_max_duty` instead of `:max_duty` (EU 561/2006 art. 8(4)). The cost picks
-  the periods it saves the most on; the route's last period ends at its end depot, so it never
-  runs long.
+  may run to `:reduced_max_duty` instead of `:max_duty` (EU 561/2006 art. 8(4)). As the solver
+  walks a route placing its rests, the first periods that would otherwise rest for their duty run
+  long; the route's last period ends at its end depot, not at a rest, so it never does: when it
+  would end past `:max_duty`, a rest comes on arrival there instead.
 
   The stored routes put every client on the depot, so a period's duty is the service of its
-  clients: client 1 to 4 each serve 840 (14 h), client 5 and 6 serve 700, 7 to 9 are rests. With
-  `:max_duty` 780 (13 h) and `:reduced_max_duty` 900 (15 h) a 14 h period is 60 over, and
-  running it long saves those 60.
+  clients, which no rest can split: client 1 to 4 each serve 840 (14 h), client 5 and 6 serve
+  700, 7 to 9 are rests. With `:max_duty` 780 (13 h) and `:reduced_max_duty` 900 (15 h) a 14 h
+  period is 60 over, and running it long saves those 60.
   """
   use ExUnit.Case, async: true
 
@@ -28,7 +29,6 @@ defmodule ExVrp.ReducedRestsTest do
   @rest_duration 660
   @max_duty 780
   @reduced_max_duty 900
-  @int_max 9_223_372_036_854_775_807
 
   defp vehicle(rule_opts, vehicle_opts \\ []) do
     rule =
@@ -77,6 +77,9 @@ defmodule ExVrp.ReducedRestsTest do
     Native.make_search_route_nif(data, visits, 0, 0)
   end
 
+  # Where the route's rests fall, as how many visits come before each.
+  defp rests(route), do: for(%{rest?: true} = rest <- Route.breaks(route), do: rest.visits_before)
+
   # Four 14 h periods: 1, rest, 2, rest, 3, rest, 4.
   @four_long [1, @rest, 2, @rest + 1, 3, @rest + 2, 4]
 
@@ -105,24 +108,35 @@ defmodule ExVrp.ReducedRestsTest do
       assert Route.duty_excess(route) == 3 * (840 - 800) + (840 - @max_duty)
     end
 
-    test "the route's last period never runs long" do
-      route = route([@short, @rest, 1], max_reduced_rests: 3)
+    test "the route's last period never runs long: a rest on arrival at the end depot ends it" do
+      reduced = route([@short, @rest, 1], max_reduced_rests: 3)
+      plain = route([@short, @rest, 1], max_reduced_rests: 0)
 
-      assert Route.duty_excess(route) == 840 - @max_duty
+      assert Route.duty_excess(reduced) == 0
+      assert rests(reduced) == [1, 2]
+      # Without a reduced rest to take, a rest there would leave the same excess.
+      assert Route.duty_excess(plain) == 840 - @max_duty
+      assert rests(plain) == [1]
     end
 
-    test "the periods saving the most are the ones chosen" do
-      # Periods of 840, 700 and 1680 (two clients), then a short last one.
+    test "the first period that runs past max_duty is the one that runs long" do
+      # Periods of 840 and 700, then 2 and 3, which the walk splits by a rest, then 700.
       route = route([1, @rest, @short, @rest + 1, 2, 3, @rest + 2, @other_short], max_reduced_rests: 1)
 
-      assert Route.duty_excess(route) == 60 + (1680 - @max_duty) - (@reduced_max_duty - @max_duty)
+      assert Route.duty_excess(route) == 2 * (840 - @max_duty)
+      assert rests(route) == [1, 2, 3, 4]
     end
 
     test "the carry in joins the first period, which may run long" do
       route = route([@short, @rest, @other_short], max_reduced_rests: 1, duty_carry_in: 140)
 
       assert Route.duty_excess(route) == 0
-      assert Route.duty_excess(route([@short, @rest, @other_short], duty_carry_in: 140)) == 700 + 140 - @max_duty
+      assert rests(route) == [1]
+
+      # Without a reduced rest, the carry leaves the first period no room: it rests first.
+      plain = route([@short, @rest, @other_short], duty_carry_in: 140)
+      assert Route.duty_excess(plain) == 0
+      assert rests(plain) == [0, 1]
     end
   end
 
@@ -137,38 +151,19 @@ defmodule ExVrp.ReducedRestsTest do
       end
     end
 
-    test "a missing rest that a reduced period makes unneeded is not priced" do
-      # A period of 840 lacks one rest against 780 and none against 900, but only a period
-      # that ends at a rest may run long: the route's last always lacks its rest.
+    test "price the rests the walk places, and the excess no rest fixes as time warp" do
+      # A period of 840 runs long when it ends at a rest, so a route's last takes one at its
+      # end depot while it may; without reduced rests no rest helps, and 60 per period is over.
       last_only = search_route([1], max_reduced_rests: 3)
       reduced = search_route([1, @rest, 2], max_reduced_rests: 3)
       plain = search_route([1, @rest, 2], max_reduced_rests: 0)
 
       assert Native.search_route_duration_nif(last_only) == 840 + @rest_duration
-      assert Native.search_route_duration_nif(reduced) == 2 * 840 + @rest_duration + @rest_duration
-      assert Native.search_route_duration_nif(plain) == 2 * 840 + @rest_duration + 2 * @rest_duration
-    end
-  end
-
-  describe "duty segments" do
-    defp limits(count), do: {@max_duty, @int_max, 0, 0, 0, @reduced_max_duty, count, @int_max, 0}
-
-    @long {:visit, {840, 0, 0, @int_max, 0}}
-    @tokens [@long, :rest, @long, :rest, @long, :rest, @long]
-    @travel [0, 0, 0, 0]
-
-    test "four 14 h periods with three reduced rests count one period's excess and one missing rest" do
-      assert Native.duty_segment_cost_nif(@tokens, @travel, [], limits(3)) == {60, 1}
-      assert Native.duty_segment_cost_nif(@tokens, @travel, [], limits(0)) == {240, 4}
-    end
-
-    test "every split of the route into a prefix and a suffix costs the same" do
-      costs =
-        for count <- 0..3, split <- 0..(length(@tokens) - 2), into: MapSet.new() do
-          {count, Native.duty_segment_cost_nif(@tokens, @travel, [split], limits(count))}
-        end
-
-      assert costs == MapSet.new([{0, {240, 4}}, {1, {180, 3}}, {2, {120, 2}}, {3, {60, 1}}])
+      assert Native.search_route_time_warp_nif(last_only) == 0
+      assert Native.search_route_duration_nif(reduced) == 2 * 840 + 2 * @rest_duration
+      assert Native.search_route_time_warp_nif(reduced) == 0
+      assert Native.search_route_duration_nif(plain) == 2 * 840 + @rest_duration
+      assert Native.search_route_time_warp_nif(plain) == 2 * (840 - @max_duty)
     end
   end
 

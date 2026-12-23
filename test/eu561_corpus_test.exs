@@ -103,14 +103,15 @@ defmodule ExVrp.EU561CorpusTest do
   describe "warm start" do
     @describetag :nif_required
 
-    test "breaks the duty rules", %{medium: %{model: model, warm_start: warm_start}} do
+    test "is late once the duty rules' rests are in", %{medium: %{model: model, warm_start: warm_start}} do
+      # The rests the rules take push most routes' later visits past their windows.
       {:ok, problem_data} = Model.to_problem_data(model)
       solution = Benchmark.warm_start_solution(problem_data, warm_start)
       routes = 0..(Native.solution_num_routes(solution) - 1)
 
       refute Native.solution_is_feasible(solution)
 
-      assert Enum.count(routes, &(Native.solution_route_duty_excess(solution, &1) > 0)) >
+      assert Enum.count(routes, &(Native.solution_route_time_warp(solution, &1) > 0)) >
                length(Enum.to_list(routes)) / 2
     end
   end
