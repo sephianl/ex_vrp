@@ -94,6 +94,16 @@ public:
     [[nodiscard]] inline Duration duration() const;
 
     /**
+     * The duration of the segment's trips without waiting for its start: a
+     * floor on duration(), and on the duration of any segment merged or
+     * finalised from it, since merging and finalising only add to it.
+     */
+    [[nodiscard]] Duration durationFloor() const
+    {
+        return cumDuration_ + duration_;
+    }
+
+    /**
      * Total travel duration over every edge merged into this segment, across
      * trips. Service, waiting and release-time idling are not driving.
      */
@@ -166,9 +176,18 @@ public:
     DurationSegment(ProblemData::Client const &client);
 
     /**
-     * Construct from attributes of the given depot.
+     * Construct from attributes of the given depot, where a route starts or
+     * ends: its time window bounds the departure or the return.
      */
     DurationSegment(ProblemData::Depot const &depot);
+
+    /**
+     * The given depot as a reload between two trips: its service, starting
+     * within its time window. It opens the trip that follows, so that trip's
+     * release time holds the vehicle at the depot before the service starts.
+     */
+    [[nodiscard]] static DurationSegment
+    reload(ProblemData::Depot const &depot);
 
     /**
      * Construct from attributes of the given vehicle type and latest finish.

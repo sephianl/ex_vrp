@@ -148,14 +148,14 @@ defmodule ExVrp.DutyPeriodsTest do
   end
 
   describe "search routes" do
-    test "the rests a route lacks are priced as virtual rests, not time warp" do
+    test "the rests a route lacks are priced as virtual rests, and its duty excess as time warp" do
       {:ok, data} = Model.to_problem_data(model())
       search_route = Native.make_search_route_nif(data, [@a, @b, @c], 0, 0)
+      stored = route([@a, @b, @c])
 
-      assert Native.search_route_time_warp_nif(search_route) == 0
-
-      assert Native.search_route_duration_nif(search_route) ==
-               Route.duration(route([@a, @b, @c])) + @rest_duration
+      assert Route.duty_excess(stored) > 0
+      assert Native.search_route_time_warp_nif(search_route) == Route.time_warp(stored)
+      assert Native.search_route_duration_nif(search_route) == Route.duration(stored) + @rest_duration
     end
 
     test "an empty route's carries join no period" do
@@ -208,11 +208,25 @@ defmodule ExVrp.DutyPeriodsTest do
     @second_rest 6
     @sweep_points @points ++ [{7000, 0}]
 
-    defp sweep_data do
-      first = vehicle(rule: [duty_carry_in: 120, drive_carry_in: 60, duty_after_end: 40])
+    # Reduced rests, extended drives or both on both types, with different limits and counts,
+    # or neither.
+    defp allowances(:plain, _type), do: []
+    defp allowances(:reduced, :first), do: [reduced_max_duty: 900, max_reduced_rests: 1]
+    defp allowances(:reduced, :second), do: [reduced_max_duty: 820, max_reduced_rests: 2]
+    defp allowances(:extended, :first), do: [extended_max_drive: 600, max_extended_drives: 1]
+    defp allowances(:extended, :second), do: [extended_max_drive: 540, max_extended_drives: 2]
+    defp allowances(:both, type), do: allowances(:reduced, type) ++ allowances(:extended, type)
+
+    defp sweep_data(allowances) do
+      first =
+        vehicle(rule: [duty_carry_in: 120, drive_carry_in: 60, duty_after_end: 40] ++ allowances(allowances, :first))
 
       second =
-        vehicle(rule: [rest_duration: 600, max_duty: 700, max_drive: 480, drive_carry_in: 60, duty_after_end: 90])
+        vehicle(
+          rule:
+            [rest_duration: 600, max_duty: 700, max_drive: 480, drive_carry_in: 60, duty_after_end: 90] ++
+              allowances(allowances, :second)
+        )
 
       {:ok, data} =
         Model.new()
@@ -243,9 +257,9 @@ defmodule ExVrp.DutyPeriodsTest do
     defp operator(:swap_tails),
       do: {&Native.create_swap_tails_nif/1, &Native.swap_tails_evaluate_nif/4, &Native.swap_tails_apply_nif/3}
 
-    defp improving_move_mismatches(name, {visits1, visits2}, u_idx, v_idx) do
+    defp improving_move_mismatches(allowances, name, {visits1, visits2}, u_idx, v_idx) do
       {create, evaluate, apply} = operator(name)
-      data = sweep_data()
+      data = sweep_data(allowances)
       {:ok, evaluator} = Native.create_cost_evaluator(load_penalties: [0.0], tw_penalty: 1.0, dist_penalty: 1.0)
 
       route1 = Native.make_search_route_nif(data, visits1, 0, 0)
@@ -272,7 +286,18 @@ defmodule ExVrp.DutyPeriodsTest do
       end
     end
 
-    test "is priced exactly, across rests, breaks, carries and vehicle types" do
+    for {allowances, suffix} <- [
+          {:plain, ""},
+          {:reduced, ", with reduced rests"},
+          {:extended, ", with extended drives"},
+          {:both, ", with reduced rests and extended drives"}
+        ] do
+      test "is priced exactly, across rests, breaks, carries and vehicle types#{suffix}" do
+        assert improving_move_mismatches(unquote(allowances)) == []
+      end
+    end
+
+    defp improving_move_mismatches(allowances) do
       route_pairs = [
         {[@a, @b, @rest, @c], []},
         {[@a, @rest, @b], [@c]},
@@ -289,15 +314,109 @@ defmodule ExVrp.DutyPeriodsTest do
         {[@rest, @second_rest, @a], [@b, @c]}
       ]
 
-      mismatches =
-        for name <- [:exchange10, :exchange20, :exchange21, :swap_tails],
-            {visits1, visits2} = routes <- route_pairs,
-            u_idx <- 1..length(visits1),
-            v_idx <- 0..length(visits2),
-            mismatch <- improving_move_mismatches(name, routes, u_idx, v_idx),
-            do: {name, routes, u_idx, v_idx, mismatch}
+      for name <- [:exchange10, :exchange20, :exchange21, :swap_tails],
+          {visits1, visits2} = routes <- route_pairs,
+          u_idx <- 1..length(visits1),
+          v_idx <- 0..length(visits2),
+          mismatch <- improving_move_mismatches(allowances, name, routes, u_idx, v_idx),
+          do: {name, routes, u_idx, v_idx, mismatch}
+    end
+  end
 
-      assert mismatches == []
+  describe "every move within a long route" do
+    # Ten clients along a zigzag, two rests and a break: routes long enough
+    # that the stretch an intra-route move jumps reads the route's duty table
+    # rather than folding node by node.
+    @long_clients 1..10
+    @long_rest 11
+    @long_second_rest 12
+    @long_break 13
+
+    defp long_data(allowances) do
+      points = [{0, 0} | Enum.map(@long_clients, &{100 * &1, rem(&1, 3) * 80})] ++ [{0, 0}, {0, 0}, {0, 0}]
+
+      rule =
+        [rest_duration: 600, max_duty: 700, max_drive: 480, duty_carry_in: 90, drive_carry_in: 60] ++
+          allowances(allowances, :second)
+
+      model =
+        Enum.reduce(@long_clients, Model.add_depot(Model.new(), []), fn client, model ->
+          Model.add_client(model, service_duration: @service, tw_early: 0, tw_late: long_tw_late(client))
+        end)
+
+      {:ok, data} =
+        model
+        |> Model.add_client(required: false, is_break: true, is_rest: true)
+        |> Model.add_client(required: false, is_break: true, is_rest: true)
+        |> Model.add_client(required: false, is_break: true)
+        |> Model.add_vehicle_type(vehicle(rule: rule))
+        |> Model.set_euclidean_matrices(points)
+        |> Model.to_problem_data()
+
+      data
+    end
+
+    defp long_tw_late(6), do: 2500
+    defp long_tw_late(_client), do: 100_000
+
+    defp intra_route_move(data, name, visits, u_idx, v_idx) do
+      {create, evaluate, apply} = operator(name)
+      {:ok, evaluator} = Native.create_cost_evaluator(load_penalties: [0.0], tw_penalty: 1.0, dist_penalty: 1.0)
+
+      route = Native.make_search_route_nif(data, visits, 0, 0)
+      before = route_cost(route)
+      op = create.(data)
+      u = Native.search_route_get_node_nif(route, u_idx)
+      v = Native.search_route_get_node_nif(route, v_idx)
+
+      apply_evaluated(evaluate.(op, u, v, evaluator), fn -> apply.(op, u, v) end, route, before)
+    end
+
+    defp apply_evaluated(0, _apply, _route, _before), do: []
+
+    defp apply_evaluated(delta, apply, route, before) do
+      :ok = apply.()
+      Native.search_route_update_nif(route)
+      [{delta, route_cost(route) - before}]
+    end
+
+    for {allowances, suffix} <- [
+          {:plain, ""},
+          {:reduced, ", with reduced rests"},
+          {:extended, ", with extended drives"},
+          {:both, ", with reduced rests and extended drives"}
+        ] do
+      test "is priced exactly when improving, and never above what it costs#{suffix}" do
+        assert_long_route_moves_priced(unquote(allowances))
+      end
+    end
+
+    defp assert_long_route_moves_priced(allowances) do
+      data = long_data(allowances)
+      clients = Enum.to_list(@long_clients)
+
+      routes = [
+        clients,
+        Enum.reverse(clients),
+        List.insert_at(List.insert_at(clients, 8, @long_second_rest), 4, @long_rest),
+        [1, 2, @long_rest, 3, 4, 5, @long_break, 6, 7, @long_second_rest, 8, 9, 10],
+        [@long_rest | Enum.take(clients, 5)] ++ [@long_second_rest | Enum.drop(clients, 5)]
+      ]
+
+      evaluated =
+        for name <- [:exchange10, :exchange20, :exchange21],
+            visits <- routes,
+            u_idx <- 1..length(visits),
+            v_idx <- 1..length(visits),
+            u_idx != v_idx,
+            {delta, applied} <- intra_route_move(data, name, visits, u_idx, v_idx),
+            do: {name, visits, u_idx, v_idx, delta, applied}
+
+      improving = Enum.filter(evaluated, fn {_name, _visits, _u, _v, delta, _applied} -> delta < 0 end)
+
+      assert Enum.any?(improving, fn {_name, _visits, u_idx, v_idx, _delta, _applied} -> abs(u_idx - v_idx) >= 5 end)
+      assert Enum.reject(improving, fn {_name, _visits, _u, _v, delta, applied} -> delta == applied end) == []
+      assert Enum.reject(evaluated, fn {_name, _visits, _u, _v, delta, applied} -> delta <= applied end) == []
     end
   end
 

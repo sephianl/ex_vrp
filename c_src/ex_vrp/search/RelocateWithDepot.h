@@ -39,6 +39,9 @@ class RelocateWithDepot : public NodeOperator
 
     Move move_;
 
+    // U taken off its route, priced once per U across its V's.
+    RemovalDelta<1> removal_;
+
     // Evaluates moves where a reload depot is inserted before U, as
     // V -> depot -> U.
     void evalDepotBefore(Cost fixedCost,
@@ -66,6 +69,12 @@ public:
                   CostEvaluator const &costEvaluator) override;
 
     void apply(Route::Node *U, Route::Node *V) const override;
+
+    void init(ex_vrp::Solution const &solution) override
+    {
+        NodeOperator::init(solution);
+        removal_.clear();
+    }
 
     bool keepsShipments(Route::Node *U, Route::Node *V) const override;
 

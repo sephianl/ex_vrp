@@ -15,13 +15,13 @@ defmodule ExVrp.OperatorDeltaPropertyTest do
   values on tiny routes. Every failing move is collected, so one run prints them all.
 
   Plans have up to two load dimensions, client time windows and release times, reload depots,
-  prizes, optional clients, two vehicle types, distance limits, and shifts with latest starts,
-  shift and maximum durations and overtime.
+  a depot time window and reload service, prizes, optional clients, two vehicle types, distance
+  limits, and shifts with latest starts, shift and maximum durations and overtime.
 
   Not covered: RelocateShipment, which the NIF does not expose; shipments, since the search
   refuses a move that splits one (`keepsShipments`) before applying it and the NIF does not
   expose that check; client groups, which no operator prices; forbidden windows, which the
-  search prices inexactly by design; breaks and depot time windows.
+  search prices inexactly by design; breaks.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -223,14 +223,15 @@ defmodule ExVrp.OperatorDeltaPropertyTest do
           num_dims <- integer_with_bounds(1..2),
           num_clients <- integer_with_bounds(2..7),
           clients <- list_of(client(num_dims), length: num_clients),
-          vehicle_types <- list_of(vehicle_type(num_dims), min_length: 1, max_length: 2),
+          depot <- depot(),
+          vehicle_types <- list_of(vehicle_type(num_dims, depot[:tw_early]), min_length: 1, max_length: 2),
           distances <- matrix(num_clients + 1),
           durations <- matrix(num_clients + 1),
           routes <- routes(num_clients, vehicle_types),
           penalties <- penalties(num_dims)
         ) do
       build_plan(
-        %{clients: clients, vehicle_types: vehicle_types, matrices: {distances, durations}},
+        %{clients: clients, depot: depot, vehicle_types: vehicle_types, matrices: {distances, durations}},
         routes,
         penalties,
         :random
@@ -261,6 +262,15 @@ defmodule ExVrp.OperatorDeltaPropertyTest do
     end
   end
 
+  defp depot do
+    gen all(
+          {tw_early, tw_late} <- client_window(),
+          service <- integer_with_bounds(0..5)
+        ) do
+      [tw_early: tw_early, tw_late: tw_late, service_duration: service]
+    end
+  end
+
   defp time_before(:infinity = _tw_late), do: integer_with_bounds(0..40)
   defp time_before(tw_late), do: integer_with_bounds(0..min(tw_late, 40))
 
@@ -271,7 +281,7 @@ defmodule ExVrp.OperatorDeltaPropertyTest do
     ])
   end
 
-  defp vehicle_type(num_dims) do
+  defp vehicle_type(num_dims, depot_opening) do
     gen all(
           capacity <- list_of(integer_with_bounds(0..20), length: num_dims),
           unit_distance_cost <- integer_with_bounds(0..2),
@@ -279,7 +289,7 @@ defmodule ExVrp.OperatorDeltaPropertyTest do
           fixed_cost <- integer_with_bounds(0..20),
           reload_depots <- member_of([[], [0]]),
           max_distance <- one_of([constant(:infinity), integer_with_bounds(0..60)]),
-          shift <- shift()
+          shift <- shift(depot_opening)
         ) do
       [
         num_available: 3,
@@ -293,11 +303,11 @@ defmodule ExVrp.OperatorDeltaPropertyTest do
     end
   end
 
-  defp shift do
+  defp shift(depot_opening) do
     one_of([
       constant([]),
       gen all(
-            tw_late <- one_of([constant(:infinity), integer_with_bounds(1..120)]),
+            tw_late <- one_of([constant(:infinity), integer_with_bounds(max(depot_opening, 1)..120)]),
             start_late <- one_of([constant(nil), time_before(tw_late)]),
             shift_duration <- integer_with_bounds(0..80),
             overtime_allowance <- integer_with_bounds(0..40),
@@ -364,14 +374,14 @@ defmodule ExVrp.OperatorDeltaPropertyTest do
   end
 
   defp build_plan(
-         %{clients: clients, vehicle_types: vehicle_types, matrices: {distances, durations}} = instance,
+         %{clients: clients, depot: depot, vehicle_types: vehicle_types, matrices: {distances, durations}} = instance,
          routes,
          penalties,
          axes
        ) do
     model =
       clients
-      |> Enum.reduce(Model.add_depot(Model.new(), []), &Model.add_client(&2, &1))
+      |> Enum.reduce(Model.add_depot(Model.new(), depot), &Model.add_client(&2, &1))
       |> add_vehicle_types(vehicle_types)
       |> Model.set_distance_matrices([distances])
       |> Model.set_duration_matrices([durations])
@@ -396,6 +406,7 @@ defmodule ExVrp.OperatorDeltaPropertyTest do
   @boundary_windows [:open, :exactly_met, :missed]
   @boundary_fleets [:one_type, :two_types]
   @boundary_reloads [false, true]
+  @boundary_depots [:open, :windowed]
   @boundary_shapes [
     {[1], []},
     {[1, 2], []},
@@ -412,9 +423,10 @@ defmodule ExVrp.OperatorDeltaPropertyTest do
         window <- @boundary_windows,
         fleet <- @boundary_fleets,
         reload <- @boundary_reloads,
+        depot <- @boundary_depots,
         shape <- @boundary_shapes,
         valid_shape?(shape, reload),
-        do: %{scale: scale, load: load, window: window, fleet: fleet, reload: reload, shape: shape}
+        do: %{scale: scale, load: load, window: window, fleet: fleet, reload: reload, depot: depot, shape: shape}
   end
 
   defp valid_shape?({route1, _route2}, reload), do: reload or 0 not in route1
@@ -422,6 +434,7 @@ defmodule ExVrp.OperatorDeltaPropertyTest do
   defp boundary_plan(%{shape: {route1, route2}} = axes) do
     instance = %{
       clients: Enum.map(1..3, &boundary_client(&1, axes)),
+      depot: boundary_depot(axes),
       vehicle_types: boundary_vehicle_types(axes),
       matrices: {boundary_matrix(axes.scale), boundary_matrix(axes.scale)}
     }
@@ -445,6 +458,11 @@ defmodule ExVrp.OperatorDeltaPropertyTest do
       required: client != 3
     ]
   end
+
+  defp boundary_depot(%{depot: :open}), do: []
+
+  defp boundary_depot(%{depot: :windowed, scale: scale}),
+    do: [tw_early: 2 * scale, tw_late: 4 * scale, service_duration: 2]
 
   defp boundary_demand(:empty), do: 0
   defp boundary_demand(:at_capacity), do: 3

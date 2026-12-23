@@ -127,6 +127,7 @@ private:
     Duration overtime_ = 0;          // Total overtime of this route
     Cost durationCost_ = 0;          // Total cost of route duration
     Duration timeWarp_ = 0;          // Total time warp on this route
+    Duration durationExcess_ = 0;    // Net duration past max_duration
     Duration driveExcess_ = 0;       // Travel past max_drive
     Duration clockExcess_ = 0;       // Travel past max_drive_between_breaks
     Duration workClockExcess_ = 0;   // Work past max_work_between_breaks
@@ -279,7 +280,11 @@ public:
     /**
      * Duty past the vehicle type's ``max_duty_period`` plus driving past its
      * ``max_duty_drive``, each summed over the duty periods between rests,
-     * which is also counted in :meth:`time_warp`.
+     * less what the ``max_reduced_rests`` periods it saves the most on save
+     * by running to ``reduced_max_duty_period``, and what the
+     * ``max_extended_drives`` periods it saves the most on save by driving to
+     * ``extended_max_duty_drive`` (see DutySegment). Also counted in
+     * :meth:`time_warp`.
      */
     [[nodiscard]] Duration dutyExcess() const;
 
@@ -287,9 +292,9 @@ public:
      * The part of :meth:`~timeWarp` that is an actual shift along the
      * timeline, used to derive clock times such as :meth:`~endTime`.
      * Excludes penalty-only terms folded into :meth:`~timeWarp` that do not
-     * move when the route starts or ends (today, :meth:`~driveExcess`,
-     * :meth:`~clockExcess`, :meth:`~workClockExcess` and
-     * :meth:`~dutyExcess`).
+     * move when the route starts or ends (today, the net duration past
+     * ``max_duration``, :meth:`~driveExcess`, :meth:`~clockExcess`,
+     * :meth:`~workClockExcess` and :meth:`~dutyExcess`).
      */
     [[nodiscard]] Duration timelineTimeWarp() const;
 

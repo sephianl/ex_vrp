@@ -33,6 +33,8 @@ defmodule ExVrp.Rests do
     |> add_invalid(vehicle_types, &non_integer_duration?/1, non_integer_duration_message())
     |> add_invalid(vehicle_types, &half_configured?/1, half_configured_message())
     |> add_invalid(vehicle_types, &carry_overruns?/1, carry_overruns_message())
+    |> add_invalid(vehicle_types, &invalid_reduced_rests?/1, invalid_reduced_rests_message())
+    |> add_invalid(vehicle_types, &invalid_extended_drives?/1, invalid_extended_drives_message())
   end
 
   @doc "How many rest clients the pool holds for one vehicle of this type."
@@ -62,6 +64,16 @@ defmodule ExVrp.Rests do
 
   defp carry_overruns_message,
     do: "Vehicle type duty_rule duty_carry_in, drive_carry_in or duty_after_end exceeds its limit"
+
+  defp invalid_reduced_rests_message do
+    "Vehicle type duty_rule max_reduced_rests must be an integer in 0..3, and reduced_max_duty nil, " <>
+      ":infinity or an integer at least max_duty"
+  end
+
+  defp invalid_extended_drives_message do
+    "Vehicle type duty_rule max_extended_drives must be an integer in 0..2, and extended_max_drive nil, " <>
+      ":infinity or an integer at least max_drive"
+  end
 
   @doc "Whether `:duty_rule` is neither `nil` nor an `ExVrp.DutyRule`."
   @spec not_a_duty_rule?(VehicleType.t()) :: boolean()
@@ -102,4 +114,32 @@ defmodule ExVrp.Rests do
   end
 
   def carry_overruns?(_vehicle_type), do: false
+
+  @doc """
+  Whether the duty rule's `:max_reduced_rests` is not an integer in 0..3, or its
+  `:reduced_max_duty` is neither `nil` nor a limit at least `:max_duty`.
+  """
+  @spec invalid_reduced_rests?(VehicleType.t()) :: boolean()
+  def invalid_reduced_rests?(%VehicleType{duty_rule: %DutyRule{max_reduced_rests: count} = rule}) do
+    count not in 0..3 or invalid_raised_limit?(rule.reduced_max_duty, rule.max_duty)
+  end
+
+  def invalid_reduced_rests?(_vehicle_type), do: false
+
+  @doc """
+  Whether the duty rule's `:max_extended_drives` is not an integer in 0..2, or its
+  `:extended_max_drive` is neither `nil` nor a limit at least `:max_drive`.
+  """
+  @spec invalid_extended_drives?(VehicleType.t()) :: boolean()
+  def invalid_extended_drives?(%VehicleType{duty_rule: %DutyRule{max_extended_drives: count} = rule}) do
+    count not in 0..2 or invalid_raised_limit?(rule.extended_max_drive, rule.max_drive)
+  end
+
+  def invalid_extended_drives?(_vehicle_type), do: false
+
+  defp invalid_raised_limit?(nil, _limit), do: false
+  defp invalid_raised_limit?(:infinity, _limit), do: false
+  defp invalid_raised_limit?(_raised, :infinity), do: true
+  defp invalid_raised_limit?(raised, limit) when is_integer(raised), do: raised < limit
+  defp invalid_raised_limit?(_raised, _limit), do: true
 end

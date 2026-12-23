@@ -1,5 +1,87 @@
 # Changelog
 
+## 0.28.0
+
+### Added
+
+- **`DutyRule` reduced rests (EU 561/2006 art. 8(4)): `reduced_max_duty` and
+  `max_reduced_rests`.** Up to `max_reduced_rests` (0..3, default 0) duty periods of a route
+  may run to `reduced_max_duty` instead of `max_duty`: the periods before a reduced daily
+  rest. The cost picks the periods it saves most on. `DutySegment` keeps the three largest
+  savings, so merging stays associative. With the defaults nothing changes.
+- **`DutyRule` extended driving days (art. 6(1)): `extended_max_drive` and
+  `max_extended_drives`.** Up to `max_extended_drives` (0..2, default 0) duty periods may
+  drive up to `extended_max_drive` instead of `max_drive`, the twice-weekly 10-hour day. Any
+  period may take it, including the route's last and one that also takes a reduced rest; the
+  drive carry-in counts towards the first period. The caller passes the allowance still left
+  for the week. A route that cannot be made legal anyway may price one rest more than the
+  minimum when both allowances tie; a route that can be made legal is priced exactly.
+- `DutyRule.reduced_max_duty/1`, `longest_duty/1`, `extended_max_drive/1` and
+  `longest_drive/1`; `Model.validate/1` rejects reduced-rest and extended-drive fields out of
+  range.
+- **`max_local_search_ms` (default 5,000) caps every LocalSearch call of the ILS:** the
+  perturbing search, the polish of a new best and the restart descent. Before, the 5 s safety
+  deadline applied only without a `max_runtime`, so with one a single call could run for the
+  whole budget (83 s on a 2,508-client week under EU 561).
+
+### Changed
+
+- **Under a duty rule the search prices duty excess as time warp, as `ex_vrp::Route` does.**
+  It used to price a period past its limit only as virtual rests at the route's end, which
+  misses the windows a real rest pushes later, so search and BreakRepair undid each other and
+  a LocalSearch call never settled. Lateness of the virtual pauses no longer depends on how
+  segments were grouped. The descent searches again after a repair only under a rest rule and
+  only when the repair raised the cost.
+- **Search is faster under driving rules, with identical results per seed.** Duty segments
+  fold in place, long same-route duty is read from a sparse table or the route's duty table
+  for any vehicle type with the same limits, moves are ruled out on a duration floor before
+  break clocks and duty are folded, a removal is priced once across all its insertion points,
+  and short break-free stretches skip the break fold. On a 2,508-client multi-day week with
+  full EU 561 rules, a LocalSearch call that took 3 to 83 s in 0.27.0 now settles, and the
+  last round of these changes alone cut an ILS iteration from 186 to 107 ms; the search
+  without rules is about 20% faster too.
+
+### Fixed
+
+- **A huge `num_available` no longer keeps a solve from returning.** The solver keeps a route
+  per vehicle, and its pool of break and rest stops is sized per vehicle too, so a million
+  vehicles took seconds per iteration and 2^44 never returned. `Model.to_problem_data/1` now caps
+  each vehicle type's `num_available` at the number of clients, which loses no solution: a route
+  in use visits a client, an unused one costs nothing, and nothing requires a vehicle to be used.
+  `Model.num_vehicles/1` still counts what the model asks for.
+- **A route over its `max_duration` reports when it really ends.** The net duration past the cap
+  counts as time warp, and it still does, but it was also subtracted from the end time, as if
+  the vehicle had come back earlier. A route back at 10 on a `max_duration` of 0 reported
+  `end_time` 0, and overtime from `overtime_start` was priced against that earlier end, in the
+  search as in the final route. Only time warp that shifts the timeline (arriving after a window
+  closes) now pulls the end time back. This changes only routes already infeasible on duration.
+  `test/route_evaluation_differential_test.exs` now generates exceeded caps too, and crosses caps
+  missed by one.
+- **The search prices depot time windows.** A depot's `tw_early`/`tw_late` used to reach only
+  the reported schedule: the duration segments the search optimises left them out, so with a
+  depot opening at 500 and a vehicle `start_late: 100` the route reported no time warp while its
+  schedule waited until 500. The window now bounds the departure from the start depot, the
+  return to the end depot and the start of every reload's service, in `Route` and in every
+  search move alike, as the `ExVrp.Depot` docs describe. The vehicle's `start_late` and the
+  first trip's release bound the vehicle's start, before the start depot's window: a depot that
+  opens after the latest start is waited for, not time warp (as upstream PyVRP composes them).
+- **A reload's service starts after the next trip's release time in the search, as it already
+  did in `Route`.** The search's forward prefixes and every move that cut a route at a reload
+  depot put the depot's service in the trip before it, so a binding release time was waited for
+  after the service there and before it in the final route, and the two disagreed by the
+  service. The reload depot now opens the trip after it everywhere.
+- **A trip released after its depot closes is time warp in the schedule too.** The schedule
+  clamped the release time to the depot's `tw_late`, while the duration segments count the
+  wait past it as time warp.
+
+`test/route_evaluation_differential_test.exs` now draws start and reload depot windows (random
+and every boundary combination), `test/operator_delta_property_test.exs` a depot window and
+reload service, and `test/duration_segment_differential_test.exs` holds the forward and backward
+multi-trip folds to each other with reload service and windows. Zelo opens every depot at 0 and
+closes it at the planning deadline, past every vehicle's own window, so the windows change none
+of its plans; the release-before-service fix changes a multi-trip route only where a reload with
+service waits for a client's release time.
+
 ## 0.27.0
 
 ### Added
