@@ -31,14 +31,28 @@ defmodule ExVrp.ABBenchmark.SpeedComparison do
   @spec result_threshold() :: float()
   def result_threshold, do: @result_threshold
 
-  @spec analyze(map(), map()) :: %{rows: [Row.t()], missing: [String.t()]}
+  @type analysis :: %{rows: [Row.t()], missing: [String.t()], candidate_only: [String.t()]}
+
+  @spec analyze(map(), map()) :: analysis()
   def analyze(%{"instances" => baseline}, %{"instances" => candidate}) do
     ids = baseline |> Map.keys() |> Enum.sort()
     {common, missing} = Enum.split_with(ids, &Map.has_key?(candidate, &1))
-    %{rows: Enum.map(common, &build_row(&1, baseline[&1], candidate[&1])), missing: missing}
+    candidate_only = candidate |> Map.keys() |> Enum.reject(&Map.has_key?(baseline, &1)) |> Enum.sort()
+
+    %{
+      rows: Enum.map(common, &build_row(&1, baseline[&1], candidate[&1])),
+      missing: missing,
+      candidate_only: candidate_only
+    }
   end
 
-  @spec hard_fails(%{rows: [Row.t()], missing: [String.t()]}) :: [String.t()]
+  @doc "Instances only the candidate measured, such as one the baseline's solver lacks what it needs for."
+  @spec notes(analysis()) :: [String.t()]
+  def notes(%{candidate_only: candidate_only}) do
+    for id <- candidate_only, do: "#{id}: speed measured on the candidate only (the baseline skipped it), not compared"
+  end
+
+  @spec hard_fails(analysis()) :: [String.t()]
   def hard_fails(%{rows: rows, missing: missing}) do
     missing_fails(missing) ++ (rows |> Enum.map(& &1.pct_change) |> median() |> median_fail())
   end

@@ -36,17 +36,30 @@ defmodule ExVrp.ABBenchmark.Speed do
   instance on a base without shipments, is skipped and logged. The comparison takes
   its instances from the baseline, so one only the candidate measures is not compared,
   and one only the baseline measures fails as missing.
+
+  The `eu561_<size>_<mode>` instances are `ExVrp.EU561Corpus` weeks of seed 1 under a rule
+  mode, solved from their warm start. Their warm-start repair runs in both solves, so the
+  difference counts only the search's steady state. The tiny and medium weeks are measured; the
+  full week's repair alone would run past the thirty-minute limit under Callgrind. A mode the
+  ref's solver lacks (`ExVrp.EU561Corpus.Fleet.supported?/1`) is skipped like any other.
   """
 
   alias ExVrp.ABBenchmark.Corpus
   alias ExVrp.ABBenchmark.Instance
   alias ExVrp.ABBenchmark.Loader
   alias ExVrp.ABBenchmark.SpeedMeasurementError
+  alias ExVrp.EU561Corpus
+  alias ExVrp.EU561Corpus.Benchmark
+  alias ExVrp.EU561Corpus.Fleet
   alias ExVrp.StoppingCriteria
 
   require Logger
 
   @corpus [
+    {"eu561_medium_reduced_rests", 150},
+    {"eu561_medium_defaults", 150},
+    {"eu561_medium_breaks", 150},
+    {"eu561_medium_none", 150},
     {"prod_clients_125", 150},
     {"prodbrk_clients_125", 50},
     {"cvrp_X-n439-k37", 400},
@@ -55,7 +68,11 @@ defmodule ExVrp.ABBenchmark.Speed do
     {"mtr_R204R0.25", 400},
     {"pc_R1_10_4", 200},
     {"prodship_clients_125", 150},
-    {"pdp_lrc206", 400}
+    {"pdp_lrc206", 400},
+    {"eu561_tiny_reduced_rests", 200},
+    {"eu561_tiny_defaults", 200},
+    {"eu561_tiny_breaks", 200},
+    {"eu561_tiny_none", 200}
   ]
 
   @interpreter_erlang_nix Path.expand("interpreter_erlang.nix", __DIR__)
@@ -90,19 +107,41 @@ defmodule ExVrp.ABBenchmark.Speed do
 
   @spec solve(String.t(), pos_integer()) :: :ok
   def solve(id, iterations) do
-    %Instance{model: model, penalty_params: penalty_params} = id |> corpus_entry() |> Loader.load()
+    {model, options} = instance(id)
     start_instrumentation()
 
     {:ok, result} =
-      ExVrp.solve(model,
-        stop: StoppingCriteria.max_iterations(iterations),
-        seed: 1,
-        num_starts: 1,
-        penalty_params: penalty_params
-      )
+      ExVrp.solve(model, [stop: StoppingCriteria.max_iterations(iterations), seed: 1, num_starts: 1] ++ options)
 
     IO.puts("#{@solve_marker} distance=#{result.best.distance}")
   end
+
+  # An EU 561 week is drawn in Elixir before instrumentation starts, and solved from its warm
+  # start with the local search cap lifted, as `mix bench.eu561` solves it, so the count covers
+  # no clock. Its warm-start repair runs in both solves and so drops out of the difference.
+  defp instance("eu561_" <> _rest = id) do
+    {size, mode} = eu561_week(id)
+    week = EU561Corpus.week(size, 1)
+
+    {Fleet.with_rules(week.model, mode),
+     [
+       penalty_params: EU561Corpus.penalty_params(),
+       initial_routes: week.warm_start,
+       ils_params: Benchmark.uncapped()
+     ]}
+  end
+
+  defp instance(id) do
+    %Instance{model: model, penalty_params: penalty_params} = id |> corpus_entry() |> Loader.load()
+    {model, [penalty_params: penalty_params]}
+  end
+
+  defp eu561_week("eu561_" <> size_and_mode) do
+    [size, mode] = String.split(size_and_mode, "_", parts: 2)
+    {named(EU561Corpus.sizes(), size), named(Fleet.rule_modes(), mode)}
+  end
+
+  defp named(atoms, name), do: Map.fetch!(Map.new(atoms, &{Atom.to_string(&1), &1}), name)
 
   @spec instructions_from_callgrind_out(String.t()) :: non_neg_integer()
   def instructions_from_callgrind_out(callgrind_out) do
@@ -228,14 +267,19 @@ defmodule ExVrp.ABBenchmark.Speed do
     end
   end
 
+  defp in_this_refs_corpus?({"eu561_" <> _rest = id, _iterations}) do
+    {_size, mode} = eu561_week(id)
+    listed_in_this_refs_corpus(Fleet.supported?(mode), id)
+  end
+
   defp in_this_refs_corpus?({id, _iterations}), do: id |> corpus_entry() |> listed_in_this_refs_corpus(id)
 
-  defp listed_in_this_refs_corpus(nil, id) do
+  defp listed_in_this_refs_corpus(listed, id) when listed in [nil, false] do
     Logger.warning("[speed] #{id}: skipped, this ref's corpus does not have it")
     false
   end
 
-  defp listed_in_this_refs_corpus(%Corpus.Entry{}, _id), do: true
+  defp listed_in_this_refs_corpus(_entry, _id), do: true
 
   defp corpus_entry(id), do: Enum.find(Corpus.entries(), &(&1.id == id))
 end
