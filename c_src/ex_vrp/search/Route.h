@@ -1967,27 +1967,23 @@ DurationSegment Route::SegmentBetween::duration(size_t profile,
 {
     auto const &mat = route_.data.durationMatrix(profile);
 
-    // A lone client is its own segment on any route, breaks or not: the
-    // single node most operators move.
-    if (start == end && !route_.data.isBreak(route_.visits[start]))
-        return route_.durAt[start];
-
-    if (WithBreaks && route_.hasBreaks_)
+    // A short stretch without breaks is its own nodes and legs on any route,
+    // breaks elsewhere or not: the one or few clients most operators move.
+    auto const breakFree = numBreaks() == 0;
+    auto const spanned = end - start + 1 >= MIN_SPANNED_NODES;
+    if (WithBreaks && route_.hasBreaks_ && (!breakFree || spanned))
         return durationWithBreaks(profile, vehicleType);
 
     // On a route with breaks this fold travels to the breaks' own locations,
     // which the spans do not.
-    if (!route_.hasBreaks_ && profile == route_.profile()
-        && end - start + 1 >= MIN_SPANNED_NODES)
+    if (!route_.hasBreaks_ && profile == route_.profile() && spanned)
         return route_.durationOver(start, end);
 
-    // Without breaks the visits are the route's own legs.
     auto durSegment = route_.durAt[start];
     for (size_t step = start; step != end; ++step)
         durSegment = DurationSegment::merge(
-            route_.hasBreaks_
-                ? mat(route_.visits[step], route_.visits[step + 1])
-                : route_.legInto(step + 1, profile),
+            breakFree ? route_.legInto(step + 1, profile)
+                      : mat(route_.visits[step], route_.visits[step + 1]),
             durSegment,
             route_.durAt[step + 1]);
 
