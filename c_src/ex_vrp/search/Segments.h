@@ -69,14 +69,14 @@ public:
         return BreakClocks::node(0, clientData.serviceDuration);
     }
 
-    DutySegment duty(size_t profile, size_t vehicleType) const
-    {
-        return DutySegment::visit(duration(profile, vehicleType));
-    }
-
     LoadSegment load(size_t dimension) const
     {
         return {data, client, dimension};
+    }
+
+    template <typename Walker> void walk(Walker &walker) const
+    {
+        walker.client(client);
     }
 };
 
@@ -148,17 +148,12 @@ public:
         return BreakClocks::node(0, service_);
     }
 
-    // Unlike duration(), the depot's service is in here: the Proposal fold
-    // adds it to the duration segment, but the duty fold takes the depot as
-    // it takes any located node.
-    DutySegment duty([[maybe_unused]] size_t profile,
-                     [[maybe_unused]] size_t vehicleType) const
-    {
-        return DutySegment::visit(DurationSegment(
-            service_, 0, 0, std::numeric_limits<Duration>::max(), 0));
-    }
-
     LoadSegment load([[maybe_unused]] size_t dimension) const { return {}; }
+
+    template <typename Walker> void walk(Walker &walker) const
+    {
+        walker.reload(depot_);
+    }
 };
 
 /**
@@ -167,7 +162,8 @@ public:
  * (all priced as ``client``). A break has no location, so the Proposal folds
  * skip its edges; it only adds the break duration of the vehicle type whose
  * route it is proposed for, in an unconstrained time window. A rest client
- * works the same, lasting the rest duration and ending a duty period.
+ * works the same, lasting the rest duration and ending a duty period. Under a
+ * rest rule the pause walk takes them where its own pauses would fall.
  */
 class BreakSegment
 {
@@ -225,16 +221,6 @@ public:
                                0);
     }
 
-    // A run of breaks is one pause; a run of rests is one boundary, since
-    // rests with nothing located between them are one (DutySegment::merge).
-    DutySegment duty(size_t profile, size_t vehicleType) const
-    {
-        if (!data.isRest(client))
-            return DutySegment::pause(duration(profile, vehicleType));
-
-        return DutySegment::rest();
-    }
-
     // No location, so the Proposal fold adds trailRun to the leg it sits on.
     // A break is rest, so it resets the work clock exactly as the drive clock.
     BreakClocks clocks([[maybe_unused]] size_t profile,
@@ -247,6 +233,12 @@ public:
     }
 
     LoadSegment load([[maybe_unused]] size_t dimension) const { return {}; }
+
+    template <typename Walker> void walk(Walker &walker) const
+    {
+        walker.pause(data.isRest(client) ? PauseKind::REST : PauseKind::BREAK,
+                     count);
+    }
 };
 
 static_assert(Segment<ClientSegment>);

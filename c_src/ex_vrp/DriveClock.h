@@ -56,10 +56,10 @@ struct BreakPlacement
                 std::min(limits.drive, limits.work)};
     }
 
-    // This placement on a leg that holds a rest. A rest is taken where its
-    // leg begins, as the duty periods count it (DutySegment), so the leg's
-    // travel is all driven after it, and any further break comes a spacing
-    // into the leg.
+    // This placement on a leg that holds a rest, on a route without a rest
+    // rule (a warm start's; under one PauseWalk places pauses instead). The
+    // rest is taken where its leg begins, so the leg's travel is all driven
+    // after it, and any further break comes a spacing into the leg.
     [[nodiscard]] BreakPlacement withRest(bool rest) const
     {
         return rest ? BreakPlacement{0, spacing} : *this;

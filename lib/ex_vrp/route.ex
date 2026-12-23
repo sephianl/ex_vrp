@@ -370,6 +370,12 @@ defmodule ExVrp.Route do
   entries with the same `visits_before`. A break takes no location: it is taken where the vehicle
   is, between `start_service` and `end_service`. Rests come back here too, with `rest?: true`,
   lasting the vehicle type's `:rest_duration`.
+
+  Under a duty rule (`ExVrp.DutyRule`) a break or rest may fall part-way along the leg into the
+  next visit: `drive_before` is the driving on that leg before it, and `start_service` is when
+  the vehicle gets there. One as long into the leg as the leg itself is taken on arrival, before
+  the visit. Without a duty rule `drive_before` is `0`: the break is reported where its leg
+  begins.
   """
   @spec breaks(t()) :: [
           %{
@@ -377,18 +383,20 @@ defmodule ExVrp.Route do
             trip: non_neg_integer(),
             start_service: non_neg_integer(),
             end_service: non_neg_integer(),
+            drive_before: non_neg_integer(),
             rest?: boolean()
           }
         ]
   def breaks(%__MODULE__{solution_ref: ref, route_idx: idx}) do
     ref
     |> Native.solution_route_breaks(idx)
-    |> Enum.map(fn {visits_before, trip, start_service, end_service, rest?} ->
+    |> Enum.map(fn {visits_before, trip, start_service, end_service, drive_before, rest?} ->
       %{
         visits_before: visits_before,
         trip: trip,
         start_service: start_service,
         end_service: end_service,
+        drive_before: drive_before,
         rest?: rest?
       }
     end)

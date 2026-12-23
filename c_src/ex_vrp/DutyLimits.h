@@ -9,7 +9,7 @@ namespace ex_vrp
 {
 /**
  * What bounds one duty period, the time between two rests (see
- * DutySegment), and what the route's first and last periods carry in from
+ * PauseWalk), and what the route's first and last periods carry in from
  * outside it. A limit of max() bounds nothing.
  *
  * Up to ``maxReducedRests`` periods of a route that end at a rest may run to
@@ -24,11 +24,11 @@ namespace ex_vrp
 struct DutyLimits
 {
     // The most reduced rests a route can take: art. 8(4) allows three
-    // between two weekly rests. DutySegment keeps this many savings.
+    // between two weekly rests.
     static constexpr size_t MAX_REDUCED_RESTS = 3;
 
     // The most extended drives a route can take: art. 6(1) allows two a
-    // week. DutySegment keeps this many savings.
+    // week.
     static constexpr size_t MAX_EXTENDED_DRIVES = 2;
 
     Duration duty;                   // Elapsed time, waiting included

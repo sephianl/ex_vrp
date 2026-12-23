@@ -1,8 +1,8 @@
 #ifndef EX_VRP_ROUTE_H
 #define EX_VRP_ROUTE_H
 
-#include "DutySegment.h"
 #include "Measure.h"
+#include "PauseWalk.h"
 #include "ProblemData.h"
 #include "RandomNumberGenerator.h"
 #include "Trip.h"
@@ -37,10 +37,26 @@ class Route
     // break rule or clients.
     [[nodiscard]] BreakClocks foldClocks(ProblemData const &data) const;
 
-    // The duty periods over the whole route, as search::Route folds them.
-    [[nodiscard]] DutyCost foldDuty(ProblemData const &data) const;
+    // Under a rest rule: places the route's breaks and rests with PauseWalk,
+    // keeping those already on it, and prices its duration with them. The
+    // schedule then takes them from pauses_.
+    void walkPauses(ProblemData const &data);
 
 public:
+    /**
+     * A break or rest under a rest rule, where PauseWalk placed it: on the
+     * leg into the ``leg``-th located node after the start depot (reload
+     * depots and the end depot included), after driving ``at`` of it.
+     * ``client`` is the pause client on the route it is, or the number of
+     * locations when the walk placed it itself.
+     */
+    struct Pause
+    {
+        size_t leg;
+        Duration at;
+        PauseKind kind;
+        size_t client;
+    };
     /**
      * Forward iterator through the clients visited by this route.
      */
@@ -117,6 +133,7 @@ public:
 private:
     Trips trips_ = {};
     std::vector<ScheduledVisit> schedule_ = {};  // Client visit schedule data
+    std::vector<Pause> pauses_ = {};             // Under a rest rule only
     Distance distance_ = 0;        // Total travel distance on this route
     Cost distanceCost_ = 0;        // Total cost of travel distance
     Distance excessDistance_ = 0;  // Excess travel distance
@@ -160,6 +177,12 @@ public:
      * those are the solver's own.
      */
     [[nodiscard]] size_t numClients() const;
+
+    /**
+     * Under a rest rule, the route's breaks and rests where PauseWalk placed
+     * them, in order; empty otherwise.
+     */
+    [[nodiscard]] std::vector<Pause> const &pauses() const;
 
     /**
      * Returns the number of trips in this route.
@@ -277,13 +300,10 @@ public:
     [[nodiscard]] Duration workClockExcess() const;
 
     /**
-     * Duty past the vehicle type's ``max_duty_period`` plus driving past its
-     * ``max_duty_drive``, each summed over the duty periods between rests,
-     * less what the ``max_reduced_rests`` periods it saves the most on save
-     * by running to ``reduced_max_duty_period``, and what the
-     * ``max_extended_drives`` periods it saves the most on save by driving to
-     * ``extended_max_duty_drive`` (see DutySegment). Also counted in
-     * :meth:`time_warp`.
+     * Under a rest rule, duty and driving past a duty period's limits that
+     * no rest PauseWalk places fixes, such as a service longer than a period,
+     * summed over the periods (see PauseWalk for the reduced and extended
+     * ones). Zero without a rest rule. Also counted in :meth:`time_warp`.
      */
     [[nodiscard]] Duration dutyExcess() const;
 

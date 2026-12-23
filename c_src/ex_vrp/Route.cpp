@@ -180,6 +180,50 @@ void Route::makeSchedule(ProblemData const &data)
         now += service;
     };
 
+    // Drives the leg into the next located node, taking its pauses on the way
+    // when walkPauses() placed them. A pause the walk placed itself is
+    // scheduled as one of the problem's pause clients of its kind.
+    auto const walked = !pauses_.empty();
+    size_t leg = 0;
+    size_t nextPause = 0;
+    auto const pauseClient = [&](Pause const &pause)
+    {
+        if (pause.client != data.numLocations())
+            return pause.client;
+
+        for (auto client = data.numDepots(); client != data.numLocations();
+             ++client)
+            if (data.isBreak(client)
+                && data.isRest(client) == (pause.kind == PauseKind::REST))
+                return client;
+
+        return pause.client;
+    };
+
+    auto const travel = [&](Duration edge, size_t trip)
+    {
+        ++leg;
+        Duration driven = 0;
+        for (; nextPause != pauses_.size() && pauses_[nextPause].leg == leg;
+             ++nextPause)
+        {
+            auto const &pause = pauses_[nextPause];
+            now += pause.at - driven;
+            driven = pause.at;
+
+            auto const duration = pause.kind == PauseKind::REST
+                                      ? vehData.restDuration
+                                      : vehData.breakDuration;
+            auto const client = pauseClient(pause);
+            if (client != data.numLocations())
+                schedule_.emplace_back(client, trip, now, now + duration, 0, 0);
+
+            now += duration;
+        }
+
+        now += edge - driven;
+    };
+
     for (size_t tripIdx = 0; tripIdx != trips_.size(); ++tripIdx)
     {
         auto const &trip = trips_[tripIdx];
@@ -266,12 +310,17 @@ void Route::makeSchedule(ProblemData const &data)
                                tw);
 
         // A break takes the location of the nearest non-break node before it.
+        // Under a rest rule the pauses are those walkPauses() placed, each
+        // where it falls along its leg.
         size_t prevLoc = trip.startDepot();
         for (auto const client : trip)
         {
+            if (walked && data.isBreak(client))
+                continue;
+
             auto const loc = data.isBreak(client) ? prevLoc : client;
             assert(!data.isBreak(prevLoc) && !data.isBreak(loc));
-            now += durations(prevLoc, loc);
+            travel(durations(prevLoc, loc), tripIdx);
 
             ProblemData::Client const &clientData = data.location(client);
             auto const service = data.isBreak(client)
@@ -282,7 +331,7 @@ void Route::makeSchedule(ProblemData const &data)
             prevLoc = loc;
         }
 
-        now += durations(prevLoc, trip.endDepot());
+        travel(durations(prevLoc, trip.endDepot()), tripIdx);
     }
 
     // The vehicle's own time window bounds its return as well, as it does in
@@ -459,10 +508,14 @@ Route::Route(ProblemData const &data, Trips trips, size_t vehType)
     auto const limits = vehData.breakLimits();
     clockExcess_ = clocks.drive.overrun(limits.drive);
     workClockExcess_ = clocks.work.overrun(limits.work);
-    dutyExcess_ = foldDuty(data).excess;
-    timeWarp_ += driveExcess_ + clockExcess_ + workClockExcess_ + dutyExcess_;
+    timeWarp_ += driveExcess_ + clockExcess_ + workClockExcess_;
 
-    makeSchedule(data);
+    // An empty route is not driven, so it takes no rest. Under a rest rule
+    // walkPauses() reprices the clocks and the duty periods.
+    if (vehData.hasRestRule() && !empty())
+        walkPauses(data);
+    else
+        makeSchedule(data);
 
     // When forbidden windows exist, the schedule includes waits that the
     // DurationSegment calculation does not know about. Recompute the route
@@ -487,15 +540,10 @@ Route::Route(ProblemData const &data, Trips trips, size_t vehType)
     }
 }
 
-ex_vrp::DutyCost Route::foldDuty(ProblemData const &data) const
+void Route::walkPauses(ProblemData const &data)
 {
     auto const &vehData = data.vehicleType(vehicleType_);
-    if (!vehData.hasRestRule() || empty())
-        return {};
-
-    // Node by node, as search::Route's prefixes: travel joins the fold at the
-    // located node it arrives at, so travel on a leg with a rest is after it.
-    auto const limits = vehData.dutyLimits();
+    auto const rules = PauseRules::of(vehData);
     auto const &durations = data.durationMatrix(vehData.profile);
     auto const untimed = [](Duration duration)
     {
@@ -503,14 +551,49 @@ ex_vrp::DutyCost Route::foldDuty(ProblemData const &data) const
             duration, 0, 0, std::numeric_limits<Duration>::max(), 0);
     };
 
+    // The nodes as search::Route's update() takes them, so that both price
+    // a route alike.
     ProblemData::Depot const &start = data.location(startDepot_);
-    auto duty = DutySegment::visit(DurationSegment::merge(
-        0, {vehData, vehData.startLate}, DurationSegment(start)));
+    RestedFold fold;
+    fold.start(DurationSegment::merge(
+                   0, {vehData, vehData.startLate}, DurationSegment(start)),
+               rules);
+
+    pauses_.clear();
+    breaks_ = 0;
+    std::vector<PauseKind> fixedKinds;
+    std::vector<size_t> fixedClients;
+    size_t leg = 0;
     size_t last = startDepot_;
 
-    auto const visit = [&](size_t location, DurationSegment const &segment)
+    auto const visit = [&](size_t location,
+                           DurationSegment const &node,
+                           Duration work,
+                           bool reload,
+                           bool atEnd)
     {
-        duty.appendNode(durations(last, location), segment, true);
+        ++leg;
+        size_t nextFixed = 0;
+        auto const onPause = [&](PauseKind kind, Duration at, bool isFixed)
+        {
+            auto const client
+                = isFixed ? fixedClients[nextFixed++] : data.numLocations();
+            pauses_.push_back({leg, at, kind, client});
+            breaks_ += rules.pauseDuration(kind);
+        };
+
+        fold.visit(durations(last, location),
+                   fixedKinds.data(),
+                   fixedKinds.size(),
+                   node,
+                   work,
+                   reload,
+                   atEnd,
+                   rules,
+                   onPause);
+
+        fixedKinds.clear();
+        fixedClients.clear();
         last = location;
     };
 
@@ -520,31 +603,60 @@ ex_vrp::DutyCost Route::foldDuty(ProblemData const &data) const
         {
             auto const depot = trips_[tripIdx].startDepot();
             ProblemData::Depot const &depotData = data.location(depot);
-            visit(depot, untimed(depotData.serviceDuration));
+            visit(depot,
+                  untimed(depotData.serviceDuration),
+                  depotData.serviceDuration,
+                  true,
+                  false);
         }
 
         for (auto const client : trips_[tripIdx])
         {
-            if (data.isRest(client))
-                duty.append(0, DutySegment::rest(), limits);
-            else if (data.isBreak(client))
-                duty.appendNode(
-                    0, untimed(data.pauseDuration(vehData, client)), false);
-            else
+            if (data.isBreak(client))
             {
-                ProblemData::Client const &clientData = data.location(client);
-                visit(client, DurationSegment(clientData));
+                fixedKinds.push_back(data.isRest(client) ? PauseKind::REST
+                                                         : PauseKind::BREAK);
+                fixedClients.push_back(client);
+                continue;
             }
+
+            ProblemData::Client const &clientData = data.location(client);
+            visit(client,
+                  DurationSegment(clientData),
+                  clientData.serviceDuration,
+                  false,
+                  false);
         }
     }
 
     ProblemData::Depot const &end = data.location(endDepot_);
     visit(endDepot_,
           DurationSegment::merge(
-              0, DurationSegment(end), {vehData, vehData.twLate}));
+              0, DurationSegment(end), {vehData, vehData.twLate}),
+          vehData.workAfterEnd,
+          false,
+          true);
 
-    return duty.cost(limits);
+    auto const &ds = fold.duration();
+    auto const &excess = fold.walk().excess();
+    duration_ = ds.duration();
+    startTime_ = ds.startEarly();
+    slack_ = ds.slack();
+    clockExcess_ = excess.drive;
+    workClockExcess_ = excess.work;
+    dutyExcess_ = excess.duty;
+    timeWarp_ = ds.timeWarp(vehData.maxDuration) + driveExcess_ + clockExcess_
+                + workClockExcess_ + dutyExcess_;
+
+    overtime_ = vehData.overtime(endTime(), duration_);
+    durationCost_ = vehData.unitDurationCost * static_cast<Cost>(duration_)
+                    + vehData.unitOvertimeCost * static_cast<Cost>(overtime_)
+                    + vehData.extendedDriveCost(ds.drive());
+
+    makeSchedule(data);
 }
+
+std::vector<Route::Pause> const &Route::pauses() const { return pauses_; }
 
 ex_vrp::BreakClocks Route::foldClocks(ProblemData const &data) const
 {

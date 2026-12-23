@@ -14,15 +14,12 @@ BreakRepair::BreakRepair(ProblemData const &data) : data(data)
     for (size_t client = data.numDepots(); client != data.numLocations();
          ++client)
         if (data.isRest(client))
-            rests_.push_back(client);
+            hasRests_ = true;
         else if (data.isBreak(client))
             breaks_.push_back(client);
 }
 
-bool BreakRepair::hasBreaks() const
-{
-    return !breaks_.empty() || !rests_.empty();
-}
+bool BreakRepair::hasBreaks() const { return !breaks_.empty() || hasRests_; }
 
 void BreakRepair::addCandidates(Route const &route)
 {
@@ -180,68 +177,6 @@ bool BreakRepair::insertBreak(Route &route,
     return true;
 }
 
-Route::Node *BreakRepair::freeRest(Solution &solution) const
-{
-    for (auto const client : rests_)
-        if (!solution.nodes[client].route())
-            return &solution.nodes[client];
-
-    return nullptr;
-}
-
-bool BreakRepair::insertRest(Route &route,
-                             Solution &solution,
-                             CostEvaluator const &costEvaluator)
-{
-    auto *rest = freeRest(solution);
-    if (!rest)
-        return false;
-
-    // A rest is taken where the vehicle is, so it goes right after a located
-    // node; the travel on its leg is driven after it. Every such leg of the
-    // route is tried: routes with rests are few, and their duty prefixes make
-    // each proposal cheap.
-    // The rest that lowers the overrun most wins, the cheapest among equals:
-    // it ends a period where the period runs out, so the next one starts
-    // fresh. The cheapest alone favours a rest early in a long period, which
-    // leaves the rest of it to need another, and a route ends up resting
-    // after nearly every visit.
-    auto const overrun = route.totalDutyExcess();
-    auto bestExcess = overrun;
-    auto bestCost = std::numeric_limits<Cost>::max();
-    size_t best = 0;  // 0: no leg lowers the overrun
-    for (size_t from = 0; from + 1 < route.size(); ++from)
-    {
-        if (data.isBreak(route[from]->client()))
-            continue;
-
-        Route::Proposal const proposal(route.before(from),
-                                       BreakSegment(data, rest->client()),
-                                       route.after(from + 1));
-
-        auto const excess = proposal.dutyCost().excess;
-        if (excess >= overrun || excess > bestExcess)
-            continue;
-
-        Cost deltaCost = 0;
-        costEvaluator.deltaCost<true>(deltaCost, proposal);
-
-        if (excess < bestExcess || deltaCost < bestCost)
-        {
-            bestExcess = excess;
-            bestCost = deltaCost;
-            best = from + 1;
-        }
-    }
-
-    if (best == 0)
-        return false;
-
-    route.insert(best, rest);
-    route.update();
-    return true;
-}
-
 bool BreakRepair::stripBreaks(Route &route) const
 {
     bool changed = false;
@@ -265,21 +200,19 @@ bool BreakRepair::removeRedundant(Route &route,
 {
     bool changed = false;
 
-    // Backwards, so a removal leaves the indices still to visit in place.
-    auto const placesRests = route.vehicleTypeData().hasRestRule();
+    // Backwards, so a removal leaves the indices still to visit in place. A
+    // rest on a route without a rest rule stays where it was put (a warm
+    // start's), as nothing here could put it back.
     for (size_t idx = route.size() - 1; idx-- > 1;)
     {
         auto const client = route[idx]->client();
-        if (!data.isBreak(client) || (data.isRest(client) && !placesRests))
+        if (!data.isBreak(client) || data.isRest(client))
             continue;
 
         Route::Proposal const proposal(route.before(idx - 1),
                                        route.after(idx + 1));
 
-        auto const raisesOverrun
-            = proposal.clockOverrun() > route.totalClockExcess()
-              || proposal.dutyCost().excess > route.totalDutyExcess();
-        if (raisesOverrun)
+        if (proposal.clockOverrun() > route.totalClockExcess())
             continue;
 
         Cost deltaCost = 0;
@@ -299,7 +232,11 @@ bool BreakRepair::removeRedundant(Route &route,
 bool BreakRepair::release(Route &route,
                           CostEvaluator const &costEvaluator) const
 {
-    if (!route.vehicleTypeData().hasBreakRule() || route.empty())
+    // Under a rest rule the route's own walk places its breaks and rests
+    // (search::Route::pauses()), so a pause node, as a move brings from a
+    // route without one, only gets in its way.
+    auto const &type = route.vehicleTypeData();
+    if (!type.hasBreakRule() || type.hasRestRule() || route.empty())
         return stripBreaks(route);
 
     return removeRedundant(route, costEvaluator);
@@ -309,41 +246,12 @@ bool BreakRepair::apply(Route &route,
                         Solution &solution,
                         CostEvaluator const &costEvaluator)
 {
-    if (!route.vehicleTypeData().hasBreakRule() || route.empty())
-        return stripBreaks(route);
+    auto const &type = route.vehicleTypeData();
+    if (!type.hasBreakRule() || type.hasRestRule() || route.empty())
+        return stripBreaks(route);  // as in release()
 
-    // Rests go first: they reset the clocks. A break is duty, though, so one
-    // placed after the rests can push a period past its limit, and the passes
-    // repeat until neither places anything. Each insert lowers the true
-    // overrun and takes a rest or break from the finite pool, and nothing is
-    // removed in between, so this terminates.
-    bool changed = false;
-    for (;;)
-    {
-        auto const placedRests = placeRests(route, solution, costEvaluator);
-        auto const placedBreaks = placeBreaks(route, solution, costEvaluator);
-        if (!placedRests && !placedBreaks)
-            break;
-
-        changed = true;
-    }
-
+    auto const changed = placeBreaks(route, solution, costEvaluator);
     return removeRedundant(route, costEvaluator) || changed;
-}
-
-bool BreakRepair::placeRests(Route &route,
-                             Solution &solution,
-                             CostEvaluator const &costEvaluator)
-{
-    if (!route.vehicleTypeData().hasRestRule())
-        return false;
-
-    bool placed = false;
-    while (route.totalDutyExcess() > 0
-           && insertRest(route, solution, costEvaluator))
-        placed = true;
-
-    return placed;
 }
 
 bool BreakRepair::placeBreaks(Route &route,
