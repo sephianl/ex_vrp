@@ -733,10 +733,11 @@ struct IgnorePause
 };
 }  // namespace
 
-Route::ProposalWalk::ProposalWalk(Route const &proposed)
+Route::ProposalWalk::ProposalWalk(Route const &proposed, Prune prune)
     : proposed_(proposed),
       data_(proposed.data),
-      matrix_(proposed.data.durationMatrix(proposed.profile()))
+      matrix_(proposed.data.durationMatrix(proposed.profile())),
+      prune_(prune)
 {
 }
 
@@ -813,11 +814,16 @@ void Route::ProposalWalk::span(Route const &route, size_t start, size_t end)
 
     // On the proposal's own route a node's segment, work and legs are its
     // own. A tail of it that the proposal ends with walks on as the route's
-    // own walk once the two agree on a node.
+    // own walk once the two agree on a node. Until then, the tail without
+    // the pauses still ahead bounds the proposal from below. That bound only
+    // rises when the walk takes a pause or counts excess, so only then is
+    // it offered to the prune again.
     auto const own = &route == &proposed_;
     auto const endIdx = route.nodes.size() - 1;
     auto const mayJoin = own && lastSegment_ && end == endIdx;
     auto prev = endIdx + 1;  // the last located node of this span
+    auto boundedPauses = std::numeric_limits<size_t>::max();
+    Duration boundedExcess = 0;
 
     for (auto idx = start; idx <= end; ++idx)
     {
@@ -844,16 +850,43 @@ void Route::ProposalWalk::span(Route const &route, size_t start, size_t end)
                      IgnorePause{});
         fixed_.clear();
 
-        if (mayJoin && fold_.walk().state() == route.walkAt_[idx])
+        if (mayJoin)
         {
-            auto const after = reload ? route.restedAfter_[idx].finaliseFront()
-                                      : route.restedAfter_[idx];
-            joinedDs_ = DurationSegment::merge(edge, fold_.beforeNode(), after);
-            excess_ += fold_.walk().excess();
-            excess_ += route.excessTo_[endIdx];
-            excess_ -= route.excessTo_[idx];
-            joined_ = true;
-            return;
+            auto const &walk = fold_.walk();
+            auto const tail = [&](std::vector<DurationSegment> const &after)
+            {
+                return DurationSegment::merge(
+                    edge,
+                    fold_.beforeNode(),
+                    reload ? after[idx].finaliseFront() : after[idx]);
+            };
+
+            if (walk.state() == route.walkAt_[idx])
+            {
+                excess_ += walk.excess();
+                excess_ += route.excessTo_[endIdx];
+                excess_ -= route.excessTo_[idx];
+                finished_ = priced(tail(route.restedAfter_), excess_.total());
+                stopped_ = true;
+                return;
+            }
+
+            auto const pauses = walk.numRests() + walk.numBreaks();
+            auto const excess = excess_.total() + walk.excess().total();
+            if (pauses != boundedPauses || excess != boundedExcess)
+            {
+                auto const bound
+                    = proposed_.durationBound(tail(route.durAfter), excess);
+                if (prune_(bound.first, bound.second))
+                {
+                    finished_ = bound;
+                    stopped_ = true;
+                    return;
+                }
+
+                boundedPauses = pauses;
+                boundedExcess = excess;
+            }
         }
 
         fold_.commit(edge, node, reload);
@@ -864,10 +897,16 @@ void Route::ProposalWalk::span(Route const &route, size_t start, size_t end)
 
 std::pair<ex_vrp::Cost, ex_vrp::Duration> Route::ProposalWalk::cost()
 {
-    if (!joined_)
-        excess_ += fold_.walk().excess();
+    if (stopped_)
+        return finished_;
 
-    auto const &ds = joined_ ? joinedDs_ : fold_.duration();
+    excess_ += fold_.walk().excess();
+    return priced(fold_.duration(), excess_.total());
+}
+
+std::pair<ex_vrp::Cost, ex_vrp::Duration>
+Route::ProposalWalk::priced(DurationSegment const &ds, Duration excess) const
+{
     auto const &vehType = proposed_.vehicleTypeData();
     auto const summary = summarise(ds, proposed_.maxDuration(), 0, 0);
     auto const overtime = vehType.overtime(summary.endTime, summary.duration);
@@ -876,10 +915,8 @@ std::pair<ex_vrp::Cost, ex_vrp::Duration> Route::ProposalWalk::cost()
           + proposed_.unitOvertimeCost() * static_cast<Cost>(overtime)
           + vehType.extendedDriveCost(ds.drive());
 
-    return std::make_pair(cost,
-                          summary.timeWarp
-                              + ds.driveExcess(proposed_.maxDrive())
-                              + excess_.total());
+    return std::make_pair(
+        cost, summary.timeWarp + ds.driveExcess(proposed_.maxDrive()) + excess);
 }
 
 Route::DurationSummary Route::summariseWithBreaks(DurationSegment ds,

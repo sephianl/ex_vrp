@@ -200,8 +200,11 @@ public:
         // route with its breaks and rests where PauseWalk places them (see
         // Route::updatePauses()). Resumes from the route's own walk where the
         // proposal keeps its head, and takes the rest from the route's own
-        // walk once the two agree on a node of the tail it keeps.
-        [[gnu::noinline]] std::pair<Cost, Duration> walkPauses() const;
+        // walk once the two agree on a node of the tail it keeps. Offers
+        // ``prune`` a lower bound as it walks that tail, as duration() does.
+        template <typename Prune>
+        [[gnu::noinline]] std::pair<Cost, Duration>
+        walkPauses(Prune const &prune) const;
 
         // missingBreaks() past its rule check. Kept out of line, so that the
         // check inlines into duration() for models without a break rule.
@@ -827,16 +830,33 @@ private:
     // of the walk instead of inlining its own.
     class ProposalWalk
     {
+    public:
+        // A Proposal's prune (see Proposal::duration()), called through a
+        // pointer so that the walk is one function for every prune type.
+        struct Prune
+        {
+            void const *prune = nullptr;
+            bool (*call)(void const *prune, Cost cost, Duration timeWarp)
+                = nullptr;
+
+            [[nodiscard]] bool operator()(Cost cost, Duration timeWarp) const
+            {
+                return call(prune, cost, timeWarp);
+            }
+        };
+
+    private:
         Route const &proposed_;
         ProblemData const &data_;
         MatrixView<Duration> const &matrix_;
+        Prune const prune_;
         RestedFold fold_ = {};
         PauseWalk::Excess excess_ = {};  // of the head and the joined tail
         std::vector<PauseKind> fixed_ = {};
-        DurationSegment joinedDs_ = {};
+        std::pair<Cost, Duration> finished_ = {};  // once stopped_
         size_t last_ = 0;  // the location the walk is at
         bool started_ = false;
-        bool joined_ = false;
+        bool stopped_ = false;
         bool lastSegment_ = false;
 
         void located(size_t location,
@@ -851,8 +871,13 @@ private:
         // it are taken as they are.
         void resume(Route const &route, size_t end);
 
+        // The proposal's (duration cost, time warp) with duration segment
+        // `ds` and `excess` that no pause fixes.
+        [[nodiscard]] std::pair<Cost, Duration>
+        priced(DurationSegment const &ds, Duration excess) const;
+
     public:
-        explicit ProposalWalk(Route const &proposed);
+        ProposalWalk(Route const &proposed, Prune prune);
 
         void client(size_t client);
         void reload(size_t depot);
@@ -862,12 +887,13 @@ private:
         // Whether the segment handed next is the proposal's last.
         void setLastSegment(bool lastSegment) { lastSegment_ = lastSegment; }
 
-        // Whether the walk joined the route's own over the proposal's tail,
-        // so that no later node changes it.
-        [[nodiscard]] bool joined() const { return joined_; }
+        // Whether the walk is done before its last node: it joined the
+        // route's own walk over the proposal's tail, or the prune ruled the
+        // proposal out there.
+        [[nodiscard]] bool stopped() const { return stopped_; }
 
         // The proposal's (duration cost, time warp), once every segment was
-        // handed over.
+        // handed over, or the bound the prune ruled it out on.
         [[nodiscard]] std::pair<Cost, Duration> cost();
     };
 
@@ -906,6 +932,28 @@ private:
                 timeWarp,
                 timeWarp - timelineWarp,
                 ds.startEarly() + duration - timelineWarp};
+    }
+
+    // A lower bound on the (duration cost, time warp) Proposal::duration()
+    // prices for a route whose duration segment is ``ds`` once breaks and
+    // rests that ``ds`` lacks are added, and ``excess`` that no pause fixes:
+    // pauses only lengthen the route and its time warp. Overtime counts only
+    // when it counts duration, since pauses can move the end time either way.
+    [[nodiscard]] std::pair<Cost, Duration>
+    durationBound(DurationSegment const &ds, Duration excess) const
+    {
+        auto const &vehType = vehicleTypeData();
+        auto const duration = ds.duration();
+        auto const overtime
+            = vehType.overtimeStart == std::numeric_limits<Duration>::max()
+                  ? vehType.overtime(0, duration)
+                  : Duration(0);
+        auto const cost = unitDurationCost() * static_cast<Cost>(duration)
+                          + unitOvertimeCost() * static_cast<Cost>(overtime)
+                          + vehType.extendedDriveCost(ds.drive());
+        return std::make_pair(cost,
+                              ds.timeWarp(maxDuration())
+                                  + ds.driveExcess(maxDrive()) + excess);
     }
 
     [[nodiscard]] static DurationSummary
@@ -2922,25 +2970,15 @@ std::pair<Cost, Duration> Route::Proposal<Segments...>::foldDuration(
         Duration latestEnd = 0;
         if constexpr (WithBreaks)
         {
-            auto const baseDuration = ds.duration();
-            auto const overtime
-                = vehType.overtimeStart == std::numeric_limits<Duration>::max()
-                      ? vehType.overtime(0, baseDuration)
-                      : Duration(0);
-            auto const bound
-                = unitDurationCost * static_cast<Cost>(baseDuration)
-                  + unitOvertimeCost * static_cast<Cost>(overtime)
-                  + vehType.extendedDriveCost(ds.drive());
-            auto const boundWarp
-                = ds.timeWarp(maxDuration) + ds.driveExcess(maxDrive);
-            if (prune(bound, boundWarp))
-                return std::make_pair(bound, boundWarp);
+            auto const bound = route()->durationBound(ds, 0);
+            if (prune(bound.first, bound.second))
+                return bound;
 
             // Under a rest rule the walk places every break and rest, so
             // none is missing: the bound above holds, as pauses only lengthen
             // the route and its time warp.
             if (route()->hasRestRule_)
-                return walkPauses();
+                return walkPauses(prune);
 
             extra = static_cast<Duration>(missingBreaks())
                     * vehType.breakDuration;
@@ -3056,9 +3094,15 @@ Duration Route::Proposal<Segments...>::foldFloor() const
 }
 
 template <Segment... Segments>
-std::pair<Cost, Duration> Route::Proposal<Segments...>::walkPauses() const
+template <typename Prune>
+std::pair<Cost, Duration>
+Route::Proposal<Segments...>::walkPauses(Prune const &prune) const
 {
-    ProposalWalk walk(*route());
+    ProposalWalk::Prune const erased{
+        &prune,
+        [](void const *erasedPrune, Cost cost, Duration timeWarp)
+        { return (*static_cast<Prune const *>(erasedPrune))(cost, timeWarp); }};
+    ProposalWalk walk(*route(), erased);
 
     std::apply(
         [&](auto const &...segments)
@@ -3067,7 +3111,7 @@ std::pair<Cost, Duration> Route::Proposal<Segments...>::walkPauses() const
             auto const step = [&](auto const &segment)
             {
                 walk.setLastSegment(--remaining == 0);
-                if (!walk.joined())
+                if (!walk.stopped())
                     segment.walk(walk);
             };
 
