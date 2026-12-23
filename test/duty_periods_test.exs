@@ -208,20 +208,24 @@ defmodule ExVrp.DutyPeriodsTest do
     @second_rest 6
     @sweep_points @points ++ [{7000, 0}]
 
-    # Reduced rests on both types, with different limits and counts, or none.
-    defp reduced_rests(true = _reduced, :first), do: [reduced_max_duty: 900, max_reduced_rests: 1]
-    defp reduced_rests(true = _reduced, :second), do: [reduced_max_duty: 820, max_reduced_rests: 2]
-    defp reduced_rests(false = _reduced, _type), do: []
+    # Reduced rests, extended drives or both on both types, with different limits and counts,
+    # or neither.
+    defp allowances(:plain, _type), do: []
+    defp allowances(:reduced, :first), do: [reduced_max_duty: 900, max_reduced_rests: 1]
+    defp allowances(:reduced, :second), do: [reduced_max_duty: 820, max_reduced_rests: 2]
+    defp allowances(:extended, :first), do: [extended_max_drive: 600, max_extended_drives: 1]
+    defp allowances(:extended, :second), do: [extended_max_drive: 540, max_extended_drives: 2]
+    defp allowances(:both, type), do: allowances(:reduced, type) ++ allowances(:extended, type)
 
-    defp sweep_data(reduced) do
+    defp sweep_data(allowances) do
       first =
-        vehicle(rule: [duty_carry_in: 120, drive_carry_in: 60, duty_after_end: 40] ++ reduced_rests(reduced, :first))
+        vehicle(rule: [duty_carry_in: 120, drive_carry_in: 60, duty_after_end: 40] ++ allowances(allowances, :first))
 
       second =
         vehicle(
           rule:
             [rest_duration: 600, max_duty: 700, max_drive: 480, drive_carry_in: 60, duty_after_end: 90] ++
-              reduced_rests(reduced, :second)
+              allowances(allowances, :second)
         )
 
       {:ok, data} =
@@ -253,9 +257,9 @@ defmodule ExVrp.DutyPeriodsTest do
     defp operator(:swap_tails),
       do: {&Native.create_swap_tails_nif/1, &Native.swap_tails_evaluate_nif/4, &Native.swap_tails_apply_nif/3}
 
-    defp improving_move_mismatches(reduced, name, {visits1, visits2}, u_idx, v_idx) do
+    defp improving_move_mismatches(allowances, name, {visits1, visits2}, u_idx, v_idx) do
       {create, evaluate, apply} = operator(name)
-      data = sweep_data(reduced)
+      data = sweep_data(allowances)
       {:ok, evaluator} = Native.create_cost_evaluator(load_penalties: [0.0], tw_penalty: 1.0, dist_penalty: 1.0)
 
       route1 = Native.make_search_route_nif(data, visits1, 0, 0)
@@ -282,13 +286,18 @@ defmodule ExVrp.DutyPeriodsTest do
       end
     end
 
-    for {reduced, suffix} <- [{false, ""}, {true, ", with reduced rests"}] do
+    for {allowances, suffix} <- [
+          {:plain, ""},
+          {:reduced, ", with reduced rests"},
+          {:extended, ", with extended drives"},
+          {:both, ", with reduced rests and extended drives"}
+        ] do
       test "is priced exactly, across rests, breaks, carries and vehicle types#{suffix}" do
-        assert improving_move_mismatches(unquote(reduced)) == []
+        assert improving_move_mismatches(unquote(allowances)) == []
       end
     end
 
-    defp improving_move_mismatches(reduced) do
+    defp improving_move_mismatches(allowances) do
       route_pairs = [
         {[@a, @b, @rest, @c], []},
         {[@a, @rest, @b], [@c]},
@@ -309,7 +318,7 @@ defmodule ExVrp.DutyPeriodsTest do
           {visits1, visits2} = routes <- route_pairs,
           u_idx <- 1..length(visits1),
           v_idx <- 0..length(visits2),
-          mismatch <- improving_move_mismatches(reduced, name, routes, u_idx, v_idx),
+          mismatch <- improving_move_mismatches(allowances, name, routes, u_idx, v_idx),
           do: {name, routes, u_idx, v_idx, mismatch}
     end
   end
@@ -323,12 +332,12 @@ defmodule ExVrp.DutyPeriodsTest do
     @long_second_rest 12
     @long_break 13
 
-    defp long_data(reduced) do
+    defp long_data(allowances) do
       points = [{0, 0} | Enum.map(@long_clients, &{100 * &1, rem(&1, 3) * 80})] ++ [{0, 0}, {0, 0}, {0, 0}]
 
       rule =
         [rest_duration: 600, max_duty: 700, max_drive: 480, duty_carry_in: 90, drive_carry_in: 60] ++
-          reduced_rests(reduced, :second)
+          allowances(allowances, :second)
 
       model =
         Enum.reduce(@long_clients, Model.add_depot(Model.new(), []), fn client, model ->
@@ -371,14 +380,19 @@ defmodule ExVrp.DutyPeriodsTest do
       [{delta, route_cost(route) - before}]
     end
 
-    for {reduced, suffix} <- [{false, ""}, {true, ", with reduced rests"}] do
+    for {allowances, suffix} <- [
+          {:plain, ""},
+          {:reduced, ", with reduced rests"},
+          {:extended, ", with extended drives"},
+          {:both, ", with reduced rests and extended drives"}
+        ] do
       test "is priced exactly when improving, and never above what it costs#{suffix}" do
-        assert_long_route_moves_priced(unquote(reduced))
+        assert_long_route_moves_priced(unquote(allowances))
       end
     end
 
-    defp assert_long_route_moves_priced(reduced) do
-      data = long_data(reduced)
+    defp assert_long_route_moves_priced(allowances) do
+      data = long_data(allowances)
       clients = Enum.to_list(@long_clients)
 
       routes = [
@@ -398,11 +412,11 @@ defmodule ExVrp.DutyPeriodsTest do
             {delta, applied} <- intra_route_move(data, name, visits, u_idx, v_idx),
             do: {name, visits, u_idx, v_idx, delta, applied}
 
-      improving = Enum.filter(evaluated, fn {_, _, _, _, delta, _} -> delta < 0 end)
+      improving = Enum.filter(evaluated, fn {_name, _visits, _u, _v, delta, _applied} -> delta < 0 end)
 
-      assert Enum.count(improving, fn {_, _, u_idx, v_idx, _, _} -> abs(u_idx - v_idx) >= 5 end) > 0
-      assert Enum.reject(improving, fn {_, _, _, _, delta, applied} -> delta == applied end) == []
-      assert Enum.reject(evaluated, fn {_, _, _, _, delta, applied} -> delta <= applied end) == []
+      assert Enum.any?(improving, fn {_name, _visits, u_idx, v_idx, _delta, _applied} -> abs(u_idx - v_idx) >= 5 end)
+      assert Enum.reject(improving, fn {_name, _visits, _u, _v, delta, applied} -> delta == applied end) == []
+      assert Enum.reject(evaluated, fn {_name, _visits, _u, _v, delta, applied} -> delta <= applied end) == []
     end
   end
 
