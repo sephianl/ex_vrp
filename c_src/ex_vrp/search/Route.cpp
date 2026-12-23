@@ -638,10 +638,9 @@ Route::SegmentBetween::durationWithBreaks(size_t profile,
         Duration edge = 0;
         if (step >= firstReal)
         {
-            auto const from = route_.locs_[step];
-            auto const to = route_.locs_[step + 1];
-            assert(!route_.data.isBreak(from) && !route_.data.isBreak(to));
-            edge = mat(from, to);
+            assert(!route_.data.isBreak(route_.locs_[step])
+                   && !route_.data.isBreak(route_.locs_[step + 1]));
+            edge = route_.legInto(step + 1, profile);
         }
 
         durSegment = DurationSegment::merge(edge, durSegment, at(step + 1));
@@ -695,24 +694,22 @@ DutySegment Route::foldDuty(size_t start,
                             size_t vehicleType) const
 {
     auto const &type = data.vehicleType(vehicleType);
-    auto const &durations = data.durationMatrix(profile);
 
     // Leading breaks take no travel: the Proposal fold travels into this
-    // segment's first located node.
+    // segment's first located node. After one, the travel into each located
+    // node is the leg from the one before it, as legInto() reads it.
     auto duty = nodeDuty(start, type);
-    auto last = data.isBreak(visits[start]) ? std::optional<size_t>{}
-                                            : std::optional{visits[start]};
+    auto located = !data.isBreak(visits[start]);
 
     for (size_t idx = start + 1; idx <= end; ++idx)
     {
-        auto const client = visits[idx];
         Duration edge = 0;
-        if (!data.isBreak(client))
+        if (!data.isBreak(visits[idx]))
         {
-            if (last)
-                edge = durations(*last, client);
+            if (located)
+                edge = legInto(idx, profile);
 
-            last = client;
+            located = true;
         }
 
         appendNodeDuty(duty, edge, idx, type);

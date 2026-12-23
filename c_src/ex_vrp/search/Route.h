@@ -685,6 +685,19 @@ private:
         return WithBreaks && hasBreaks_ ? locs_[idx] : visits[idx];
     }
 
+    // The travel into node idx, from the located node at or before idx - 1,
+    // in the given profile. In the route's own profile that is a difference
+    // of travelTo_, which the route's folds read in order, rather than a
+    // matrix entry on a row of its own.
+    [[nodiscard]] Duration legInto(size_t idx, size_t profile) const
+    {
+        if (profile == this->profile())
+            return travelTo_[idx] - travelTo_[idx - 1];
+
+        return data.durationMatrix(profile)(locAt<true>(idx - 1),
+                                            locAt<true>(idx));
+    }
+
     std::vector<Distance> cumDist;  // Dist of start -> node (incl.)
 
     // Node index at which each trip begins, plus a final entry for the end
@@ -1968,10 +1981,13 @@ DurationSegment Route::SegmentBetween::duration(size_t profile,
         && end - start + 1 >= MIN_SPANNED_NODES)
         return route_.durationOver(start, end);
 
+    // Without breaks the visits are the route's own legs.
     auto durSegment = route_.durAt[start];
     for (size_t step = start; step != end; ++step)
         durSegment = DurationSegment::merge(
-            mat(route_.visits[step], route_.visits[step + 1]),
+            route_.hasBreaks_
+                ? mat(route_.visits[step], route_.visits[step + 1])
+                : route_.legInto(step + 1, profile),
             durSegment,
             route_.durAt[step + 1]);
 
@@ -2295,16 +2311,13 @@ BreakClocks Route::foldOn(BreakClocks clocks,
                           size_t profile,
                           BreakLimits limits) const
 {
-    auto const &mat = data.durationMatrix(profile);
     for (size_t idx = pos + 1; idx <= end; ++idx)
     {
         if (data.isBreak(visits[idx]))
             clocks.addTrailRun(1, data.isRest(visits[idx]));
         else
-            clocks = BreakClocks::merge(clocks,
-                                        mat(locs_[idx - 1], visits[idx]),
-                                        nodeClocks(idx),
-                                        limits);
+            clocks = BreakClocks::merge(
+                clocks, legInto(idx, profile), nodeClocks(idx), limits);
     }
 
     return clocks;
