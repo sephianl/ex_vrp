@@ -1954,6 +1954,11 @@ DurationSegment Route::SegmentBetween::duration(size_t profile,
 {
     auto const &mat = route_.data.durationMatrix(profile);
 
+    // A lone client is its own segment on any route, breaks or not: the
+    // single node most operators move.
+    if (start == end && !route_.data.isBreak(route_.visits[start]))
+        return route_.durAt[start];
+
     if (WithBreaks && route_.hasBreaks_)
         return durationWithBreaks(profile, vehicleType);
 
