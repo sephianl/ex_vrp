@@ -266,13 +266,11 @@ private:
     // improve. Never prunes an exact evaluation.
     template <bool exact> [[nodiscard]] auto pruneFrom(Cost const &out) const
     {
-        return [&out, this](Cost cost, Duration timeWarp)
-        {
-            if constexpr (exact)
-                return false;
-            else
-                return out + cost + twPenalty(timeWarp) >= 0;
-        };
+        if constexpr (exact)
+            return [](Cost, Duration) { return false; };
+        else
+            return [&out, this](Cost cost, Duration timeWarp)
+            { return out + cost + twPenalty(timeWarp) >= 0; };
     }
 
     // Takes a non-empty route's current cost off `out`, as delta evaluation
