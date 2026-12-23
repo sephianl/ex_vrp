@@ -158,8 +158,19 @@ defmodule ExVrp.BreakNodesTest do
       Native.search_route_update_nif(route1)
       Native.search_route_update_nif(route2)
 
-      assert delta == route_cost(route1) + route_cost(route2) - before
-      delta
+      applied = route_cost(route1) + route_cost(route2) - before
+      assert_evaluated(delta, applied)
+      applied
+    end
+
+    # An improving move is priced exactly. Evaluation may stop early on one
+    # that is not, once a lower bound on its delta rules it out, so the delta
+    # it reports there bounds the applied one from below and is not negative.
+    defp assert_evaluated(delta, applied) when delta < 0, do: assert(delta == applied)
+
+    defp assert_evaluated(delta, applied) do
+      assert applied >= 0
+      assert delta <= applied
     end
 
     test "Exchange10 leaving a break at the head of the rest of the route" do

@@ -1540,12 +1540,15 @@ defmodule ExVrp.Native do
   @doc """
   Merges `DutySegment`s of a token route as the binary tree `splits` describes, travelling
   `travel` between consecutive visits, and returns their `{excess, missing}` (test-only).
+  The limits are `DutyLimits`' fields: `{duty, drive, duty_carry_in, drive_carry_in,
+  duty_after_end, reduced_duty, max_reduced_rests, extended_drive, max_extended_drives}`.
   """
   @spec duty_segment_cost_nif(
           [duty_token()],
           [non_neg_integer()],
           [non_neg_integer()],
-          {integer(), integer(), integer(), integer(), integer()}
+          {integer(), integer(), integer(), integer(), integer(), integer(), non_neg_integer(), integer(),
+           non_neg_integer()}
         ) :: {integer(), integer()}
   def duty_segment_cost_nif(_tokens, _travel, _splits, _limits), do: :erlang.nif_error(:nif_not_loaded)
 
