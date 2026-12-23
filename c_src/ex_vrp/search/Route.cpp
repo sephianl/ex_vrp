@@ -997,13 +997,8 @@ void Route::update()
         }
         else
         {
-            // Reload depot - apply service time
             ProblemData::Depot const &depot = data.location(node->client());
-            durAt[idx] = DurationSegment(depot.serviceDuration,
-                                         0,
-                                         0,
-                                         std::numeric_limits<Duration>::max(),
-                                         0);
+            durAt[idx] = DurationSegment::reload(depot);
         }
     }
 
@@ -1011,20 +1006,27 @@ void Route::update()
 
     auto const &durations = data.durationMatrix(profile());
 
+    // A reload depot opens the trip after it, as it does in durAfter: the
+    // prefix up to it ends on arrival there, and its service and window join
+    // the next trip once this one is finalised.
     durBefore.resize(nodes.size());
     durBefore[0] = durAt[0];
     for (size_t idx = 1; idx != nodes.size(); ++idx)
     {
         auto const prev = idx - 1;
-        auto const before = nodes[prev]->isReloadDepot()
-                                ? durBefore[prev].finaliseBack()
-                                : durBefore[prev];
+        auto const before
+            = nodes[prev]->isReloadDepot()
+                  ? DurationSegment::merge(
+                        0, durBefore[prev].finaliseBack(), durAt[prev])
+                  : durBefore[prev];
 
         auto const from = locAt<true>(prev);
         auto const to = locAt<true>(idx);
         assert(!data.isBreak(from) && !data.isBreak(to));
         auto const edgeDur = durations(from, to);
-        durBefore[idx] = DurationSegment::merge(edgeDur, before, durAt[idx]);
+        DurationSegment const at
+            = nodes[idx]->isReloadDepot() ? DurationSegment{} : durAt[idx];
+        durBefore[idx] = DurationSegment::merge(edgeDur, before, at);
     }
 
     // A suffix must not look back past its own start for a location, so here
@@ -1253,7 +1255,7 @@ void Route::update()
             {
                 ProblemData::Depot const &depot
                     = data.location(nodes[idx]->client());
-                now += depot.serviceDuration;
+                now = std::max(now, depot.twEarly) + depot.serviceDuration;
 
                 // After reload service, the vehicle may now be in a
                 // forbidden window.  Wait at the depot until it ends.
