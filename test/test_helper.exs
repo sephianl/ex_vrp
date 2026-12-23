@@ -4,6 +4,7 @@
 ExUnit.configure(
   exclude: [:production_benchmark, :production_benchmark_quick, :benchmark, :eu561_full, :pending_vrp22, :pending_vrp23]
 )
+
 ExUnit.start()
 
 # Suppress info-level solver logs during tests to keep CI output clean.

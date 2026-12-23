@@ -58,12 +58,17 @@ defmodule ExVrp.EU561Corpus.RepairGap do
       |> Enum.with_index()
       |> Enum.map(fn {client, position} ->
         {cost_without, seconds_without} =
-          price(problem_data, penalty_manager, List.delete_at(visits, position), vehicle_type)
+          price(problem_data, penalty_manager, without_position(visits, position), vehicle_type)
 
         {client, cost_without - cost, seconds_without - seconds}
       end)
 
     {with_all, without_each}
+  end
+
+  defp without_position(visits, position) do
+    {before, [_visit | rest]} = Enum.split(visits, position)
+    before ++ rest
   end
 
   defp price(

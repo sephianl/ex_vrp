@@ -118,11 +118,13 @@ defmodule ExVrp.EU561Corpus do
   defp depot, do: Model.add_depot(Model.new(), tw_early: 0, tw_late: Fleet.horizon(), service_duration: @depot_service)
 
   defp add_delivery(%{day: day, demand: demand, service: service}, model) do
+    opens = day_start(day)
+
     Model.add_client(model,
       delivery: [demand],
       service_duration: service,
-      tw_early: day_start(day),
-      tw_late: day_start(day) + 16 * @hour,
+      tw_early: opens,
+      tw_late: opens + 16 * @hour,
       prize: @prize,
       required: false
     )
