@@ -33,7 +33,11 @@ defmodule ExVrp.EU561Corpus.Benchmark do
     :relocate_with_depot
   ]
 
+  @typedoc "One run's counts; `mix bench.eu561` adds the size, rule mode and seed it ran."
   @type measurement :: %{
+          optional(:size) => atom(),
+          optional(:mode) => atom(),
+          optional(:seed) => non_neg_integer(),
           label: String.t(),
           clients: non_neg_integer(),
           iterations: non_neg_integer(),
@@ -122,7 +126,13 @@ defmodule ExVrp.EU561Corpus.Benchmark do
     result
   end
 
-  defp uncapped, do: %IteratedLocalSearch.Params{max_local_search_ms: @uncapped_local_search_ms}
+  @doc """
+  The ILS defaults with the cap on one local search lifted. Built with `struct/2`, not a literal,
+  so the harness still compiles against a solver from before the cap, which the CI A/B builds
+  as its base: that solver had no cap to lift, and drops the field.
+  """
+  @spec uncapped() :: IteratedLocalSearch.Params.t()
+  def uncapped, do: struct(IteratedLocalSearch.Params, max_local_search_ms: @uncapped_local_search_ms)
 
   defp stamping_stop(stamps, iterations) do
     fn _best_cost ->

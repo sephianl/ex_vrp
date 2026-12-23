@@ -37,6 +37,15 @@ defmodule ExVrp.EU561Corpus.Fleet do
   @spec rule_modes() :: [rule_mode()]
   def rule_modes, do: [:none, :breaks, :reduced_rests, :defaults]
 
+  @doc """
+  Whether the solver this harness runs against has what `mode` needs. The CI A/B builds the
+  base solver under this harness, and a solver from before reduced rests (0.28.0) has no
+  `:reduced_max_duty` to set, so a run skips that mode on it instead of crashing.
+  """
+  @spec supported?(rule_mode()) :: boolean()
+  def supported?(:reduced_rests), do: DutyRule |> struct() |> Map.has_key?(:reduced_max_duty)
+  def supported?(_mode), do: true
+
   @doc "How long the week runs, from Sunday evening's departure."
   @spec horizon() :: pos_integer()
   def horizon, do: @horizon
