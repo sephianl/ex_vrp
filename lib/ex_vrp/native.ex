@@ -57,6 +57,7 @@ defmodule ExVrp.Native do
     problem_data_num_vehicles: 1,
     problem_data_has_time_windows_nif: 1,
     problem_data_num_profiles_nif: 1,
+    problem_data_hard_to_place_nif: 1,
     matrix_binary_max_nif: 1,
     # ProblemData extraction
     problem_data_clients_nif: 1,
@@ -526,6 +527,14 @@ defmodule ExVrp.Native do
   """
   @spec problem_data_num_profiles_nif(reference()) :: non_neg_integer()
   def problem_data_num_profiles_nif(_problem_data), do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc """
+  The location indices of the clients the search counts as hard to place, which it keeps from
+  improving removals: those at most two reachability classes may visit, when there are more
+  than two (test-only).
+  """
+  @spec problem_data_hard_to_place_nif(reference()) :: [non_neg_integer()]
+  def problem_data_hard_to_place_nif(_problem_data), do: :erlang.nif_error(:nif_not_loaded)
 
   # ---------------------------------------------------------------------------
   # ProblemData - Data Extraction for Neighbourhood Computation
