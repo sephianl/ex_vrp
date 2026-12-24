@@ -133,9 +133,32 @@ jobs:
         run: |
           mix test --exclude laws
 
+      # Lynx keeps the laws it verified in _build/test/lynx and skips them while they and what
+      # they reach stay the same. Only lint saves the Mix cache and it runs no laws, so they
+      # have a cache of their own: each green run saves under its run id and the next starts
+      # from the latest; a new lockfile (a new Lynx) starts afresh.
+      - name: Cache verified laws
+        uses: actions/cache@v6
+        with:
+          path: _build/test/lynx
+          key: ${{ runner.os }}-lynx-${{ hashFiles('mix.lock', 'lean-toolchain', 'devenv.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-lynx-${{ hashFiles('mix.lock', 'lean-toolchain', 'devenv.lock') }}-
+
+      # Each Lean worker reserves ~100 GB of address space while using ~1 GB, and the laws
+      # fail with "resource exhausted (error code: 12)" when the runner refuses those
+      # reservations. This shows the runner's overcommit mode, CommitLimit and ulimit -v.
+      - name: Report memory limits
+        run: |
+          echo "runner: ${RUNNER_NAME:-unknown}, $(nproc) threads"
+          echo "vm.overcommit_memory=$(cat /proc/sys/vm/overcommit_memory) vm.overcommit_ratio=$(cat /proc/sys/vm/overcommit_ratio)"
+          echo "ulimit -v: $(ulimit -v)"
+          grep -E '^(MemTotal|MemAvailable|SwapTotal|CommitLimit|Committed_AS):' /proc/meminfo
+
+      # Two jobs, not four: four Lean workers' reservations are what the runner refuses.
       - name: Run laws
         env:
-          LYNX_JOBS: 4
+          LYNX_JOBS: 2
         run: |
           mix test --only laws --max-cases 1
 
