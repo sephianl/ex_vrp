@@ -585,15 +585,20 @@ defmodule ExVrp.Solver do
     ])
   end
 
+  # Penalised cost does not see a required client left out, so a seed missing one looks cheaper
+  # than the descent that placed it: a complete solution comes first, then the cheaper one.
   defp keep_cheaper_of(repaired, seed, penalty_manager) do
     {:ok, max_cost_eval} = PenaltyManager.max_cost_evaluator(penalty_manager)
 
     cheaper_solution(
-      Native.solution_penalised_cost(repaired, max_cost_eval) <= Native.solution_penalised_cost(seed, max_cost_eval),
+      repair_rank(repaired, max_cost_eval) <= repair_rank(seed, max_cost_eval),
       repaired,
       seed
     )
   end
+
+  defp repair_rank(solution, cost_eval),
+    do: {not Native.solution_is_complete(solution), Native.solution_penalised_cost(solution, cost_eval)}
 
   defp cheaper_solution(true, repaired, _seed), do: repaired
   defp cheaper_solution(false, _repaired, seed), do: seed

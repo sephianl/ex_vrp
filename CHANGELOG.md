@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **The warm-start repair keeps a descent that places a required client the seed left out.**
+  Penalised cost does not see a missing required client, so the seed looked cheaper than the
+  descent that completed it and was kept, incomplete and infeasible.
+
 ## 0.29.0
 
 ### Changed
