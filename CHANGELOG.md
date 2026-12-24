@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- **A warm start that shares an exclusive vehicle group drops its surplus routes (VRP-8).** The
+  search could not undo such a share: it takes emptying a whole route, which no single move
+  does, and the gates keep the group held, so the solve never became feasible and came back
+  empty. `Solver.solve/2` now keeps one route per group, the one with the most clients first,
+  leaves the others' clients unassigned for the search to place, and logs how many it dropped.
 - **The warm-start repair keeps a descent that places a required client the seed left out.**
   Penalised cost does not see a missing required client, so the seed looked cheaper than the
   descent that completed it and was kept, incomplete and infeasible.

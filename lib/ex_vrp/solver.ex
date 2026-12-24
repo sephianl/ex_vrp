@@ -108,6 +108,11 @@ defmodule ExVrp.Solver do
     `:rest` is a rest taken there, given one of the model's rest clients the
     same way.
 
+    Routes on more than one vehicle type of an exclusive vehicle group (see
+    `ExVrp.Model.set_exclusive_vehicle_groups/2`) are cut to one per group, the
+    one with the most clients first; the dropped routes' clients start
+    unassigned and a warning says how many routes were dropped.
+
     Capacity-overloaded and time-window-violating starts are passed through to
     the solver — these are valid infeasible starting points that the solver can
     repair via penalties. Structurally invalid inputs (duplicate clients,
@@ -147,7 +152,11 @@ defmodule ExVrp.Solver do
   @spec solve(Model.t(), solve_opts()) :: {:ok, IteratedLocalSearch.Result.t()} | {:error, term()}
   def solve(%Model{} = model, opts \\ []) do
     solve_start = System.monotonic_time(:millisecond)
-    opts = Keyword.merge(@default_opts, opts)
+
+    opts =
+      @default_opts
+      |> Keyword.merge(opts)
+      |> shed_shared_exclusive_routes(model.exclusive_vehicle_groups)
 
     base_seed = opts[:seed] || :rand.uniform(1_000_000)
     num_starts = resolve_num_starts(opts[:num_starts])
@@ -840,6 +849,63 @@ defmodule ExVrp.Solver do
 
   defp budget_left(max_runtime_ms, solve_start) do
     max(round(max_runtime_ms) - (System.monotonic_time(:millisecond) - solve_start), 1)
+  end
+
+  # A warm start that uses more than one vehicle type of an exclusive vehicle group can never be
+  # repaired by the search: undoing it means emptying a whole route, which no single move does, and
+  # the gates keep the group held. So keep one route per group, the largest first (ties to the lower
+  # vehicle type), and leave the others' clients unassigned for the search to place through the
+  # gated paths.
+  defp shed_shared_exclusive_routes(opts, []), do: opts
+
+  defp shed_shared_exclusive_routes(opts, groups) do
+    routes = opts[:initial_routes]
+
+    routes
+    |> typed_initial_routes()
+    |> surplus_exclusive_types(groups_by_type(groups))
+    |> drop_warm_start_routes(routes, opts)
+  end
+
+  defp groups_by_type(groups) do
+    for {types, group} <- Enum.with_index(groups), type <- types, reduce: %{} do
+      acc -> Map.update(acc, type, [group], &[group | &1])
+    end
+  end
+
+  defp surplus_exclusive_types(typed_routes, groups_by_type) do
+    {_held, surplus} =
+      typed_routes
+      |> Enum.sort_by(fn {type, route} -> {-warm_start_client_count(route), type} end)
+      |> Enum.reduce({MapSet.new(), []}, fn {type, _route}, {held, surplus} ->
+        groups = Map.get(groups_by_type, type, [])
+        keep_or_shed(Enum.any?(groups, &MapSet.member?(held, &1)), type, groups, held, surplus)
+      end)
+
+    Enum.sort(surplus)
+  end
+
+  defp keep_or_shed(true, type, _groups, held, surplus), do: {held, [type | surplus]}
+  defp keep_or_shed(false, _type, groups, held, surplus), do: {MapSet.union(held, MapSet.new(groups)), surplus}
+
+  defp warm_start_client_count({:trips, trips}) when is_list(trips),
+    do: Enum.sum_by(trips, &warm_start_client_count(trip_clients(&1)))
+
+  defp warm_start_client_count(clients) when is_list(clients), do: Enum.count(clients, &is_integer/1)
+  defp warm_start_client_count(_malformed), do: 0
+
+  defp trip_clients(%{clients: clients}), do: clients
+  defp trip_clients(_malformed), do: []
+
+  defp drop_warm_start_routes([], _routes, opts), do: opts
+
+  defp drop_warm_start_routes(types, routes, opts) do
+    Logger.warning(
+      "#{start_label(opts)}Warm start shares exclusive vehicle groups: dropped #{length(types)} route(s) " <>
+        "(vehicle types #{Enum.join(types, ", ")}); the search places their clients"
+    )
+
+    Keyword.put(opts, :initial_routes, Enum.reduce(types, routes, &List.replace_at(&2, &1, [])))
   end
 
   defp typed_initial_routes(nil), do: []
