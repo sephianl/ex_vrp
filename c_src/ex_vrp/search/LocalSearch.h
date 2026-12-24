@@ -271,7 +271,8 @@ class LocalSearch
     // other's profile.
     bool mayExchangeClients(Route const *U, Route const *V) const;
 
-    // Checks if U is hard to place (reachable from very few profiles).
+    // Checks if U is hard to place (reachable from very few reachability
+    // classes); see ProblemData::isHardToPlace.
     bool isHardToPlace(Route::Node const *U) const;
 
     // Tries to unite same-vehicle group members that are on different routes.

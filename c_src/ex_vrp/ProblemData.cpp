@@ -121,6 +121,44 @@ transposeAllowed(std::vector<ex_vrp::DynamicBitset> const &allowed,
     return masks;
 }
 
+// See ProblemData::isHardToPlace. Profiles are grouped into reachability
+// classes by their allowed set first, so that profiles which differ only in
+// matrices or penalties, such as one per departure hour, count once.
+std::vector<bool>
+hardToPlaceLocations(std::vector<ex_vrp::DynamicBitset> const &allowed,
+                     bool hasForbidden,
+                     size_t numDepots,
+                     size_t numLocations)
+{
+    std::vector<bool> hard(numLocations, false);
+    if (!hasForbidden)  // then every profile is in one class
+        return hard;
+
+    // One representative profile per reachability class.
+    std::vector<size_t> classes;
+    for (size_t profile = 0; profile != allowed.size(); ++profile)
+        if (std::none_of(classes.begin(),
+                         classes.end(),
+                         [&](size_t other)
+                         { return allowed[other] == allowed[profile]; }))
+            classes.push_back(profile);
+
+    if (classes.size() <= 2)
+        return hard;
+
+    for (size_t loc = numDepots; loc != numLocations; ++loc)
+    {
+        size_t reaching = 0;
+        for (auto const profile : classes)
+            if (allowed[profile][loc])
+                reaching++;
+
+        hard[loc] = reaching <= 2;
+    }
+
+    return hard;
+}
+
 // An empty profiles argument means one profile per matrix pair, replacing no
 // row: what every model meant before profiles could share matrices.
 std::vector<ProblemData::Profile>
@@ -1395,6 +1433,10 @@ ProblemData::ProblemData(std::vector<Client> clients,
                                 { return !set.all(); })),
       allowedProfiles_(transposeAllowed(
           allowed_, hasForbidden_, clients_.size() + depots_.size())),
+      hardToPlace_(hardToPlaceLocations(allowed_,
+                                        hasForbidden_,
+                                        depots_.size(),
+                                        clients_.size() + depots_.size())),
       numVehicles_(std::accumulate(vehicleTypes_.begin(),
                                    vehicleTypes_.end(),
                                    0,

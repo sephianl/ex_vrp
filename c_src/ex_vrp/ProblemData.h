@@ -988,6 +988,11 @@ private:
     // clients with one AND per client; empty otherwise.
     std::vector<uint64_t> const allowedProfiles_;
 
+    // Per location, whether few reachability classes may visit it; see
+    // isHardToPlace(). A class is a set of profiles with the same allowed_
+    // row, so profiles split only by matrices or penalties count once.
+    std::vector<bool> const hardToPlace_;
+
     size_t const numVehicles_;
     size_t const numLoadDimensions_;
     bool const hasTimeWindows_;
@@ -1296,6 +1301,18 @@ public:
     allowedProfileMasks() const;
 
     /**
+     * Whether the given location is hard to place: at most two reachability
+     * classes may visit it, while the instance has more than two. A
+     * reachability class is a set of profiles that forbid exactly the same
+     * locations, so splitting a profile by matrices or penalties alone
+     * changes no answer. Search keeps such optional clients from improving
+     * removals, since few routes could take them back. Always false for a
+     * depot, and false everywhere with two classes or fewer, where a client
+     * barred from one still has a whole class left.
+     */
+    [[nodiscard]] inline bool isHardToPlace(size_t location) const;
+
+    /**
      * Determines whether any of the :meth:`~clients` or :meth:`~depots` in this
      * instance have nonstandard time windows, or if any :meth:`~vehicle_types`
      * have nonstandard shift time windows or latest start constraints.
@@ -1531,6 +1548,12 @@ bool ProblemData::hasForbiddenLocations() const { return hasForbidden_; }
 std::vector<uint64_t> const &ProblemData::allowedProfileMasks() const
 {
     return allowedProfiles_;
+}
+
+bool ProblemData::isHardToPlace(size_t location) const
+{
+    assert(location < hardToPlace_.size());
+    return hardToPlace_[location];
 }
 
 bool ProblemData::hasTimeWindows() const { return hasTimeWindows_; }

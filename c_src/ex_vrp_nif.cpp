@@ -3923,6 +3923,25 @@ int64_t problem_data_num_profiles_nif(
 
 FINE_NIF(problem_data_num_profiles_nif, 0);
 
+/**
+ * The location indices ProblemData::isHardToPlace holds true for, in order
+ * (test-only).
+ */
+std::vector<int64_t> problem_data_hard_to_place_nif(
+    [[maybe_unused]] ErlNifEnv *env,
+    fine::ResourcePtr<ProblemDataResource> problem_resource)
+{
+    auto const &data = *problem_resource->data;
+    std::vector<int64_t> locations;
+    for (size_t loc = 0; loc != data.numLocations(); ++loc)
+        if (data.isHardToPlace(loc))
+            locations.push_back(static_cast<int64_t>(loc));
+
+    return locations;
+}
+
+FINE_NIF(problem_data_hard_to_place_nif, 0);
+
 // -----------------------------------------------------------------------------
 // ProblemData - Data Extraction for Neighbourhood Computation
 // -----------------------------------------------------------------------------

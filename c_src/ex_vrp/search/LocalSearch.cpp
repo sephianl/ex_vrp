@@ -804,28 +804,12 @@ void LocalSearch::shuffle(RandomNumberGenerator &rng)
 
 bool LocalSearch::isHardToPlace(Route::Node const *U) const
 {
-    if (!U->route() || U->isDepot())
-        return false;
-
-    // "Hard to place" is a relative judgement: it protects the clients that
-    // few profiles can reach from removal. That needs a spread to measure
-    // against, which two profiles do not give — a client barred from one of
-    // two still has a whole half of the fleet, and calling that hard to place
-    // would pin down most of the instance.
-    if (data.numProfiles() <= 2)
-        return false;
-
-    auto const client = U->client();
-
-    // Count how many distinct profiles can reach this client
-    size_t reachableProfiles = 0;
-    for (size_t p = 0; p < data.numProfiles(); ++p)
-        if (data.isAllowed(p, client))
-            reachableProfiles++;
-
-    // A client reachable from very few profiles (relative to total) is
-    // hard to place — protect it from removal.
-    return reachableProfiles <= 2;
+    // Precomputed per location by ProblemData over reachability classes, not
+    // profiles, so profiles split by departure hour or penalties alone do not
+    // move this guard. "Hard to place" is relative, and with two classes or
+    // fewer a client barred from one still has a whole class left, so then
+    // nothing is: protecting it would pin down most of the instance.
+    return U->route() && !U->isDepot() && data.isHardToPlace(U->client());
 }
 
 bool LocalSearch::wouldViolateForbidden(Route::Node const *U,

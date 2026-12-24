@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Splitting profiles no longer moves the hard-to-place guard (VRP-5).** The search keeps an
+  optional client from an improving removal when few profiles can reach it, and turned that
+  guard on from three profiles. It now counts reachability classes, profiles that forbid the
+  same locations, instead, so profiles split only by matrices or penalties, such as one per
+  departure hour, count once: two zone classes with several start hours no longer pin down
+  every zone client, and a client only a small-van class reaches stays protected however many
+  start hours those vans have. The classes and the guard are computed once per `ProblemData`
+  rather than per move.
+
 ## 0.29.0
 
 ### Changed
