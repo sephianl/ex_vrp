@@ -6,9 +6,11 @@ defmodule ExVrp.DutyPeriodsTest do
   The stored routes run a square of 250 a side: depot (0, 0), A (250, 0),
   B (250, 250), C (0, 250), each client served for 30. Driving all of it is
   1000, on duty 1090: one period too long and too much driving for the limits
-  of 780 and 540, two that fit when a rest splits it at B. Client 4 is a rest
-  placed by hand, client 5 a break. A window on A pins the start, where the
-  tests need waiting the start cannot slide away.
+  of 780 and 540. The solver places the rest that splits it where the 540 of
+  driving run out, 40 into the leg from B to C (`ExVrp.PauseWalkTest` covers
+  where pauses fall in detail). Client 4 is a rest placed by hand, client 5 a
+  break. A window on A pins the start, where the tests need waiting the start
+  cannot slide away.
   """
   use ExUnit.Case, async: true
 
@@ -74,6 +76,8 @@ defmodule ExVrp.DutyPeriodsTest do
     %Solution{solution_ref: ref, routes: [visits]} |> Solution.routes() |> hd()
   end
 
+  defp pauses(route), do: Enum.map(Route.breaks(route), &{&1.visits_before, &1.drive_before, &1.rest?})
+
   defp route_cost(route), do: route_cost(route, Native.search_route_empty_nif(route))
 
   defp route_cost(_route, true = _empty), do: 0
@@ -85,11 +89,13 @@ defmodule ExVrp.DutyPeriodsTest do
   end
 
   describe "stored routes" do
-    test "a route with no rest is one duty period, past both limits" do
+    test "a route too long for one period gets the rest that splits it, where its driving runs out" do
       route = route([@a, @b, @c])
 
-      assert Route.duty_excess(route) == 1090 - @max_duty + (1000 - @max_duty_drive)
-      assert Route.time_warp(route) == Route.duty_excess(route)
+      assert pauses(route) == [{2, 40, true}]
+      assert Route.duty_excess(route) == 0
+      assert Route.time_warp(route) == 0
+      assert Route.duration(route) == 1090 + @rest_duration
     end
 
     test "a rest that splits the route into periods that fit leaves no excess" do
@@ -100,10 +106,11 @@ defmodule ExVrp.DutyPeriodsTest do
       assert Route.duration(route) == 1090 + @rest_duration
     end
 
-    test "travel on a leg that holds a rest is driven after the rest" do
+    test "a rest placed by hand on a leg the period has room for is taken at the leg's end" do
       route = route([@a, @rest, @b, @c])
 
-      assert Route.duty_excess(route) == 280 + 530 - @max_duty + (750 - @max_duty_drive)
+      assert pauses(route) == [{1, 250, true}]
+      assert Route.duty_excess(route) == 0
     end
 
     test "waiting before the first visit after a rest lengthens the rest" do
@@ -113,23 +120,31 @@ defmodule ExVrp.DutyPeriodsTest do
       assert Route.duty_excess(route) == 0
     end
 
-    test "waiting between two visits of a period is duty" do
-      plain = route([@a, @b, @c])
+    test "a wait after the walk's rest lengthens the rest, not the next period" do
       waiting = route([@a, @b, @c], [], tw_early: 3000)
 
       assert Route.wait_duration(waiting) > 0
-      assert Route.duty_excess(waiting) == Route.duty_excess(plain) + Route.wait_duration(waiting)
+      assert pauses(waiting) == [{2, 40, true}]
+      assert Route.duty_excess(waiting) == 0
     end
 
     test "duty and driving before the route join its first period, duty after it its last" do
-      assert Route.duty_excess(route([@a, @b, @rest, @c], rule: [duty_carry_in: 300])) == 560 + 300 - @max_duty
-      assert Route.duty_excess(route([@a, @b, @rest, @c], rule: [drive_carry_in: 100])) == 500 + 100 - @max_duty_drive
-      assert Route.duty_excess(route([@a, @b, @rest, @c], rule: [duty_after_end: 300])) == 530 + 300 - @max_duty
+      # 300 of duty before: 480 left, used up 200 into the leg from A to B; the next period's
+      # driving then runs out 240 into the way back.
+      assert pauses(route([@a, @b, @c], rule: [duty_carry_in: 300])) == [{1, 200, true}, {3, 240, true}]
+      # 100 of driving before: 440 left, used up 190 into the leg from A to B, and the next
+      # period's 540 run out 230 into the way back.
+      assert pauses(route([@a, @b, @c], rule: [drive_carry_in: 100])) == [{1, 190, true}, {3, 230, true}]
+      # 300 of duty after: the last period of 490 cannot take it, so a rest comes on arrival.
+      assert pauses(route([@a, @b, @c], rule: [duty_after_end: 300])) == [{2, 40, true}, {3, 250, true}]
     end
 
-    test "a break is duty, and does not end the period" do
-      assert Route.duty_excess(route([@a, @b, @break, @c], rule: [max_drive: :infinity])) ==
-               1090 + 45 - @max_duty
+    test "a break placed by hand is kept, and counts as duty" do
+      # 220 into the leg from B to C the period's 780 are up, so its rest comes before the break.
+      route = route([@a, @b, @break, @c], rule: [max_drive: :infinity])
+
+      assert pauses(route) == [{2, 220, true}, {2, 250, false}]
+      assert Route.duty_excess(route) == 0
     end
 
     test "max_drive still bounds the whole route, across its rests" do
@@ -148,14 +163,14 @@ defmodule ExVrp.DutyPeriodsTest do
   end
 
   describe "search routes" do
-    test "the rests a route lacks are priced as virtual rests, and its duty excess as time warp" do
+    test "a search route prices the rests it places as the stored route does, none virtual" do
       {:ok, data} = Model.to_problem_data(model())
       search_route = Native.make_search_route_nif(data, [@a, @b, @c], 0, 0)
       stored = route([@a, @b, @c])
 
-      assert Route.duty_excess(stored) > 0
+      assert Native.search_route_virtual_breaks_nif(search_route) == 0
       assert Native.search_route_time_warp_nif(search_route) == Route.time_warp(stored)
-      assert Native.search_route_duration_nif(search_route) == Route.duration(stored) + @rest_duration
+      assert Native.search_route_duration_nif(search_route) == Route.duration(stored)
     end
 
     test "an empty route's carries join no period" do
@@ -178,7 +193,7 @@ defmodule ExVrp.DutyPeriodsTest do
           {"a client into a route with a rest", [@c], [@a, @b, @rest], 1, 3},
           {"a client out of a route with a rest", [@a, @b, @rest, @c], [], 4, 0},
           {"a client across a rest within its period", [@a, @rest, @b, @c], [], 1, 0},
-          {"a rest onto another route", [@a, @rest, @b], [@c], 2, 1}
+          {"a client onto a route the walk rests on", [@c], [@a, @b], 1, 2}
         ] do
       test "moving #{name} is priced exactly" do
         {:ok, data} = Model.to_problem_data(model())

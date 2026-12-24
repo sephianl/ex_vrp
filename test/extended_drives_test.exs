@@ -1,15 +1,14 @@
 defmodule ExVrp.ExtendedDrivesTest do
   @moduledoc """
   Extended daily driving times: up to `:max_extended_drives` duty periods of a route may drive
-  to `:extended_max_drive` instead of `:max_drive` (EU 561/2006 art. 6(1)). The cost picks the
-  periods it saves the most on; any period may take it, the route's last included, and a period
-  may take a reduced rest too.
+  to `:extended_max_drive` instead of `:max_drive` (EU 561/2006 art. 6(1)). As the solver walks
+  a route placing its rests, the first periods that would otherwise rest for their driving drive
+  long; any period may, the route's last included, and a period may take a reduced rest too.
 
   The stored routes travel 570 (9.5 h) into each of clients 1 to 4 and nothing into anything
-  else, so a period holding one of them drives 570. Every client serves 10, except client 6,
-  which serves 300. Clients 7 to 9 are rests. With `:max_drive` 540 (9 h) and
-  `:extended_max_drive` 600 (10 h) a period driving 570 is 30 over, and extending it saves those
-  30.
+  else. Every client serves 10, except client 6, which serves 300. Clients 7 to 9 are rests.
+  With `:max_drive` 540 (9 h) a period's driving runs out 540 into such a leg, where the solver
+  rests; with `:extended_max_drive` 600 (10 h) an extended period drives the whole leg.
   """
   use ExUnit.Case, async: true
 
@@ -32,7 +31,6 @@ defmodule ExVrp.ExtendedDrivesTest do
   @max_duty 780
   @max_drive 540
   @extended_max_drive 600
-  @int_max 9_223_372_036_854_775_807
 
   defp vehicle(rule_opts, vehicle_opts \\ []) do
     rule =
@@ -96,68 +94,65 @@ defmodule ExVrp.ExtendedDrivesTest do
   # Four 9.5 h days: 1, rest, 2, rest, 3, rest, 4.
   @four_days [1, @rest, 2, @rest + 1, 3, @rest + 2, 4]
 
+  # The route's rests, as how many visits come before each and the driving on its leg before it.
+  defp rests(route), do: for(%{rest?: true} = rest <- Route.breaks(route), do: {rest.visits_before, rest.drive_before})
+
   describe "stored routes" do
-    test "with two extended drives, four 9.5 h days count only two days' excess" do
-      route = route(@four_days, max_extended_drives: 2)
-
-      assert Route.duty_excess(route) == 2 * (@leg - @max_drive)
-      assert Route.time_warp(route) == Route.duty_excess(route)
+    test "a period that would rest for its driving drives to extended_max_drive instead" do
+      assert rests(route([1], max_extended_drives: 0)) == [{0, 540}]
+      assert rests(route([1], max_extended_drives: 1)) == []
+      assert rests(route([1], extended_max_drive: nil, max_extended_drives: 1)) == [{0, 540}]
     end
 
-    test "without extended drives every period counts, as before" do
-      assert Route.duty_excess(route(@four_days, max_extended_drives: 0)) == 4 * (@leg - @max_drive)
-      assert Route.duty_excess(route(@four_days, extended_max_drive: nil)) == 4 * (@leg - @max_drive)
+    test "the first periods that need it drive long, as many as max_extended_drives" do
+      # Three 570 legs: plain periods rest 540, 510 and 480 into them; the first extended one
+      # drives on 30 into the second leg, the second extended one 60 into the third.
+      counts = for count <- 0..2, do: [1, 2, 3] |> route(max_extended_drives: count) |> rests() |> length()
+
+      assert counts == [3, 3, 2]
+      assert rests(route([1, 2, 3], max_extended_drives: 2)) == [{1, 30}, {2, 60}]
     end
 
-    test "each extended drive takes one period's excess off" do
-      excesses = for count <- 0..2, do: Route.duty_excess(route(@four_days, max_extended_drives: count))
-
-      assert excesses == [120, 90, 60]
+    test "an extended period still rests where extended_max_drive runs out" do
+      assert rests(route([1], max_extended_drives: 1, extended_max_drive: 560)) == [{0, 560}]
     end
 
-    test "an extended period still counts its driving past extended_max_drive" do
-      route = route(@four_days, max_extended_drives: 2, extended_max_drive: 560)
+    test "every route's rests leave no excess, extended or not" do
+      for count <- 0..2 do
+        assert Route.duty_excess(route(@four_days, max_extended_drives: count)) == 0
+      end
+    end
 
-      assert Route.duty_excess(route) == 2 * (@leg - 560) + 2 * (@leg - @max_drive)
+    test "a rest placed by hand is taken where the period's driving runs out, extended or not" do
+      # Extended, the first period has room for the whole leg, so the rest comes at its end.
+      assert rests(route([@near, @rest, 1], max_extended_drives: 1)) == [{1, 570}]
+      assert rests(route([@near, @rest, 1], max_extended_drives: 0)) == [{1, 540}]
     end
 
     test "the route's last period may drive long" do
-      assert Route.duty_excess(route([@near, @rest, 1], max_extended_drives: 1)) == 0
-      assert Route.duty_excess(route([@near, @rest, 1], max_extended_drives: 0)) == @leg - @max_drive
-    end
-
-    test "the periods saving the most are the ones chosen" do
-      # Periods driving 1140 and 570, then a short last one: the first saves the full 60.
-      route = route([1, 2, @rest, 3, @rest + 1, @near], max_extended_drives: 1)
-      first_period_duty = 2 * @leg + 2 * 10
-
-      assert Route.duty_excess(route) ==
-               first_period_duty - @max_duty + (2 * @leg - @max_drive) + (@leg - @max_drive) -
-                 (@extended_max_drive - @max_drive)
+      assert rests(route([@near, 1], max_extended_drives: 1)) == []
+      assert rests(route([@near, 1], max_extended_drives: 0)) == [{1, 540}]
     end
 
     test "the drive carry in joins the first period, which may drive long" do
-      with_extension = route([1, @rest, 2], max_extended_drives: 1, drive_carry_in: 100)
-      without = route([1, @rest, 2], drive_carry_in: 100)
-
-      assert Route.duty_excess(with_extension) == @leg + 100 - @extended_max_drive + (@leg - @max_drive)
-      assert Route.duty_excess(without) == @leg + 100 - @max_drive + (@leg - @max_drive)
+      assert rests(route([1], max_extended_drives: 1, drive_carry_in: 100)) == [{0, 500}]
+      assert rests(route([1], drive_carry_in: 100)) == [{0, 440}]
     end
 
     test "a period may take a reduced rest and an extended drive at once" do
       # The first period drives 570 and is on duty 880: past both plain limits, within both
-      # raised ones.
+      # raised ones. Its driving rests it 540 into the leg, its duty before client 6.
       visits = [1, @long, @rest, @near]
 
-      assert Route.duty_excess(route(visits, [])) == 880 - @max_duty + (@leg - @max_drive)
-      assert Route.duty_excess(route(visits, max_reduced_rests: 1)) == @leg - @max_drive
-      assert Route.duty_excess(route(visits, max_extended_drives: 1)) == 880 - @max_duty
-      assert Route.duty_excess(route(visits, max_reduced_rests: 1, max_extended_drives: 1)) == 0
+      assert rests(route(visits, [])) == [{0, 540}, {2, 0}]
+      assert rests(route(visits, max_reduced_rests: 1)) == [{0, 540}, {2, 0}]
+      assert rests(route(visits, max_extended_drives: 1)) == [{1, 0}, {2, 0}]
+      assert rests(route(visits, max_reduced_rests: 1, max_extended_drives: 1)) == [{2, 0}]
     end
   end
 
   describe "search routes" do
-    test "price a route's duty as the stored route does, missing rests included" do
+    test "price a route's rests as the stored route does" do
       for reduced <- 0..1,
           extended <- 0..2,
           visits <- [
@@ -175,7 +170,7 @@ defmodule ExVrp.ExtendedDrivesTest do
       end
     end
 
-    test "a missing rest that an extended drive makes unneeded is not priced" do
+    test "price no rest an extended drive makes unneeded" do
       plain = search_route([1], [])
       extended = search_route([1], max_extended_drives: 1)
 
@@ -183,7 +178,7 @@ defmodule ExVrp.ExtendedDrivesTest do
       assert Native.search_route_duration_nif(plain) == @leg + 10 + @rest_duration
     end
 
-    test "a period past both plain limits lacks no rest only with both allowances" do
+    test "a period past both plain limits takes a rest of its own unless it has both allowances" do
       visits = [1, @long, @rest, @near]
       route_duration = @leg + 10 + 300 + @rest_duration + 10
 
@@ -205,32 +200,11 @@ defmodule ExVrp.ExtendedDrivesTest do
     end
   end
 
-  describe "duty segments" do
-    defp limits(count), do: {@max_duty, @max_drive, 0, 0, 0, @max_duty, 0, @extended_max_drive, count}
-
-    @visit {:visit, {10, 0, 0, @int_max, 0}}
-    @tokens [@visit, @visit, :rest, @visit, :rest, @visit]
-    @travel [@leg, @leg, @leg]
-
-    test "three 9.5 h periods with two extended drives count one period's excess and one missing rest" do
-      assert Native.duty_segment_cost_nif(@tokens, @travel, [], limits(2)) == {30, 1}
-      assert Native.duty_segment_cost_nif(@tokens, @travel, [], limits(0)) == {90, 3}
-    end
-
-    test "every split of the route into a prefix and a suffix costs the same" do
-      costs =
-        for count <- 0..2, split <- 0..(length(@tokens) - 2), into: MapSet.new() do
-          {count, Native.duty_segment_cost_nif(@tokens, @travel, [split], limits(count))}
-        end
-
-      assert costs == MapSet.new([{0, {90, 3}}, {1, {60, 2}}, {2, {30, 1}}])
-    end
-  end
-
   describe "solving" do
-    # A client 9.5 h from the depot, optional with a prize worth serving: there and back is two
-    # periods driving 9.5 h each, split by a rest. The leg holding the rest is driven after it,
-    # so no rest shortens a period's driving: both must be extended.
+    # A client 9.5 h from the depot, optional with a prize worth serving: there and back is
+    # 19 h of driving. Plain periods rest 540 into the way out and 510 into the way back; with
+    # two extended drives the first period drives all the way out and the rest comes 30 into
+    # the way back.
     defp prize_model(count) do
       vehicle =
         vehicle([max_extended_drives: count],
@@ -254,23 +228,17 @@ defmodule ExVrp.ExtendedDrivesTest do
 
     defp served(solution), do: solution |> Solution.routes() |> Enum.flat_map(&Route.visits/1) |> Enum.sort()
 
-    test "extended drives let the solver serve a client 9.5 h away that 9 h periods cannot" do
-      without = solve(prize_model(0))
-      one = solve(prize_model(1))
-      with_extended = solve(prize_model(2))
+    test "a client 9.5 h away is served with rests along the way, one fewer on extended days" do
+      for {count, expected} <- [{0, [{0, 540}, {1, 510}]}, {2, [{1, 30}]}] do
+        solution = solve(prize_model(count))
 
-      assert Solution.feasible?(without)
-      assert served(without) == []
+        assert Solution.feasible?(solution)
+        assert served(solution) == [1]
 
-      assert Solution.feasible?(one)
-      assert served(one) == []
-
-      assert Solution.feasible?(with_extended)
-      assert served(with_extended) == [1]
-
-      [route] = Solution.routes(with_extended)
-      assert Route.duty_excess(route) == 0
-      assert Enum.count(Route.breaks(route), & &1.rest?) == 1
+        [route] = Solution.routes(solution)
+        assert Route.duty_excess(route) == 0
+        assert rests(route) == expected
+      end
     end
   end
 

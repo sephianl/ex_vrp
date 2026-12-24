@@ -132,45 +132,51 @@ of the same route coexist, and mixing them up is the trap:
   `VehicleType::restDuration` instead of `breakDuration`, through `ProblemData::pauseDuration`,
   which reads the packed `isRest_` rather than the wide `Client`. Every path that prices a break
   node must go through it, and `SegmentBetween::durationWithBreaks`
-  swaps both durations when evaluating for another vehicle type. A rest closes both clocks, but
-  where its leg begins, not where the clock runs out as a break does: the runs carry
-  `leadRest`/`trailRest`, and `BreakPlacement::withRest` puts a rest leg's first pause at 0, so
-  the clocks and `DutySegment` agree the leg is driven after the rest. On a vehicle type without a rest rule nothing places or releases one (a warm start's
-  stays), only `stripBreaks` drops it with every break. Covered by `rest_nodes_test.exs`.
+  swaps both durations when evaluating for another vehicle type. On a vehicle type without a
+  rest rule a rest (a warm start's) closes both clocks where its leg begins
+  (`BreakPlacement::withRest`), and nothing places or releases one: only `stripBreaks` drops it
+  with every break. Covered by `rest_nodes_test.exs`.
+- Everything in this section is for vehicle types **without** a rest rule. Under one, the next
+  section's walk places breaks too.
 
-### Duty periods and rests (0.20.0)
+### Duty periods and rests (0.20.0; placed while pricing since VRP-22)
 
 A vehicle type's `ExVrp.DutyRule` (`max_duty`, `max_drive`, EU 561 art. 8(2) and 6(1)) bounds
 each **duty period**, the time between two rests, with `duty_carry_in`, `drive_carry_in` and
-`duty_after_end` joining the first and last. The NIF unpacks it into `ProblemData::VehicleType`'s
-flat `maxDutyPeriod`, `maxDutyDrive` and carries. A rule with a limit needs a break rule and a
-`rest_duration` (`ProblemData.cpp`, `ExVrp.Rests.validate/2`). `ExVrp.Rests.per_vehicle/1` sizes the rest pool,
-appended after the breaks by `ExVrp.Breaks.append_pool/1`.
+`duty_after_end` joining the first and last, and up to `max_reduced_rests` periods running to
+`reduced_max_duty` (art. 8(4)) and `max_extended_drives` driving to `extended_max_drive` (art.
+6(1)). The NIF unpacks it into `ProblemData::VehicleType`'s flat fields (`dutyLimits()`). A rule
+with a limit needs a break rule and a `rest_duration` (`ProblemData.cpp`,
+`ExVrp.Rests.validate/2`). `ExVrp.Rests.per_vehicle/1` sizes the rest pool, appended after the
+breaks by `ExVrp.Breaks.append_pool/1`.
 
-- **`DutySegment`** (`DutySegment.h`) measures each period as a `DurationSegment` of its own,
-  so waiting before a period's first visit lengthens the rest; waiting inside it is duty. The
-  route's own `DurationSegment` keeps the timeline with the rest as an 11 h service. It keeps
-  the head, first and tail periods open and the others closed as a `DutyCost`; merging is
-  associative, which delta exactness depends on.
-- **Canonical travel placement:** travel on a leg holding a rest is driven _after_ it, and rests
-  on one leg with nothing located between them are one boundary. Without the second rule the
-  forward and backward folds put a leg's travel in different periods (found by the move sweep in
-  `duty_periods_test.exs`). Travel joins the fold at the located node it arrives at, in
-  `search::Route::updateDuty`, `foldDuty`, `Proposal::foldDutyCost` and `ex_vrp::Route::foldDuty`.
-- **Prices:** as with breaks. The search charges `DutyCost::missing` virtual rests as
-  `restDuration` each in `summarise()`'s extra; `ex_vrp::Route::dutyExcess()` is time warp.
-  `max_drive` stays a whole-route cap beside the per-period one.
-- **Repair:** `BreakRepair::apply` places rests before breaks (a rest resets the clocks): after
-  every located node, cheapest that lowers `totalDutyExcess()`, whatever the delta. A break is
-  duty, so one placed after the rests can overrun a period again: the rest and break passes
-  repeat until neither places anything. `removeRedundant` releases a rest when neither overrun
-  nor cost rises.
-- **Known gap:** the search's duty fold does not count _virtual_ breaks' duration, so it
-  underestimates a period's duty until repair makes the breaks real.
+- **`PauseWalk`** (`PauseWalk.h`) walks a route from its start and places its breaks and rests
+  as late as possible, part-way along a leg where a clock or the period runs out: a break where
+  a break clock does, a rest where the period's duty or driving does, a rest instead of a break
+  that would end past the period's duty, a rest on arrival when that leaves less excess or the
+  vehicle waits a rest's length anyway. Reduced and extended periods go to the first periods that
+  need them; the last period never runs reduced, so a rest on arrival at the end depot ends it.
+  Each period is measured as a `DurationSegment` of its own (waiting before its first visit
+  lengthens the rest, waiting inside it is duty), so the walk does not depend on when the route
+  starts. `RestedFold` builds the route's own `DurationSegment` with each pause as untimed
+  service. What no pause fixes (a service longer than a period) is duty excess, time warp.
+- **One price everywhere:** `ex_vrp::Route::walkPauses`, `search::Route::updatePauses` and
+  `Proposal::walkPauses` all walk. The search route caches the walk's state per node, the
+  rested segment before and after each node, and the excess so far; a proposal resumes at the
+  end of the head it keeps and, on a tail of its own route it ends with, joins the cached rest
+  once its state equals the route's at a node (`PauseWalk::State::operator==`). The pause-free
+  bound in `foldDuration` still prunes first: pauses only lengthen a route.
+- **Pause nodes:** a search route under a rest rule holds none (`Solution::load` strips them,
+  `BreakRepair` strips any a move brings); `Solution::unload` writes the walk's pauses out from
+  the free pool, and the walk takes pause nodes already on a route where its next pause of that
+  kind would fall, so walking the written route again gives the same pauses. `Route.breaks/1`
+  reports each one's `drive_before` on its leg.
+- `max_drive` stays a whole-route cap beside the per-period one. Rest-free models never walk.
+- **Known gap:** forbidden windows with a rest rule are corrected in the search route's own
+  forbidden-window pass without the walk's pauses.
 - **Warm starts:** `Solution.warm_start/1` returns rests as `:rest` markers (the pool's indices
   shift with the model); `WarmStart.place_pauses/2` gives each one of the model's rest clients,
   hand-placed ones included.
-- Rest-free models pay a rule check per route update and per break-path proposal only.
 
 ### Forbidden locations (`set_forbidden/2`)
 

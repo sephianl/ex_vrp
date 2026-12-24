@@ -642,8 +642,8 @@ public:
      *     when not provided.
      * max_reduced_rests
      *     How many of a route's periods may run to
-     *     ``reduced_max_duty_period``, at most 3. The cost picks them: those
-     *     it saves the most excess on (see DutySegment).
+     *     ``reduced_max_duty_period``, at most 3: the first that would
+     *     otherwise rest for their duty (see PauseWalk).
      * extended_max_duty_drive
      *     Maximum travel of a period on at most ``max_extended_drives``
      *     periods of a route, its last included: an extended daily driving
@@ -651,8 +651,8 @@ public:
      *     provided.
      * max_extended_drives
      *     How many of a route's periods may drive to
-     *     ``extended_max_duty_drive``, at most 2. The cost picks them, as it
-     *     picks the reduced rests, and a period may take both.
+     *     ``extended_max_duty_drive``, at most 2: the first that would
+     *     otherwise rest for their driving. A period may take both.
      * extended_drive_start
      *     Travel duration past which driving is priced: every unit of the
      *     route's travel beyond it costs ``unit_extended_drive_cost``.

@@ -16,23 +16,27 @@ defmodule ExVrp.DutyRule do
   a rest placed by hand (`:initial_routes`) lasts: the solver places rests
   only to keep a limit.
 
+  Under a rule with a limit the solver places a route's breaks and rests as
+  it prices the route: each where a break clock or the period runs out, as
+  late as possible, part-way along a leg if that is where it runs out, or on
+  arrival before a visit that would end past the period's duty or that the
+  vehicle waits for at least `:rest_duration` anyway. `ExVrp.Route.breaks/1`
+  tells where each falls. Rests and breaks placed by hand are kept. What no
+  rest can fix, such as a service longer than a period, is duty excess.
+
   Up to `:max_reduced_rests` periods of a route (at most 3, default 0) may
   run to `:reduced_max_duty` (default `:max_duty`) instead: the periods
   before a reduced daily rest, of which EU 561/2006 art. 8(4) allows three
   between two weekly rests. Only a period that ends at a rest can, so never
-  the route's last. The rest still lasts `:rest_duration`. The solver picks
-  the periods: a route's duty excess is every period's past `:max_duty`, less
-  the `:max_reduced_rests` largest savings, each the period's duty past
-  `:max_duty` up to `:reduced_max_duty - :max_duty`.
+  the route's last. The rest still lasts `:rest_duration`. The first periods
+  that would otherwise rest for their duty take them.
 
   Likewise up to `:max_extended_drives` periods (at most 2, default 0) may
   drive to `:extended_max_drive` (default `:max_drive`): the extended daily
   driving times of EU 561/2006 art. 6(1), 10 hours twice a week. Any period
-  can, the route's last and a reduced one included. The drive excess is
-  every period's past `:max_drive`, less the `:max_extended_drives` largest
-  savings, each the period's driving past `:max_drive` up to
-  `:extended_max_drive - :max_drive`. Periods before the route count
-  against the weekly allowance too, so pass what is left of it.
+  can, the route's last and a reduced one included: the first that would
+  otherwise rest for their driving. Periods before the route count against
+  the weekly allowance too, so pass what is left of it.
 
       iex> rule = ExVrp.DutyRule.new(max_duty: 780, max_drive: 540, rest_duration: 660)
       iex> {rule.max_duty, rule.max_drive, rule.duty_carry_in, rule.reduced_max_duty, rule.max_reduced_rests}

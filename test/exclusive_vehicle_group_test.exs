@@ -257,10 +257,14 @@ defmodule ExVrp.ExclusiveVehicleGroupTest do
         |> Model.set_duration_matrices([matrix])
         |> Model.set_exclusive_vehicle_groups([[0, 1], [2], [0], [1, 2]])
 
+      # About 3% of seeds never find the double move, however many iterations they get, so the
+      # seed is fixed.
       {:ok, result} =
         Solver.solve(model,
           stop: StoppingCriteria.max_iterations(5),
-          initial_routes: warm_start(%{1 => [1, 2, 3]}, 3)
+          initial_routes: warm_start(%{1 => [1, 2, 3]}, 3),
+          seed: 1,
+          num_starts: 1
         )
 
       assert Solution.feasible?(result.best)

@@ -117,6 +117,12 @@ void Solution::load(ex_vrp::Solution const &solution)
         // reload depot for the first trip.
         route.reserve(solRoute.size() + solRoute.numTrips() + 1);
 
+        // Under a rest rule the route's walk places its breaks and rests as
+        // the search prices it (Route::pauses()), so it starts without the
+        // ones it had; unload() writes them back.
+        auto const walksPauses
+            = data_.vehicleType(solRoute.vehicleType()).hasRestRule();
+
         for (size_t tripIdx = 0; tripIdx != solRoute.numTrips(); ++tripIdx)
         {
             auto const &trip = solRoute.trip(tripIdx);
@@ -128,7 +134,8 @@ void Solution::load(ex_vrp::Solution const &solution)
             }
 
             for (auto const client : trip)
-                route.push_back(&nodes[client]);
+                if (!walksPauses || !data_.isBreak(client))
+                    route.push_back(&nodes[client]);
         }
 
         route.update();
@@ -155,6 +162,43 @@ ex_vrp::Solution Solution::unload() const
 
     std::vector<size_t> visits;
 
+    // The pause clients on no route, which take the pauses the walks of
+    // routes under a rest rule placed themselves (Route::pauses()).
+    std::vector<size_t> freeRests;
+    std::vector<size_t> freeBreaks;
+    for (size_t client = data_.numDepots(); client != data_.numLocations();
+         ++client)
+        if (data_.isBreak(client) && !nodes[client].route())
+            (data_.isRest(client) ? freeRests : freeBreaks).push_back(client);
+
+    // Writes the pauses on the leg into node idx out before it, in the order
+    // the walk took them: its own from the free ones, while there are any, and
+    // the route's pause nodes on that leg as they were.
+    auto const writePauses
+        = [&](Route const &route, size_t idx, size_t &pause, size_t &node)
+    {
+        auto const &pauses = route.pauses();
+        for (; pause != pauses.size() && pauses[pause].idx == idx; ++pause)
+        {
+            if (pauses[pause].fixed)
+            {
+                while (!data_.isBreak(route[node]->client()))
+                    ++node;
+
+                visits.push_back(route[node++]->client());
+                continue;
+            }
+
+            auto &pool = pauses[pause].kind == PauseKind::REST ? freeRests
+                                                               : freeBreaks;
+            if (!pool.empty())
+            {
+                visits.push_back(pool.back());
+                pool.pop_back();
+            }
+        }
+    };
+
     for (auto const &route : routes)
     {
         if (route.empty())
@@ -166,10 +210,22 @@ ex_vrp::Solution Solution::unload() const
         visits.clear();
         visits.reserve(route.numClients());
 
+        auto const walked = !route.pauses().empty();
+        size_t pause = 0;      // the next of route.pauses() to write
+        size_t pauseNode = 0;  // the route's pause nodes before this written
+
         auto const *prevDepot = route[0];
         for (size_t idx = 1; idx != route.size(); ++idx)
         {
             auto const *node = route[idx];
+
+            if (walked)
+            {
+                if (data_.isBreak(node->client()))
+                    continue;
+
+                writePauses(route, idx, pause, pauseNode);
+            }
 
             if (!node->isDepot())
             {

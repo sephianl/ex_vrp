@@ -14,6 +14,7 @@ defmodule ExVrp.WarmStartRepairTest do
 
   alias ExVrp.Model
   alias ExVrp.Native
+  alias ExVrp.PenaltyManager
   alias ExVrp.Solution
 
   defp two_vehicle_model do
@@ -156,6 +157,88 @@ defmodule ExVrp.WarmStartRepairTest do
       assert log =~ "Warm start could not be repaired"
       refute log =~ "no violation reported"
       refute log =~ "Initial solution is infeasible"
+    end
+  end
+
+  describe "a warm start late past the penalty cap" do
+    # Every leg takes an hour, and clients 3 to 6 close at time zero, so a route through 1, 3 and 4
+    # runs three hours late: two at client 3, one at client 4. At a maximum penalty of 3.3e11, time
+    # warp saturates `MAX_PENALTY` after 56 minutes, and no single removal brings it under that.
+    defp hours_late_model do
+      legs = for from <- 0..6, do: for(to <- 0..6, do: leg_duration(from, to))
+
+      Model.new()
+      |> Model.add_depot(tw_early: 0, tw_late: 1_000_000)
+      |> Model.add_vehicle_type(num_available: 1, capacity: [100])
+      |> Model.add_vehicle_type(num_available: 1, capacity: [100])
+      |> then(&Enum.reduce(1..6, &1, fn client, model -> add_client_closing(model, late_for(client)) end))
+      |> Model.set_duration_matrices([legs])
+      |> Model.set_distance_matrices([legs])
+    end
+
+    defp leg_duration(same, same), do: 0
+    defp leg_duration(_from, _to), do: 3_600
+
+    defp add_client_closing(model, tw_late),
+      do: Model.add_client(model, delivery: [1], tw_early: 0, tw_late: tw_late, required: false, prize: 100_000)
+
+    defp late_for(client) when client <= 2, do: 1_000_000
+    defp late_for(_client), do: 0
+
+    defp initial_solution_of(initial_routes, max_penalty) do
+      me = self()
+
+      log =
+        capture_log(fn ->
+          {:ok, _result} =
+            ExVrp.solve(hours_late_model(),
+              initial_routes: initial_routes,
+              penalty_params: %PenaltyManager.Params{max_penalty: max_penalty},
+              max_iterations: 0,
+              num_starts: 1,
+              seed: 1,
+              on_progress: fn
+                %{stage: :initial_solution} = info -> send(me, {:initial_solution, info})
+                _progress -> :ok
+              end
+            )
+        end)
+
+      assert_received {:initial_solution, info}
+
+      {info, log}
+    end
+
+    @doc """
+    With both routes saturated, removing one late client saved nothing and gave up its prize, so
+    the only move the descent saw paying was emptying a route, clients that fit included. A seed
+    with every route past the cap now goes to the search as it is.
+    """
+    @tag :nif_required
+    test "with every route past it goes to the search unrepaired, clients and all" do
+      {info, log} = initial_solution_of([[1, 3, 4], [2, 5, 6]], 333_330_000_000.0)
+
+      assert info.num_clients == 6
+      refute info.is_feasible
+      assert log =~ "past the penalty cap"
+    end
+
+    @doc "A production warm start runs late on a route or two of many, and keeps today's repair."
+    @tag :nif_required
+    test "with a single route past it is repaired by the descent" do
+      {info, log} = initial_solution_of([[1, 3, 4, 5, 6], [2]], 333_330_000_000.0)
+
+      refute log =~ "past the penalty cap"
+      assert log =~ "repairing it"
+      assert info.num_clients < 6
+    end
+
+    @tag :nif_required
+    test "below the cap is repaired by the descent as before" do
+      {info, log} = initial_solution_of([[1, 3, 4], [2, 5, 6]], 100_000.0)
+
+      assert info.is_feasible
+      refute log =~ "past the penalty cap"
     end
   end
 

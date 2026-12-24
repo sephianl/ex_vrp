@@ -10,6 +10,8 @@ defmodule ExVrp.PenaltyManager do
 
   alias ExVrp.Native
 
+  @max_penalty_cost Bitwise.bsl(1, 50)
+
   defmodule Params do
     @moduledoc """
     How the penalties on infeasibility adapt during a solve; pass one as
@@ -156,6 +158,19 @@ defmodule ExVrp.PenaltyManager do
       dist_penalty: params.max_penalty
     )
   end
+
+  @doc """
+  Whether `violation` units of time warp, excess load or excess distance cost `MAX_PENALTY` or
+  more under `max_cost_evaluator/1`.
+
+  The C++ saturates each penalty term at `MAX_PENALTY` (2^50), so that a hugely infeasible
+  solution cannot overflow its cost. Past that point a term stops growing: at a maximum penalty
+  of 3.3e11 a route an hour late already costs as much as one a week late, so a search under the
+  max cost evaluator no longer sees that route's lateness.
+  """
+  @spec saturates_max_penalty?(t(), non_neg_integer()) :: boolean()
+  def saturates_max_penalty?(%__MODULE__{params: params}, violation),
+    do: violation * params.max_penalty >= @max_penalty_cost
 
   @doc """
   Registers a solution and updates penalties if needed.

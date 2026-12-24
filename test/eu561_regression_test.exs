@@ -3,10 +3,10 @@ defmodule ExVrp.EU561RegressionTest do
   Regressions found on a real long-haul week under EU 561/2006, pinned on the synthetic weeks of
   `ExVrp.EU561Corpus`. Each test names the issue it comes from.
 
-  Some pin today's state rather than the goal: the repair gap has a ceiling at about one and a
-  half times what it measures now, for VRP-22 to bring down, the setup's repair of a rule-breaking
-  warm start only has to take a tenth of its time warp off (it takes a sixth). What waits on an
-  open issue is in `ExVrp.EU561PendingTest`.
+  Some pin today's state rather than the goal: without a duty rule the break repair gap has a
+  ceiling at about one and a half times what it measures now. Under a duty rule the search places
+  breaks and rests as it prices a route (VRP-22), so there is no gap. What waits on an open issue
+  is in `ExVrp.EU561PendingTest`.
   """
   use ExUnit.Case, async: true
 
@@ -21,9 +21,7 @@ defmodule ExVrp.EU561RegressionTest do
   @moduletag :nif_required
 
   @hour 3_600
-  @rest_gap_ceiling 45 * @hour
   @break_gap_ceiling 1 * @hour
-  @setup_time_warp_ceiling 0.9
 
   defp solve(model, warm_start, iterations, seed),
     do: Benchmark.solve(model, warm_start, iterations, seed, EU561Corpus.penalty_params())
@@ -53,14 +51,14 @@ defmodule ExVrp.EU561RegressionTest do
       assert {gap.rests.pauses, gap.breaks.pauses} == {0, 0}
     end
 
-    test "a rest repair placed is priced by the search within today's gap" do
+    test "under a duty rule every rest and break is priced where it falls" do
       gap = repair_gap(:defaults)
 
-      assert gap.rests.pauses > 0
-      assert gap.rests.seconds_per_pause <= @rest_gap_ceiling
+      assert gap.rests.pauses > 0 and gap.breaks.pauses > 0
+      assert {gap.rests.mispriced, gap.breaks.mispriced} == {0, 0}
     end
 
-    test "a break repair placed is priced by the search within today's gap" do
+    test "without a duty rule a break repair placed is priced by the search within today's gap" do
       gap = repair_gap(:breaks)
 
       assert gap.breaks.pauses > 0
@@ -87,25 +85,28 @@ defmodule ExVrp.EU561RegressionTest do
              |> planned?(EU561Corpus.long_leg_client())
     end
 
-    test "a 9.5 hour leg warm-started out and back stays planned with the 10 hour days of art. 6(1)" do
+    test "a 9.5 hour leg warm-started out and back stays planned, with or without the 10 hour days" do
       week = EU561Corpus.long_leg_week(9.5)
       warm_start = week.warm_start ++ [[:break, :break, EU561Corpus.long_leg_client(), :rest, :break, :break]]
 
+      # Without them, a rest part-way along the leg (VRP-22) makes the leg legal.
       assert week.model |> with_extended_days() |> solve(warm_start, 100, 1) |> planned?(EU561Corpus.long_leg_client())
-      refute week.model |> solve(warm_start, 100, 1) |> planned?(EU561Corpus.long_leg_client())
+      assert week.model |> solve(warm_start, 100, 1) |> planned?(EU561Corpus.long_leg_client())
     end
-  end
 
-  describe "a warm start that breaks the rules (VRP-23)" do
-    test "comes out of setup with its deliveries and less time warp, if not yet feasible" do
-      week = EU561Corpus.week(:medium, 1)
-      model = Fleet.with_rules(week.model, :defaults)
-      {:ok, problem_data} = Model.to_problem_data(model)
-      warm_start_time_warp = problem_data |> Benchmark.warm_start_solution(week.warm_start) |> Benchmark.time_warp()
-      setup = solve(model, week.warm_start, 0, 1)
+    test "an 11 hour leg plans with a rest along the way (VRP-22, ZELO-4811)" do
+      week = EU561Corpus.long_leg_week(11.0)
 
-      assert setup.best.num_clients >= length(model.clients) / 2
-      assert Benchmark.time_warp(setup.best.solution_ref) <= warm_start_time_warp * @setup_time_warp_ceiling
+      assert week.model |> solve(week.warm_start, 100, 1) |> planned?(EU561Corpus.long_leg_client())
+    end
+
+    test "the search inserts a client a 9.5 hour leg reaches, with the 10 hour days (VRP-22, VRP-21)" do
+      week = EU561Corpus.long_leg_week(9.5)
+
+      assert week.model
+             |> with_extended_days()
+             |> solve(week.warm_start, 100, 1)
+             |> planned?(EU561Corpus.long_leg_client())
     end
   end
 

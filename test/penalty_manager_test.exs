@@ -101,6 +101,22 @@ defmodule ExVrp.PenaltyManagerTest do
     end
   end
 
+  describe "saturates_max_penalty?/2" do
+    test "is false while the violation at the maximum penalty stays below 2^50" do
+      pm = PenaltyManager.new([1.0], 1.0, 1.0, %PenaltyManager.Params{max_penalty: 100_000.0})
+
+      refute PenaltyManager.saturates_max_penalty?(pm, 3_600)
+    end
+
+    @doc "At 3.3e11 a second, 2^50 is 56 minutes of time warp."
+    test "is true from the violation that costs 2^50 at the maximum penalty" do
+      pm = PenaltyManager.new([1.0], 1.0, 1.0, %PenaltyManager.Params{max_penalty: 333_330_000_000.0})
+
+      refute PenaltyManager.saturates_max_penalty?(pm, 3_300)
+      assert PenaltyManager.saturates_max_penalty?(pm, 3_400)
+    end
+  end
+
   describe "register/2" do
     test "tracks solution feasibility" do
       model =

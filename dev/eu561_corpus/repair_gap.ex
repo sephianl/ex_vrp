@@ -3,9 +3,11 @@ defmodule ExVrp.EU561Corpus.RepairGap do
   How far the local search's price of a missing rest or break sits from the price of the one
   `BreakRepair` placed (VRP-12, VRP-22).
 
-  The search prices a rest a route lacks as a virtual one at its end, with the duty excess as
-  time warp, and a missing break as virtual duration; repair then places real ones, which can
-  push later stops past their windows or soak up waiting the route already had. On a solution
+  Without a duty rule the search prices a missing break as virtual duration, and repair then
+  places a real one, which can push later stops past their windows or soak up waiting the route
+  already had. Under a duty rule the search places a route's breaks and rests where they fall as
+  it prices the route (VRP-22), so taking one out prices the route the same and the gap is 0;
+  before VRP-22 it priced a missing rest as a virtual one at the route's end. On a solution
   whose pauses repair has just placed, each pause in turn is taken out and its route priced by
   the search's own route without it: the difference to the route's price with it is what the
   search thinks that pause is worth, against what it is. Search and repair agree where it is 0,
