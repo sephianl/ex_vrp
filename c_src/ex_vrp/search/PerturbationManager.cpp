@@ -1,8 +1,10 @@
 #include "PerturbationManager.h"
 #include "primitives.h"
 
+#include <algorithm>
 #include <cassert>
 #include <stdexcept>
+#include <vector>
 
 using ex_vrp::search::PerturbationManager;
 using ex_vrp::search::PerturbationParams;
@@ -54,6 +56,17 @@ void PerturbationManager::perturb(Solution &solution,
     // set of promising nodes for further (local search) improvement.
     searchSpace.unmarkAllPromising();
 
+    // Nothing reads a route between removals, so a route is updated once,
+    // before the next insertion evaluates it or when perturbation ends.
+    std::vector<Route *> removedFrom;
+    auto const updateRemovedFrom = [&]()
+    {
+        for (auto *route : removedFrom)
+            route->update();
+
+        removedFrom.clear();
+    };
+
     DynamicBitset perturbed = {solution.nodes.size()};
     auto const perturb = [&](auto *node, PerturbType action)
     {
@@ -68,11 +81,14 @@ void PerturbationManager::perturb(Solution &solution,
         {
             searchSpace.markPromising(node);
             route->removeWithDependents(node->idx());
-            route->update();
+            if (std::find(removedFrom.begin(), removedFrom.end(), route)
+                == removedFrom.end())
+                removedFrom.push_back(route);
         }
         // Insert if node is not in a route and we are currently inserting.
         else if (!route && action == PerturbType::INSERT)
         {
+            updateRemovedFrom();
             if (solution.insert(node, searchSpace, costEvaluator, true))
             {
                 node->route()->update();
@@ -90,22 +106,29 @@ void PerturbationManager::perturb(Solution &solution,
     // randomly selected clients U: if U is in the solution, we remove it and
     // its neighbours, while if it is not, we try to insert instead. Each
     // removal or insertion counts as one perturbation.
-    for (auto const uClient : searchSpace.clientOrder())
+    auto const perturbNeighbourhoods = [&]()
     {
-        auto *U = &solution.nodes[uClient];
-        auto action = U->route() ? PerturbType::REMOVE : PerturbType::INSERT;
-        perturb(U, action);
-
-        if (!movesLeft)
-            return;
-
-        for (auto const vClient : searchSpace.neighboursOf(U->client()))
+        for (auto const uClient : searchSpace.clientOrder())
         {
-            auto *V = &solution.nodes[vClient];
-            perturb(V, action);
+            auto *U = &solution.nodes[uClient];
+            auto action
+                = U->route() ? PerturbType::REMOVE : PerturbType::INSERT;
+            perturb(U, action);
 
             if (!movesLeft)
                 return;
+
+            for (auto const vClient : searchSpace.neighboursOf(U->client()))
+            {
+                auto *V = &solution.nodes[vClient];
+                perturb(V, action);
+
+                if (!movesLeft)
+                    return;
+            }
         }
-    }
+    };
+
+    perturbNeighbourhoods();
+    updateRemovedFrom();
 }

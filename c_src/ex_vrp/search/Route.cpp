@@ -141,6 +141,7 @@ void Route::clear()
         depots_[idx].assign(this, idx, idx);
     }
 
+    touch(0);
     update();
     assert(empty());
 }
@@ -167,6 +168,7 @@ void Route::insert(size_t idx, Node *node)
     if (numTrips() > maxTrips())
         throw std::invalid_argument("Vehicle cannot perform this many trips.");
 
+    touch(idx);
     nodes.insert(nodes.begin() + idx, node);
     node->assign(this, idx, nodes[idx - 1]->trip());
     numBreaks_ += data.isBreak(node->client());
@@ -200,6 +202,7 @@ void Route::remove(size_t idx)
     assert(nodes[idx]->route() == this);        // must be in this route
     auto const isDepot = nodes[idx]->isReloadDepot();
     numBreaks_ -= data.isBreak(nodes[idx]->client());
+    touch(idx);
 
     if (isDepot)
     {
@@ -245,10 +248,16 @@ void Route::swap(Node *first, Node *second)
 
     // TODO specialise std::swap for Node
     if (first->route_)
+    {
+        first->route_->touch(first->idx_);
         first->route_->nodes[first->idx_] = second;
+    }
 
     if (second->route_)
+    {
+        second->route_->touch(second->idx_);
         second->route_->nodes[second->idx_] = first;
+    }
 
     std::swap(first->route_, second->route_);
     std::swap(first->idx_, second->idx_);
@@ -534,13 +543,21 @@ void Route::updateDurationSpans() const
         auto const &halves = level == 0 ? durAt : durSpans_[level - 1];
         auto &spans = durSpans_[level];
 
+        // A span ending before the first change since the last build holds.
+        auto const width = 2 * half - 1;
+        auto const clean
+            = spansCleanBefore_ > width ? spansCleanBefore_ - width : size_t(0);
+        auto const kept = std::min(clean, spans.size());
+
         spans.resize(size - 2 * half + 1);
-        for (size_t idx = 0; idx != spans.size(); ++idx)
+        for (size_t idx = kept; idx < spans.size(); ++idx)
             spans[idx] = DurationSegment::merge(
                 mat(locAt<true>(idx + half - 1), locAt<true>(idx + half)),
                 halves[idx],
                 halves[idx + half]);
     }
+
+    spansCleanBefore_ = std::numeric_limits<size_t>::max();
 }
 
 ex_vrp::DurationSegment Route::durationOver(size_t start, size_t end) const
@@ -642,7 +659,7 @@ Route::SegmentBetween::durationWithBreaks(size_t profile,
     return durSegment;
 }
 
-ex_vrp::DurationSegment Route::updatePauses()
+ex_vrp::DurationSegment Route::updatePauses(size_t from)
 {
     auto const size = nodes.size();
     walkAt_.resize(size);
@@ -650,18 +667,39 @@ ex_vrp::DurationSegment Route::updatePauses()
     restedAfter_.resize(size);
     excessTo_.resize(size);
 
+    // The walk up to the last located node before `from` saw no change, so it
+    // resumes there, with that node's pauses and every one before it kept.
+    // A resumed walk counts its excess afresh, so the kept excess is added.
+    size_t last = from == 0 ? 0 : from - 1;
+    while (last != 0 && data.isBreak(visits[last]))
+        --last;
+
     RestedFold fold;
-    fold.start(durAt[0], pauseRules_);
-    walkAt_[0] = fold.walk().state();
-    restedBefore_[0] = durAt[0];
-    excessTo_[0] = {};
+    PauseWalk::Excess kept = {};
+    if (last == 0)
+    {
+        fold.start(durAt[0], pauseRules_);
+        walkAt_[0] = fold.walk().state();
+        restedBefore_[0] = durAt[0];
+        excessTo_[0] = {};
+        pauses_.clear();
+    }
+    else
+    {
+        fold.resume(walkAt_[last],
+                    restedBefore_[last],
+                    durAt[last],
+                    nodes[last]->isReloadDepot());
+        kept = excessTo_[last];
+        while (!pauses_.empty() && pauses_.back().idx > last)
+            pauses_.pop_back();
+    }
 
     // Pause nodes on the route are kept where they are (see PauseWalk). Each
     // takes the location of the located node before it, so the travel into a
     // located node is the difference of travelTo_ since the last one.
     std::vector<PauseKind> fixed;
-    size_t last = 0;
-    for (size_t idx = 1; idx != size; ++idx)
+    for (size_t idx = last + 1; idx != size; ++idx)
     {
         auto const client = visits[idx];
         if (data.isBreak(client))
@@ -687,7 +725,8 @@ ex_vrp::DurationSegment Route::updatePauses()
 
         walkAt_[idx] = fold.walk().state();
         restedBefore_[idx] = fold.duration();
-        excessTo_[idx] = fold.walk().excess();
+        excessTo_[idx] = kept;
+        excessTo_[idx] += fold.walk().excess();
         fixed.clear();
         last = idx;
     }
@@ -1099,9 +1138,15 @@ void Route::update()
 {
     ++numUpdates_;
 
-    visits.clear();
-    for (auto const *node : nodes)
-        visits.emplace_back(node->client());
+    // Prefix structures hold up to the first position that changed. The end
+    // depot is always rebuilt, which makes an update with no change cheap.
+    auto const from = std::min(dirtyFrom_, nodes.size() - 1);
+    auto const firstStep = std::max<size_t>(from, 1);
+    dirtyFrom_ = std::numeric_limits<size_t>::max();
+
+    visits.resize(nodes.size());
+    for (size_t idx = from; idx != nodes.size(); ++idx)
+        visits[idx] = nodes[idx]->client();
 
     hasBreaks_ = numBreaks_ > 0;
     if (data.hasBreaks())
@@ -1115,7 +1160,7 @@ void Route::update()
 
     cumDist.resize(nodes.size());
     cumDist[0] = 0;
-    for (size_t idx = 1; idx != nodes.size(); ++idx)
+    for (size_t idx = firstStep; idx != nodes.size(); ++idx)
     {
         auto const from = locAt<true>(idx - 1);
         auto const to = locAt<true>(idx);
@@ -1131,9 +1176,9 @@ void Route::update()
     travelTo_.resize(nodes.size());
     serviceTo_.resize(nodes.size());
 
-    travel_ = 0;
-    clientService_ = 0;
-    for (size_t idx = 0; idx != nodes.size(); ++idx)
+    travel_ = from == 0 ? Duration(0) : travelTo_[from - 1];
+    clientService_ = from == 0 ? Duration(0) : serviceTo_[from - 1];
+    for (size_t idx = from; idx != nodes.size(); ++idx)
     {
         if (idx != 0)
             travel_ += durMat(locAt<true>(idx - 1), locAt<true>(idx));
@@ -1185,7 +1230,7 @@ void Route::update()
 
     cumPenalty.resize(nodes.size() + 1);
     cumPenalty[0] = 0;
-    for (size_t idx = 0; idx != nodes.size(); ++idx)
+    for (size_t idx = from; idx != nodes.size(); ++idx)
         cumPenalty[idx + 1] = cumPenalty[idx] + penalties[visits[idx]]
                               + data.lockPenalty(vehicleType(), visits[idx]);
 
@@ -1228,7 +1273,7 @@ void Route::update()
     DurationSegment const vehEnd(vehicleType_, vehicleType_.twLate);
     durAt[nodes.size() - 1] = DurationSegment::merge(0, depotEnd, vehEnd);
 
-    for (size_t idx = 1; idx != nodes.size() - 1; ++idx)
+    for (size_t idx = firstStep; idx < nodes.size() - 1; ++idx)
     {
         auto const *node = nodes[idx];
 
@@ -1261,7 +1306,7 @@ void Route::update()
     // the next trip once this one is finalised.
     durBefore.resize(nodes.size());
     durBefore[0] = durAt[0];
-    for (size_t idx = 1; idx != nodes.size(); ++idx)
+    for (size_t idx = firstStep; idx != nodes.size(); ++idx)
     {
         auto const prev = idx - 1;
         auto const before
@@ -1308,8 +1353,7 @@ void Route::update()
     // An empty route is not driven, so it takes no rest; proposals that fill
     // it still resume from its walk.
     auto const walked = hasRestRule_ && !empty();
-    pauses_.clear();
-    auto const rested = hasRestRule_ ? updatePauses() : DurationSegment();
+    auto const rested = hasRestRule_ ? updatePauses(from) : DurationSegment();
     if (!walked)
         pauses_.clear();
 
@@ -1324,7 +1368,7 @@ void Route::update()
         loadAt[dim][0] = {vehicleType_, dim};  // initial load
         loadAt[dim][nodes.size() - 1] = {};
 
-        for (size_t idx = 1; idx != nodes.size() - 1; ++idx)
+        for (size_t idx = firstStep; idx < nodes.size() - 1; ++idx)
             loadAt[dim][idx] = nodes[idx]->isReloadDepot()
                                    ? LoadSegment{}
                                    : LoadSegment{data, visits[idx], dim};
@@ -1344,7 +1388,7 @@ void Route::update()
 
         loadBefore[dim].resize(nodes.size());
         loadBefore[dim][0] = loadAt[dim][0];
-        for (size_t idx = 1; idx != nodes.size(); ++idx)
+        for (size_t idx = firstStep; idx != nodes.size(); ++idx)
         {
             auto const prev = idx - 1;
             if (nodes[prev]->isReloadDepot())
