@@ -16,6 +16,15 @@
   - The proposal accessors every evaluation calls inline, models without penalties or vehicle
     locks skip the penalty fold, and the release NIF is built with higher GCC inlining limits.
   - The NIF is about 35% larger (1.74 MB → 2.35 MB).
+- **The Linux release NIF is built with profile-guided optimisation**, trained on the instances
+  of `mix pgo.train`, none of which `mix bench.speed` measures but one prize-collecting
+  stand-in: 6.8% fewer instructions and 6.9% fewer estimated cycles per iteration (medians;
+  4.0% and 2.6% on the least improved instance), with the same solutions, and a 6% smaller
+  NIF. `task nif:pgo` builds one locally.
+- `mix bench.speed --cycles` also estimates cycles per iteration from Callgrind's cache and
+  branch simulation, which counts the cache misses and mispredicted branches that instructions
+  miss. The speed corpus now solves every instance with the local search's wall-clock cap
+  lifted, which the cache simulation was slow enough to hit.
 
 ## 0.29.0
 

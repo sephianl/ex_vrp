@@ -24,11 +24,29 @@ defmodule ExVrp.ABBenchmark.SpeedTest do
 
   test "reads the instruction count from Callgrind's totals line" do
     callgrind_out = "version: 1\ncreator: callgrind-3.27.1\nevents: Ir\nsummary: 908441628\ntotals: 908441628\n"
-    assert Speed.instructions_from_callgrind_out(callgrind_out) == 908_441_628
+    assert Speed.event_counts_from_callgrind_out(callgrind_out) == %{"Ir" => 908_441_628}
+  end
+
+  test "reads every simulated event from the totals line, in the events line's order" do
+    callgrind_out =
+      "events: Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw Bc Bcm Bi Bim\n" <>
+        "summary: 1000 300 200 1 2 3 4 5 6 70 8 9 10\ntotals: 1000 300 200 1 2 3 4 5 6 70 8 9 10\n"
+
+    assert %{"Ir" => 1000, "D1mw" => 3, "Bcm" => 8, "Bim" => 10} = Speed.event_counts_from_callgrind_out(callgrind_out)
   end
 
   test "a process Callgrind traced but never counted in contributes nothing" do
-    assert Speed.instructions_from_callgrind_out("version: 1\nevents: Ir\n") == 0
+    assert Speed.event_counts_from_callgrind_out("version: 1\nevents: Ir\n") == %{}
+  end
+
+  test "estimated cycles add each miss's penalty to the instructions" do
+    counts = %{"Ir" => 1000, "I1mr" => 1, "D1mr" => 2, "D1mw" => 3, "ILmr" => 4, "DLmr" => 5, "DLmw" => 6}
+    branches = %{"Bc" => 70, "Bcm" => 8, "Bi" => 9, "Bim" => 10}
+    assert Speed.estimated_cycles(Map.merge(counts, branches)) == 1000 + 10 * 6 + 100 * 15 + 15 * 18
+  end
+
+  test "without the simulation the cycle estimate is the instruction count" do
+    assert Speed.estimated_cycles(%{"Ir" => 1234}) == 1234
   end
 
   test "reads the final distance from the solve's output, past the solver's logging" do

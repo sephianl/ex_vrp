@@ -61,6 +61,8 @@ priv/*.so
 priv/*.dll
 priv/*.dylib
 c_src/obj/
+c_src/obj_pgo/
+c_src/pgo/
 checksum.exs
 
 # Valgrind core dumps
