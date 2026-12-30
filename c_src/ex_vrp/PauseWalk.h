@@ -323,6 +323,15 @@ public:
     [[nodiscard]] Duration pauseFloor(Duration drive,
                                       PauseRules const &rules) const
     {
+        return pauseFloor(state_, drive, rules);
+    }
+
+    /**
+     * pauseFloor() of a walk in the given state, as a route caches it.
+     */
+    [[nodiscard]] static Duration
+    pauseFloor(State const &state, Duration drive, PauseRules const &rules)
+    {
         auto const needed = [&](Duration used, Duration limit)
         {
             if (limit <= 0 || limit == std::numeric_limits<Duration>::max())
@@ -333,10 +342,10 @@ public:
         };
 
         auto const rests
-            = needed(state_.periodDrive,
+            = needed(state.periodDrive,
                      std::max(rules.duty.drive, rules.duty.extendedDrive));
         auto const pauses
-            = std::max(needed(state_.clockDrive, rules.breaks.drive), rests);
+            = std::max(needed(state.clockDrive, rules.breaks.drive), rests);
         auto const shortest = std::min(rules.restDuration, rules.breakDuration);
         return rests * (rules.restDuration - shortest) + pauses * shortest;
     }

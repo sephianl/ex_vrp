@@ -40,7 +40,9 @@ ex_vrp::Cost fixedCostDelta(ex_vrp::search::Route::Node *node, size_t incoming)
 }
 }  // namespace
 
-ex_vrp::Cost SwapTails::tailFloor(Route::Node *keep,
+template <typename Features>
+ex_vrp::Cost SwapTails::tailFloor([[maybe_unused]] Features features,
+                                  Route::Node *keep,
                                   Route::Node *give,
                                   CostEvaluator const &costEvaluator) const
 {
@@ -62,9 +64,11 @@ ex_vrp::Cost SwapTails::tailFloor(Route::Node *keep,
 
     // The proposals fold the end depot as a lone node, whose least duration
     // is no more than the travel to it: only the kept head's own counts.
-    floor.duration = route->before(keep->idx()).floorDuration(route);
+    auto const head = route->before(keep->idx()).floorDuration(route);
+    floor.duration = head;
     auto penalty = route->penaltyCost();
     auto prev = keep->client();
+    Duration service = 0;
 
     if (first <= last)
     {
@@ -72,6 +76,7 @@ ex_vrp::Cost SwapTails::tailFloor(Route::Node *keep,
         auto const firstLoc = (*source)[first]->client();
         floor.distance += dist(prev, firstLoc) + tail.distance;
         floor.duration += dur(prev, firstLoc) + tail.duration;
+        service = tail.service;
         prev = (*source)[last]->client();
 
         if (data.hasPenaltyChannel())
@@ -86,6 +91,14 @@ ex_vrp::Cost SwapTails::tailFloor(Route::Node *keep,
     auto const endLoc = (*route)[end]->client();
     floor.distance += dist(prev, endLoc);
     floor.duration += dur(prev, endLoc);
+
+    if constexpr (!Features::breakFree)
+        if (route->hasRestRule())
+        {
+            auto const work = floor.duration - head;
+            floor.duration
+                = route->restedFloor(keep->idx(), end, work, work - service);
+        }
 
     return costEvaluator.deltaFloor(
         route, floor.distance, floor.duration, penalty);
@@ -138,16 +151,25 @@ ex_vrp::Cost SwapTails::evaluate(Route::Node *U,
         deltaCost += fixedCostDelta(V, clientsAfter(U));
     }
 
-    if (uRoute->floorsProposals() && vRoute->floorsProposals()
-        && uRoute->profile() == vRoute->profile())
-        if (auto const floor = deltaCost + tailFloor(U, V, costEvaluator)
-                               + tailFloor(V, U, costEvaluator);
-            floor >= 0)
-            return floor;
+    auto const floors = uRoute->floorsProposals() && vRoute->floorsProposals()
+                        && uRoute->profile() == vRoute->profile();
 
     withFeatures(data,
                  [&](auto features)
-                 { addTailsCost(features, U, V, costEvaluator, deltaCost); });
+                 {
+                     if (floors)
+                         if (auto const floor
+                             = deltaCost
+                               + tailFloor(features, U, V, costEvaluator)
+                               + tailFloor(features, V, U, costEvaluator);
+                             floor >= 0)
+                         {
+                             deltaCost = floor;
+                             return;
+                         }
+
+                     addTailsCost(features, U, V, costEvaluator, deltaCost);
+                 });
 
     return deltaCost;
 }

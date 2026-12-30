@@ -659,6 +659,19 @@ Route::SegmentBetween::durationWithBreaks(size_t profile,
     return durSegment;
 }
 
+ex_vrp::Duration
+Route::restedFloor(size_t from, size_t to, Duration work, Duration drive) const
+{
+    assert(!dirty && hasRestRule_ && !hasBreaks_ && !hasReloads_);
+    assert(from < to && to < visits.size());
+
+    auto const tailTravel = travel_ - travelTo_[to];
+    auto const tailService = clientService_ - serviceTo_[to - 1];
+    return restedBefore_[from].durationFloor() + tailTravel + tailService + work
+           + PauseWalk::pauseFloor(
+               walkAt_[from], drive + tailTravel, pauseRules_);
+}
+
 ex_vrp::DurationSegment Route::updatePauses(size_t from)
 {
     auto const size = nodes.size();

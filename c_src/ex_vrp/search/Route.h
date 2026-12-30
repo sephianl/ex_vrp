@@ -1367,9 +1367,29 @@ public:
      * What this route keeps when it drops the nodes strictly between ``from``
      * and ``to`` and the edges around them, as a proposal that splices a
      * segment in between them does. Only for routes without breaks, whose
-     * nodes are their own locations.
+     * nodes are their own locations. Under a rest rule its duration is no
+     * floor: see restedFloor().
      */
     [[nodiscard]] inline Kept kept(size_t from, size_t to) const;
+
+    /**
+     * Under a rest rule, the least a proposal lasts that keeps this route's
+     * nodes up to ``from`` and from ``to`` on, and splices in between them
+     * ``work`` of travel and service, ``drive`` of it travel. The kept head
+     * lasts what the route's walk made of it, pauses included; the rest only
+     * its travel and service, since the pauses the proposal's walk places
+     * there may take the place of its waiting, plus the least those pauses
+     * last (PauseWalk::pauseFloor()). Only for routes without breaks or
+     * reloads.
+     */
+    [[nodiscard, gnu::noinline]] Duration
+    restedFloor(size_t from, size_t to, Duration work, Duration drive) const;
+
+    /**
+     * @return Whether this route's vehicle type has a rest rule, whose walk
+     *         places the route's breaks and rests.
+     */
+    [[nodiscard]] bool hasRestRule() const { return hasRestRule_; }
 
     /**
      * The edges and clients along nodes [first, last] of this route, which
@@ -1383,9 +1403,10 @@ public:
      * Whether a floor built on kept() can rule out a proposal on this route:
      * the route holds no breaks, and carries no excess that the proposal
      * might shed, which would leave the floor too low to rule anything out.
-     * Nor is it under a break or rest rule: the pauses those place are most
-     * of what such a proposal costs over the floor, which then rarely rules
-     * a move out and only adds to the evaluations it does not.
+     * Nor is it under a break rule without a rest rule: the breaks it lacks
+     * are most of what such a proposal costs over the floor. Under a rest
+     * rule the floor counts the pauses too (restedFloor()), except with
+     * reloads, which the walk finalises at.
      */
     [[nodiscard]] inline bool floorsProposals() const;
 
@@ -2399,7 +2420,8 @@ Route::Kept Route::stretch(size_t first, size_t last) const
 bool Route::floorsProposals() const
 {
     assert(!dirty);
-    return !hasBreaks_ && !hasDeltaExcess_ && !hasBreakRule_ && !hasRestRule_;
+    return !hasBreaks_ && !hasDeltaExcess_ && (!hasBreakRule_ || hasRestRule_)
+           && !(hasRestRule_ && hasReloads_);
 }
 
 Cost Route::distanceCost() const

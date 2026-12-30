@@ -31,8 +31,11 @@ class SwapTails : public NodeOperator
 
     // CostEvaluator::deltaFloor() of keep's route with its tail after keep
     // swapped for give's tail after give, from a few lookups. Only for two
-    // routes that floorsProposals() on one profile.
-    Cost tailFloor(Route::Node *keep,
+    // routes that floorsProposals() on one profile. A break-free model has no
+    // rest rule to floor.
+    template <typename Features>
+    Cost tailFloor(Features features,
+                   Route::Node *keep,
                    Route::Node *give,
                    CostEvaluator const &costEvaluator) const;
 

@@ -2,11 +2,30 @@
 
 #include "Segments.h"
 
+#include <algorithm>
 #include <cassert>
 #include <limits>
 
 namespace
 {
+// Under a rest rule, the least the route lasts with U inserted after V
+// (Route::restedFloor()), which can top the pause-free duration the merged
+// segments give, as pauses only lengthen the route.
+ex_vrp::Duration restedInsertFloor(ex_vrp::search::Route::Node *U,
+                                   ex_vrp::search::Route::Node *V,
+                                   ex_vrp::ProblemData const &data)
+{
+    auto const *route = V->route();
+    auto const &dur = data.durationMatrix(route->profile());
+    auto const client = U->client();
+    ex_vrp::ProblemData::Client const &clientData = data.location(client);
+
+    auto const travel = dur(V->client(), client)
+                        + dur(client, (*route)[V->idx() + 1]->client());
+    return route->restedFloor(
+        V->idx(), V->idx() + 1, travel + clientData.serviceDuration, travel);
+}
+
 // Whether inserting U after V provably adds `out` or more to `out`, which
 // then must stay below zero for the insertion to win. Works up a lower bound
 // on the delta in steps, cheapest first, stopping once one rules the move
@@ -74,8 +93,13 @@ bool insertRuledOut(ex_vrp::search::Route::Node *U,
                                after.duration<false>(profile, vehicleType)));
 
     if (route->hasDurationBound())
-        out += route->unitDurationCost()
-               * static_cast<ex_vrp::Cost>(ds.duration());
+    {
+        auto duration = ds.duration();
+        if (route->hasRestRule())
+            duration = std::max(duration, restedInsertFloor(U, V, data));
+
+        out += route->unitDurationCost() * static_cast<ex_vrp::Cost>(duration);
+    }
 
     out += costEvaluator.twPenalty(ds.timeWarp(route->maxDuration()));
     return out >= 0;

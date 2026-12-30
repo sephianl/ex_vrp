@@ -57,8 +57,10 @@ template <size_t N, size_t M> class Exchange : public NodeOperator
     // and from `until` on, with the `count` clients of `source` from `first`
     // spliced in between: what both proposals of a cross-route move fold, from
     // a few lookups. Only for a route that floorsProposals(), and a source
-    // without breaks.
-    Cost spliceFloor(Route const *route,
+    // without breaks. A break-free model has no rest rule to floor.
+    template <typename Features>
+    Cost spliceFloor(Features features,
+                     Route const *route,
                      size_t from,
                      size_t until,
                      Route const *source,
@@ -138,7 +140,9 @@ bool Exchange<N, M>::keepsShipments(Route::Node *U, Route::Node *V) const
 }
 
 template <size_t N, size_t M>
-Cost Exchange<N, M>::spliceFloor(Route const *route,
+template <typename Features>
+Cost Exchange<N, M>::spliceFloor([[maybe_unused]] Features features,
+                                 Route const *route,
                                  size_t from,
                                  size_t until,
                                  Route const *source,
@@ -170,13 +174,19 @@ Cost Exchange<N, M>::spliceFloor(Route const *route,
     Duration duration = 0;
     if (route->hasDurationBound())
     {
-        duration = kept.duration + along(data.durationMatrix(profile));
+        auto const travel = along(data.durationMatrix(profile));
+        duration = kept.duration + travel;
         for (size_t idx = first; idx != first + count; ++idx)
         {
             ProblemData::Client const &client
                 = data.location((*source)[idx]->client());
             duration += client.serviceDuration;
         }
+
+        if constexpr (!Features::breakFree)
+            if (route->hasRestRule())
+                duration = route->restedFloor(
+                    from, until, duration - kept.duration, travel);
     }
 
     auto penalty = route->penaltyCost();
@@ -223,7 +233,8 @@ Cost Exchange<N, M>::evalRelocateMove(Features features,
 
         if (uRoute->numBreaks() == 0 && vRoute->floorsProposals())
             if (auto const floor = deltaCost
-                                   + spliceFloor(vRoute,
+                                   + spliceFloor(features,
+                                                 vRoute,
                                                  V->idx(),
                                                  V->idx() + 1,
                                                  uRoute,
@@ -285,14 +296,16 @@ Cost Exchange<N, M>::evalSwapMove(Features features,
         auto const *vRoute = V->route();
 
         if (uRoute->floorsProposals() && vRoute->floorsProposals())
-            if (auto const floor = spliceFloor(uRoute,
+            if (auto const floor = spliceFloor(features,
+                                               uRoute,
                                                U->idx() - 1,
                                                U->idx() + N,
                                                vRoute,
                                                V->idx(),
                                                M,
                                                costEvaluator)
-                                   + spliceFloor(vRoute,
+                                   + spliceFloor(features,
+                                                 vRoute,
                                                  V->idx() - 1,
                                                  V->idx() + M,
                                                  uRoute,

@@ -41,7 +41,11 @@ void RelocateWithDepot::setFloor(Cost fixedCost,
     if (U != n(V) && uRoute != vRoute)
     {
         ProblemData::Client const &client = data.location(U->client());
-        kept.duration += client.serviceDuration;
+        kept.duration
+            = vRoute->hasRestRule()
+                  ? vRoute->restedFloor(
+                        V->idx(), V->idx() + 1, client.serviceDuration, 0)
+                  : kept.duration + client.serviceDuration;
         extra += removal_(U, costEvaluator);
         if (data.hasPenaltyChannel())
             penalty += uRoute->at(U->idx()).penalty(vRoute->profile(),
@@ -59,6 +63,8 @@ void RelocateWithDepot::setFloor(Cost fixedCost,
         kept.duration = kept.travel + kept.service + dur(prevU, nextU)
                         - dur(prevU, floor_.u) - dur(floor_.u, nextU);
     }
+    else if (vRoute->hasRestRule())
+        kept.duration = vRoute->restedFloor(V->idx(), V->idx() + 1, 0, 0);
 
     floor_.base = extra
                   + costEvaluator.deltaFloor(
