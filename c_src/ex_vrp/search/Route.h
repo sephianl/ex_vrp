@@ -353,13 +353,16 @@ public:
          * ``max_distance``; per-trip violations are reported separately by
          * ``tripExcessDistance()``.
          */
-        std::pair<Cost, Distance> distance() const;
+        [[gnu::always_inline]] inline std::pair<Cost, Distance>
+        distance() const;
 
         /**
          * Returns the proposed route's distance in excess of
-         * ``max_distance_per_trip``, summed over its trips.
+         * ``max_distance_per_trip``, summed over its trips. Inline, so that a
+         * model without the cap pays one compare, not a call, on every
+         * evaluation; the fold behind it stays out of line.
          */
-        Distance tripExcessDistance() const;
+        [[gnu::always_inline]] inline Distance tripExcessDistance() const;
 
         /**
          * Returns the total location penalty of the proposed route. A sum of
@@ -416,10 +419,15 @@ public:
          * drives, plus its clients' service. Waiting, breaks, depot service,
          * missing breaks, overtime and time warp only add to that.
          */
-        Cost durationFloorCost() const;
+        [[gnu::always_inline]] inline Cost durationFloorCost() const;
 
     private:
-        template <bool WithBreaks> Duration foldFloor() const;
+        template <bool WithBreaks>
+        [[gnu::always_inline]] inline Duration foldFloor() const;
+
+        [[gnu::noinline]] Duration foldFloorWithBreaks() const;
+
+        [[gnu::noinline]] Distance foldTripExcessDistance() const;
     };
 
     /**
@@ -697,7 +705,8 @@ private:
         template <bool WithBreaks = true>
         [[gnu::always_inline]] inline Distance distance(size_t profile) const;
         inline TripDistance tripDistance(size_t profile) const;
-        inline Cost penalty(size_t profile, size_t vehicleType) const;
+        [[gnu::always_inline]] inline Cost penalty(size_t profile,
+                                                   size_t vehicleType) const;
         template <bool WithBreaks = true>
         inline DurationSegment duration(size_t profile,
                                         size_t vehicleType) const;
@@ -2803,14 +2812,19 @@ Distance Route::Proposal<Segments...>::tripExcessDistance() const
     // hasDistanceCost() is true for anyone paying per unit of distance, so
     // deltaCost reaches this on every evaluation, and for every model that
     // leaves the cap unset the answer is a single load and compare away.
-    auto const maxPerTrip = route()->maxDistancePerTrip();
-
-    if (maxPerTrip == std::numeric_limits<Distance>::max())
+    if (route()->maxDistancePerTrip() == std::numeric_limits<Distance>::max())
         return 0;
 
+    return foldTripExcessDistance();
+}
+
+template <Segment... Segments>
+Distance Route::Proposal<Segments...>::foldTripExcessDistance() const
+{
     if (empty())
         return 0;
 
+    auto const maxPerTrip = route()->maxDistancePerTrip();
     auto const &data = route()->data;
     auto const profile = route()->profile();
     auto const &matrix = data.distanceMatrix(profile);
@@ -3107,8 +3121,14 @@ Cost Route::Proposal<Segments...>::durationFloorCost() const
     if (!route->hasDurationBound_ || empty())
         return 0;
 
-    auto const floor = withBreaks_ ? foldFloor<true>() : foldFloor<false>();
+    auto const floor = withBreaks_ ? foldFloorWithBreaks() : foldFloor<false>();
     return route->unitDurationCost() * static_cast<Cost>(floor);
+}
+
+template <Segment... Segments>
+Duration Route::Proposal<Segments...>::foldFloorWithBreaks() const
+{
+    return foldFloor<true>();
 }
 
 template <Segment... Segments>
