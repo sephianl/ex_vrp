@@ -93,7 +93,15 @@ tasks:
     cmds:
       # Objects live under MIX_APP_PATH; c_src/obj is only used by a standalone
       # make, outside mix. Both are listed so either layout is cleaned.
-      - rm -rf _build/*/lib/ex_vrp/priv _build/*/lib/ex_vrp/obj c_src/obj priv/*.so
+      - rm -rf _build/*/lib/ex_vrp/priv _build/*/lib/ex_vrp/obj c_src/obj c_src/obj_pgo priv/*.so
+
+  nif:pgo:
+    desc: Build the NIF with profile-guided optimisation, trained on `mix pgo.train`'s instances
+    cmds:
+      - rm -rf c_src/pgo
+      - PGO=generate mix compile
+      - PGO=generate mix pgo.train
+      - PGO=use mix compile
 
   clean:
     desc: Clean all build artifacts

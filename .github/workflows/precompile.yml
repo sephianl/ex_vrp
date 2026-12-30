@@ -29,7 +29,21 @@ jobs:
           otp-version: ${{ matrix.otp }}
           elixir-version: ${{ matrix.elixir }}
       - run: mix deps.get
+      # Profile-guided optimisation (`task nif:pgo`, Makefile): a dev build records which
+      # branches and calls `mix pgo.train`'s solves take, and the precompile below builds
+      # from that record. Both must run in this checkout: GCC keys the record by the
+      # objects' absolute paths, which PGO builds keep in c_src/obj_pgo whatever the env.
+      - name: Train the NIF's profile
+        env:
+          MIX_ENV: dev
+          PGO: generate
+        run: |
+          mix deps.get
+          mix compile
+          mix pgo.train
       - name: Precompile
+        env:
+          PGO: use
         run: |
           export ELIXIR_MAKE_CACHE_DIR=$(pwd)/cache
           mkdir -p "$ELIXIR_MAKE_CACHE_DIR"
