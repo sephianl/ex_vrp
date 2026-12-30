@@ -39,12 +39,16 @@ template <size_t N, size_t M> class Exchange : public NodeOperator
     mutable RemovalDelta<N> removal_;
 
     // Special case that's applied when M == 0
-    Cost evalRelocateMove(Route::Node *U,
+    template <typename Features>
+    Cost evalRelocateMove(Features features,
+                          Route::Node *U,
                           Route::Node *V,
                           CostEvaluator const &costEvaluator) const;
 
     // Applied when M != 0
-    Cost evalSwapMove(Route::Node *U,
+    template <typename Features>
+    Cost evalSwapMove(Features features,
+                      Route::Node *U,
                       Route::Node *V,
                       CostEvaluator const &costEvaluator) const;
 
@@ -120,7 +124,9 @@ bool Exchange<N, M>::keepsShipments(Route::Node *U, Route::Node *V) const
 }
 
 template <size_t N, size_t M>
-Cost Exchange<N, M>::evalRelocateMove(Route::Node *U,
+template <typename Features>
+Cost Exchange<N, M>::evalRelocateMove(Features features,
+                                      Route::Node *U,
                                       Route::Node *V,
                                       CostEvaluator const &costEvaluator) const
 {
@@ -146,9 +152,10 @@ Cost Exchange<N, M>::evalRelocateMove(Route::Node *U,
         deltaCost += removal_(U, costEvaluator);
 
         auto const vProposal
-            = Route::Proposal(vRoute->before(V->idx()),
-                              uRoute->between(U->idx(), U->idx() + N - 1),
-                              vRoute->after(V->idx() + 1));
+            = Route::propose(features,
+                             vRoute->before(V->idx()),
+                             uRoute->between(U->idx(), U->idx() + N - 1),
+                             vRoute->after(V->idx() + 1));
 
         // deltaCost floors the proposal's duration itself.
         costEvaluator.deltaCost(deltaCost, vProposal);
@@ -160,24 +167,28 @@ Cost Exchange<N, M>::evalRelocateMove(Route::Node *U,
         if (U->idx() < V->idx())
             costEvaluator.deltaCost(
                 deltaCost,
-                Route::Proposal(route->before(U->idx() - 1),
-                                route->between(U->idx() + N, V->idx()),
-                                route->between(U->idx(), U->idx() + N - 1),
-                                route->after(V->idx() + 1)));
+                Route::propose(features,
+                               route->before(U->idx() - 1),
+                               route->between(U->idx() + N, V->idx()),
+                               route->between(U->idx(), U->idx() + N - 1),
+                               route->after(V->idx() + 1)));
         else
             costEvaluator.deltaCost(
                 deltaCost,
-                Route::Proposal(route->before(V->idx()),
-                                route->between(U->idx(), U->idx() + N - 1),
-                                route->between(V->idx() + 1, U->idx() - 1),
-                                route->after(U->idx() + N)));
+                Route::propose(features,
+                               route->before(V->idx()),
+                               route->between(U->idx(), U->idx() + N - 1),
+                               route->between(V->idx() + 1, U->idx() - 1),
+                               route->after(U->idx() + N)));
     }
 
     return deltaCost;
 }
 
 template <size_t N, size_t M>
-Cost Exchange<N, M>::evalSwapMove(Route::Node *U,
+template <typename Features>
+Cost Exchange<N, M>::evalSwapMove(Features features,
+                                  Route::Node *U,
                                   Route::Node *V,
                                   CostEvaluator const &costEvaluator) const
 {
@@ -192,14 +203,16 @@ Cost Exchange<N, M>::evalSwapMove(Route::Node *U,
         auto const *vRoute = V->route();
 
         auto const uProposal
-            = Route::Proposal(uRoute->before(U->idx() - 1),
-                              vRoute->between(V->idx(), V->idx() + M - 1),
-                              uRoute->after(U->idx() + N));
+            = Route::propose(features,
+                             uRoute->before(U->idx() - 1),
+                             vRoute->between(V->idx(), V->idx() + M - 1),
+                             uRoute->after(U->idx() + N));
 
         auto const vProposal
-            = Route::Proposal(vRoute->before(V->idx() - 1),
-                              uRoute->between(U->idx(), U->idx() + N - 1),
-                              vRoute->after(V->idx() + M));
+            = Route::propose(features,
+                             vRoute->before(V->idx() - 1),
+                             uRoute->between(U->idx(), U->idx() + N - 1),
+                             vRoute->after(V->idx() + M));
 
         costEvaluator.deltaCost(deltaCost, uProposal, vProposal);
     }
@@ -210,19 +223,21 @@ Cost Exchange<N, M>::evalSwapMove(Route::Node *U,
         if (U->idx() < V->idx())
             costEvaluator.deltaCost(
                 deltaCost,
-                Route::Proposal(route->before(U->idx() - 1),
-                                route->between(V->idx(), V->idx() + M - 1),
-                                route->between(U->idx() + N, V->idx() - 1),
-                                route->between(U->idx(), U->idx() + N - 1),
-                                route->after(V->idx() + M)));
+                Route::propose(features,
+                               route->before(U->idx() - 1),
+                               route->between(V->idx(), V->idx() + M - 1),
+                               route->between(U->idx() + N, V->idx() - 1),
+                               route->between(U->idx(), U->idx() + N - 1),
+                               route->after(V->idx() + M)));
         else
             costEvaluator.deltaCost(
                 deltaCost,
-                Route::Proposal(route->before(V->idx() - 1),
-                                route->between(U->idx(), U->idx() + N - 1),
-                                route->between(V->idx() + M, U->idx() - 1),
-                                route->between(V->idx(), V->idx() + M - 1),
-                                route->after(U->idx() + N)));
+                Route::propose(features,
+                               route->before(V->idx() - 1),
+                               route->between(U->idx(), U->idx() + N - 1),
+                               route->between(V->idx() + M, U->idx() - 1),
+                               route->between(V->idx(), V->idx() + M - 1),
+                               route->after(U->idx() + N)));
     }
 
     return deltaCost;
@@ -251,7 +266,10 @@ Cost Exchange<N, M>::evaluate(Route::Node *U,
         if (U == n(V))
             return 0;
 
-        return evalRelocateMove(U, V, costEvaluator);
+        return withFeatures(
+            data,
+            [&](auto features)
+            { return evalRelocateMove(features, U, V, costEvaluator); });
     }
     else
     {
@@ -262,7 +280,10 @@ Cost Exchange<N, M>::evaluate(Route::Node *U,
         if (adjacent(U, V))
             return 0;
 
-        return evalSwapMove(U, V, costEvaluator);
+        return withFeatures(
+            data,
+            [&](auto features)
+            { return evalSwapMove(features, U, V, costEvaluator); });
     }
 }
 

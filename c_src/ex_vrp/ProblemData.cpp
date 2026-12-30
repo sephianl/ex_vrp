@@ -1432,6 +1432,14 @@ ProblemData::ProblemData(std::vector<Client> clients,
       isRest_(clientFlags(depots_.size(), clients_, &Client::isRest)),
       hasBreaks_(std::find(isBreak_.begin(), isBreak_.end(), true)
                  != isBreak_.end()),
+      isBreakFree_(!hasBreaks_
+                   && std::none_of(vehicleTypes_.begin(),
+                                   vehicleTypes_.end(),
+                                   [](VehicleType const &vehicleType)
+                                   {
+                                       return vehicleType.hasBreakRule()
+                                              || vehicleType.hasRestRule();
+                                   })),
       shipmentOf_(
           shipmentOfLocation(depots_.size() + clients_.size(), shipments_)),
       shipmentLoads_(signedShipmentLoads(

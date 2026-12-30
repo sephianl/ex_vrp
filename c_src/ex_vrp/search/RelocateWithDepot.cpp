@@ -7,7 +7,9 @@
 
 using ex_vrp::search::RelocateWithDepot;
 
-void RelocateWithDepot::evalDepotBefore(Cost fixedCost,
+template <typename Features>
+void RelocateWithDepot::evalDepotBefore(Features features,
+                                        Cost fixedCost,
                                         Route::Node *U,
                                         Route::Node *V,
                                         CostEvaluator const &costEvaluator)
@@ -26,10 +28,11 @@ void RelocateWithDepot::evalDepotBefore(Cost fixedCost,
             auto deltaCost = fixedCost + depotData.reloadCost + removal;
             costEvaluator.deltaCost(
                 deltaCost,
-                Route::Proposal(vRoute->before(V->idx()),
-                                ReloadDepotSegment(data, depot),
-                                uRoute->at(U->idx()),
-                                vRoute->after(V->idx() + 1)));
+                Route::propose(features,
+                               vRoute->before(V->idx()),
+                               ReloadDepotSegment(data, depot),
+                               uRoute->at(U->idx()),
+                               vRoute->after(V->idx() + 1)));
 
             if (deltaCost < move_.cost)
                 move_ = {deltaCost, MoveType::DEPOT_U, depot};
@@ -45,19 +48,21 @@ void RelocateWithDepot::evalDepotBefore(Cost fixedCost,
             if (U->idx() < V->idx())
                 costEvaluator.deltaCost(
                     deltaCost,
-                    Route::Proposal(route->before(U->idx() - 1),
-                                    route->between(U->idx() + 1, V->idx()),
-                                    ReloadDepotSegment(data, depot),
-                                    route->at(U->idx()),
-                                    route->after(V->idx() + 1)));
+                    Route::propose(features,
+                                   route->before(U->idx() - 1),
+                                   route->between(U->idx() + 1, V->idx()),
+                                   ReloadDepotSegment(data, depot),
+                                   route->at(U->idx()),
+                                   route->after(V->idx() + 1)));
             else
                 costEvaluator.deltaCost(
                     deltaCost,
-                    Route::Proposal(route->before(V->idx()),
-                                    ReloadDepotSegment(data, depot),
-                                    route->at(U->idx()),
-                                    route->between(V->idx() + 1, U->idx() - 1),
-                                    route->after(U->idx() + 1)));
+                    Route::propose(features,
+                                   route->before(V->idx()),
+                                   ReloadDepotSegment(data, depot),
+                                   route->at(U->idx()),
+                                   route->between(V->idx() + 1, U->idx() - 1),
+                                   route->after(U->idx() + 1)));
 
             if (deltaCost < move_.cost)
                 move_ = {deltaCost, MoveType::DEPOT_U, depot};
@@ -65,7 +70,9 @@ void RelocateWithDepot::evalDepotBefore(Cost fixedCost,
     }
 }
 
-void RelocateWithDepot::evalDepotAfter(Cost fixedCost,
+template <typename Features>
+void RelocateWithDepot::evalDepotAfter(Features features,
+                                       Cost fixedCost,
                                        Route::Node *U,
                                        Route::Node *V,
                                        CostEvaluator const &costEvaluator)
@@ -84,10 +91,11 @@ void RelocateWithDepot::evalDepotAfter(Cost fixedCost,
             Cost deltaCost = fixedCost + depotData.reloadCost + removal;
             costEvaluator.deltaCost(
                 deltaCost,
-                Route::Proposal(vRoute->before(V->idx()),
-                                uRoute->at(U->idx()),
-                                ReloadDepotSegment(data, depot),
-                                vRoute->after(V->idx() + 1)));
+                Route::propose(features,
+                               vRoute->before(V->idx()),
+                               uRoute->at(U->idx()),
+                               ReloadDepotSegment(data, depot),
+                               vRoute->after(V->idx() + 1)));
 
             if (deltaCost < move_.cost)
                 move_ = {deltaCost, MoveType::U_DEPOT, depot};
@@ -103,19 +111,21 @@ void RelocateWithDepot::evalDepotAfter(Cost fixedCost,
             if (U->idx() < V->idx())
                 costEvaluator.deltaCost(
                     deltaCost,
-                    Route::Proposal(route->before(U->idx() - 1),
-                                    route->between(U->idx() + 1, V->idx()),
-                                    route->at(U->idx()),
-                                    ReloadDepotSegment(data, depot),
-                                    route->after(V->idx() + 1)));
+                    Route::propose(features,
+                                   route->before(U->idx() - 1),
+                                   route->between(U->idx() + 1, V->idx()),
+                                   route->at(U->idx()),
+                                   ReloadDepotSegment(data, depot),
+                                   route->after(V->idx() + 1)));
             else
                 costEvaluator.deltaCost(
                     deltaCost,
-                    Route::Proposal(route->before(V->idx()),
-                                    route->at(U->idx()),
-                                    ReloadDepotSegment(data, depot),
-                                    route->between(V->idx() + 1, U->idx() - 1),
-                                    route->after(U->idx() + 1)));
+                    Route::propose(features,
+                                   route->before(V->idx()),
+                                   route->at(U->idx()),
+                                   ReloadDepotSegment(data, depot),
+                                   route->between(V->idx() + 1, U->idx() - 1),
+                                   route->after(U->idx() + 1)));
 
             if (deltaCost < move_.cost)
                 move_ = {deltaCost, MoveType::U_DEPOT, depot};
@@ -123,7 +133,9 @@ void RelocateWithDepot::evalDepotAfter(Cost fixedCost,
     }
 }
 
-void RelocateWithDepot::evalInPlaceDepot(Route::Node *V,
+template <typename Features>
+void RelocateWithDepot::evalInPlaceDepot(Features features,
+                                         Route::Node *V,
                                          CostEvaluator const &costEvaluator)
 {
     // Insert a depot between V and n(V) without moving any client.
@@ -137,9 +149,10 @@ void RelocateWithDepot::evalInPlaceDepot(Route::Node *V,
         ProblemData::Depot const &depotData = data.location(depot);
         Cost deltaCost = depotData.reloadCost;
         costEvaluator.deltaCost(deltaCost,
-                                Route::Proposal(route->before(V->idx()),
-                                                ReloadDepotSegment(data, depot),
-                                                route->after(V->idx() + 1)));
+                                Route::propose(features,
+                                               route->before(V->idx()),
+                                               ReloadDepotSegment(data, depot),
+                                               route->after(V->idx() + 1)));
 
         if (deltaCost < move_.cost)
             move_ = {deltaCost, MoveType::IN_PLACE, depot};
@@ -179,7 +192,9 @@ ex_vrp::Cost RelocateWithDepot::evaluate(Route::Node *U,
         // Insert depot between V and U: ... V U ... -> ... V depot U ...
         // We only insert a depot, no relocation happens.
         if (!V->isReloadDepot() && !U->isReloadDepot())
-            evalInPlaceDepot(V, costEvaluator);
+            withFeatures(data,
+                         [&](auto features)
+                         { evalInPlaceDepot(features, V, costEvaluator); });
 
         return bestCost();
     }
@@ -188,19 +203,31 @@ ex_vrp::Cost RelocateWithDepot::evaluate(Route::Node *U,
     if (uRoute != vRoute && uRoute->numClients() == 1)  // empty after move
         fixedCost -= uRoute->fixedVehicleCost();
 
+    withFeatures(data,
+                 [&](auto features)
+                 { evalDepotMoves(features, fixedCost, U, V, costEvaluator); });
+
+    return bestCost();
+}
+
+template <typename Features>
+void RelocateWithDepot::evalDepotMoves(Features features,
+                                       Cost fixedCost,
+                                       Route::Node *U,
+                                       Route::Node *V,
+                                       CostEvaluator const &costEvaluator)
+{
     if (!V->isReloadDepot())
         // If V is already a reload depot, there is no point inserting another
         // reload depot directly after it. If V is a start depot, however, that
         // might be OK to deal with initial vehicle load.
-        evalDepotBefore(fixedCost, U, V, costEvaluator);
+        evalDepotBefore(features, fixedCost, U, V, costEvaluator);
 
     if (!n(V)->isReloadDepot())
         // If n(V) is a reload depot, there is no point inserting another reload
         // depot directly before it. If n(V) is the end depot, however, that
         // might be OK to ensure the vehicle returns empty.
-        evalDepotAfter(fixedCost, U, V, costEvaluator);
-
-    return bestCost();
+        evalDepotAfter(features, fixedCost, U, V, costEvaluator);
 }
 
 ex_vrp::Cost RelocateWithDepot::bestCost() const
