@@ -16,6 +16,7 @@
 #include <functional>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace ex_vrp::search
@@ -287,11 +288,46 @@ class LocalSearch
     // a route whose profile forbids it. Dispatches on the operator's own
     // account of which nodes it moves, so it is exact rather than merely safe:
     // an operator moving span nodes from U crosses a forbidden one exactly when
-    // the pair's uFree is below that span.
+    // the pair's uFree is below that span. Only for a restricted reach: an
+    // unrestricted one bars nothing, which tryNodeOp() tests inline.
     bool wouldMoveViolateForbidden(NodeOperator const &nodeOp,
                                    Route::Node const *U,
                                    Route::Node const *V,
                                    ForbiddenReach const &reach) const;
+
+    // The node operators applyNodeOps() tries from call sites of their own,
+    // one per position in nodeOps. The order is fixed for a whole search, so
+    // each site always reaches the same operator and its virtual calls are
+    // predicted, where one loop site cycling through every operator
+    // mispredicts nearly every call. Operators past these positions share a
+    // loop.
+    static constexpr size_t NODE_OP_SITES = 8;
+
+    template <size_t... Site>
+    bool tryNodeOpsAtSites(std::index_sequence<Site...>,
+                           NodeOperator *const *ops,
+                           size_t numOps,
+                           Route::Node *U,
+                           Route::Node *V,
+                           CostEvaluator const &costEvaluator,
+                           ForbiddenReach const &reach);
+
+    // Evaluates nodeOp on (U, V) and makes its move if that improves and may
+    // be made. Returns whether it made the move.
+    [[gnu::always_inline]] inline bool
+    tryNodeOp(NodeOperator &nodeOp,
+              Route::Node *U,
+              Route::Node *V,
+              CostEvaluator const &costEvaluator,
+              ForbiddenReach const &reach);
+
+    // Makes the improving move nodeOp found on (U, V), unless it would split
+    // a same-vehicle group or break a shipment. Returns whether it made it.
+    [[gnu::noinline]] bool applyImproving(NodeOperator &nodeOp,
+                                          Route::Node *U,
+                                          Route::Node *V,
+                                          Cost deltaCost,
+                                          CostEvaluator const &costEvaluator);
 
     // Checks whether the route operators may exchange clients between these
     // two routes, that is, whether every client on each is allowed on the

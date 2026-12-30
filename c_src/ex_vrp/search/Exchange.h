@@ -157,16 +157,16 @@ Cost Exchange<N, M>::spliceFloor([[maybe_unused]] Features features,
     // `until`, over the given matrix.
     auto const along = [&](auto const &matrix)
     {
-        auto prev = (*route)[from]->client();
+        auto prev = route->visit(from);
         std::remove_cvref_t<decltype(matrix(prev, prev))> total = 0;
         for (size_t idx = first; idx != first + count; ++idx)
         {
-            auto const client = (*source)[idx]->client();
+            auto const client = source->visit(idx);
             total += matrix(prev, client);
             prev = client;
         }
 
-        return total + matrix(prev, (*route)[until]->client());
+        return total + matrix(prev, route->visit(until));
     };
 
     auto const distance = kept.distance + along(data.distanceMatrix(profile));
@@ -179,7 +179,7 @@ Cost Exchange<N, M>::spliceFloor([[maybe_unused]] Features features,
         for (size_t idx = first; idx != first + count; ++idx)
         {
             ProblemData::Client const &client
-                = data.location((*source)[idx]->client());
+                = data.location(source->visit(idx));
             duration += client.serviceDuration;
         }
 

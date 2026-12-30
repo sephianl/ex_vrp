@@ -73,11 +73,11 @@ ex_vrp::Cost SwapTails::tailFloor([[maybe_unused]] Features features,
     if (first <= last)
     {
         auto const tail = source->stretch(first, last);
-        auto const firstLoc = (*source)[first]->client();
+        auto const firstLoc = source->visit(first);
         floor.distance += dist(prev, firstLoc) + tail.distance;
         floor.duration += dur(prev, firstLoc) + tail.duration;
         service = tail.service;
-        prev = (*source)[last]->client();
+        prev = source->visit(last);
 
         if (data.hasPenaltyChannel())
             penalty += source->between(first, last)
@@ -88,7 +88,7 @@ ex_vrp::Cost SwapTails::tailFloor([[maybe_unused]] Features features,
         penalty -= route->between(keep->idx() + 1, end - 1)
                        .penalty(profile, route->vehicleType());
 
-    auto const endLoc = (*route)[end]->client();
+    auto const endLoc = route->visit(end);
     floor.distance += dist(prev, endLoc);
     floor.duration += dur(prev, endLoc);
 

@@ -40,8 +40,8 @@ ex_vrp::Cost restedDurationFloor(ex_vrp::search::Route const *route,
     {
         auto const &dur = data.durationMatrix(route->profile());
         ex_vrp::ProblemData::Client const &clientData = data.location(client);
-        auto const travel = dur((*route)[last]->client(), client)
-                            + dur(client, (*route)[next]->client());
+        auto const travel
+            = dur(route->visit(last), client) + dur(client, route->visit(next));
         duration = std::max(
             duration,
             route->restedFloor(
@@ -79,8 +79,8 @@ InsertFloor insertFloor(ex_vrp::search::Route const *route,
 
     auto const profile = route->profile();
     auto const vehicleType = route->vehicleType();
-    auto const from = (*route)[last]->client();
-    auto const to = (*route)[next]->client();
+    auto const from = route->visit(last);
+    auto const to = route->visit(next);
 
     auto const &dist = data.distanceMatrix(profile);
     auto const distance = route->kept(last, next).distance + dist(from, client)
@@ -239,7 +239,7 @@ bool ex_vrp::search::insertCostBelow(Route::Node *U,
     {
         auto const &dur = data.durationMatrix(route->profile());
         auto const from = V->client();
-        auto const to = (*route)[V->idx() + 1]->client();
+        auto const to = route->visit(V->idx() + 1);
         auto const travel = route->travel() - dur(from, to)
                             + dur(from, U->client()) + dur(U->client(), to);
         auto const duration
@@ -311,8 +311,8 @@ bool ex_vrp::search::shipmentInsertionRuledOut(
     auto const profile = route->profile();
     auto const vehicleType = route->vehicleType();
     auto const &dist = data.distanceMatrix(profile);
-    auto const from = (*route)[pickupAfter]->client();
-    auto const to = (*route)[deliveryAfter + 1]->client();
+    auto const from = route->visit(pickupAfter);
+    auto const to = route->visit(deliveryAfter + 1);
 
     auto distance = route->kept(pickupAfter, pickupAfter + 1).distance
                     + dist(from, pickup);
@@ -320,8 +320,8 @@ bool ex_vrp::search::shipmentInsertionRuledOut(
         distance += dist(pickup, delivery) + dist(delivery, to);
     else
     {
-        auto const next = (*route)[pickupAfter + 1]->client();
-        auto const deliveryFrom = (*route)[deliveryAfter]->client();
+        auto const next = route->visit(pickupAfter + 1);
+        auto const deliveryFrom = route->visit(deliveryAfter);
         distance += dist(pickup, next) - dist(deliveryFrom, to)
                     + dist(deliveryFrom, delivery) + dist(delivery, to);
     }
@@ -627,8 +627,8 @@ bool ex_vrp::search::inplaceImproves(Route::Node *U,
     if (route->hasDurationBound() && !data.hasBreaks() && !route->hasReloads())
     {
         auto const &dur = data.durationMatrix(route->profile());
-        auto const prev = (*route)[V->idx() - 1]->client();
-        auto const next = (*route)[V->idx() + 1]->client();
+        auto const prev = route->visit(V->idx() - 1);
+        auto const next = route->visit(V->idx() + 1);
         auto const travel = route->travel() - dur(prev, V->client())
                             - dur(V->client(), next) + dur(prev, U->client())
                             + dur(U->client(), next);
