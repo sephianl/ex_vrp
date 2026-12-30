@@ -122,8 +122,8 @@ of the same route coexist, and mixing them up is the trap:
   return each other to the same solution, so a round that moved breaks only earns another round
   if it lowered `LocalSearch::penalisedCost()`.
 - Their zero matrix rows make a break every client's "nearest" location, so anything that ranks
-  locations must skip them: the C++ `build_neighbours`, `ExVrp.Neighbourhood`, and
-  `SearchSpace::setNeighbours`, which rejects a neighbourhood that lists one.
+  locations must skip them: the C++ `build_neighbours`, and `SearchSpace::setNeighbours`, which
+  rejects a neighbourhood that lists one.
 - Breaks are not clients: `numClients()`/`empty()` and `Proposal::empty()` skip them, so operator
   fixed-cost terms must count clients, not ask whether the next node is a depot (SwapTails,
   Exchange). Delta exactness is covered by `break_nodes_test.exs` and SANITIZE's

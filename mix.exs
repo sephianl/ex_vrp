@@ -116,7 +116,6 @@ defmodule ExVrp.MixProject do
       {:elixir_make, "~> 0.8", runtime: false},
       {:cc_precompiler, "~> 0.1", runtime: false},
       {:fine, "~> 0.2.0"},
-      {:nx, "~> 1.0"},
 
       # Testing
       {:stream_data, "~> 1.0", only: [:test, :dev]},
@@ -184,9 +183,7 @@ defmodule ExVrp.MixProject do
           ExVrp.PenaltyManager.Params,
           ExVrp.IteratedLocalSearch,
           ExVrp.IteratedLocalSearch.Params,
-          ExVrp.PerturbationManager,
-          ExVrp.Neighbourhood,
-          ExVrp.NeighbourhoodParams
+          ExVrp.PerturbationManager
         ],
         Results: [
           ExVrp.Solution,

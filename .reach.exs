@@ -9,8 +9,6 @@
       "ExVrp.MinimiseFleet"
     ],
     search: [
-      "ExVrp.Neighbourhood",
-      "ExVrp.NeighbourhoodParams",
       "ExVrp.PenaltyManager",
       "ExVrp.PerturbationManager",
       "ExVrp.StoppingCriteria"

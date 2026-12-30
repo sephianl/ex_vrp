@@ -1,8 +1,7 @@
 defmodule ExVrp.NeighbourhoodDifferentialTest do
   @moduledoc """
-  Holds both neighbourhoods, `ExVrp.Neighbourhood` in Elixir and the solver's own
-  (`ExVrp.Native.build_neighbours_nif/1`), to a proximity computed here from the model's
-  specification rather than ported from either implementation.
+  Holds the solver's neighbourhood (`ExVrp.Native.build_neighbours_nif/1`) to a proximity
+  computed here from the model's specification rather than ported from the solver.
 
   Proximity of clients i and j is the cheapest edge cost over the vehicle types (unit distance
   cost times distance plus unit duration cost times duration, both from the type's profile),
@@ -31,7 +30,6 @@ defmodule ExVrp.NeighbourhoodDifferentialTest do
 
   alias ExVrp.Model
   alias ExVrp.Native
-  alias ExVrp.Neighbourhood
 
   @moduletag :nif_required
 
@@ -40,25 +38,25 @@ defmodule ExVrp.NeighbourhoodDifferentialTest do
   @group_rank 1.0e300
   @boundary_horizon 1_000
 
-  property "both neighbourhoods are valid nearest-k lists on random small models" do
+  property "the neighbourhood is a valid nearest-k list on random small models" do
     check all(spec <- spec_gen(2..8), max_runs: 200) do
       assert_valid_neighbourhoods(spec)
     end
   end
 
-  property "both neighbourhoods are valid nearest-k lists when the cut has to choose" do
+  property "the neighbourhood is a valid nearest-k list when the cut has to choose" do
     check all(spec <- spec_gen(52..58), max_runs: 10) do
       assert_valid_neighbourhoods(spec)
     end
   end
 
-  property "both neighbourhoods are valid nearest-k lists across the solver's blocks of 256 clients" do
+  property "the neighbourhood is a valid nearest-k list across the solver's blocks of 256 clients" do
     check all(spec <- spec_gen(257..300), max_runs: 3) do
       assert_valid_neighbourhoods(%{spec | group: {:exclusive, [1, length(spec.clients)]}})
     end
   end
 
-  test "both neighbourhoods are valid nearest-k lists at every combination of boundary values" do
+  test "the neighbourhood is a valid nearest-k list at every combination of boundary values" do
     failures =
       boundary_specs()
       |> Task.async_stream(&spec_failures/1, ordered: false, timeout: :infinity)
@@ -83,20 +81,19 @@ defmodule ExVrp.NeighbourhoodDifferentialTest do
     {:ok, problem_data} = spec |> build_model() |> Model.to_problem_data()
     proximity = oracle_proximity(spec)
 
-    Enum.flat_map(
-      [elixir: Neighbourhood.compute_neighbours(problem_data), solver: Native.build_neighbours_nif(problem_data)],
-      fn {implementation, rows} -> row_failures(implementation, rows, spec, proximity) end
-    )
+    problem_data
+    |> Native.build_neighbours_nif()
+    |> row_failures(spec, proximity)
   end
 
-  defp row_failures(implementation, rows, spec, proximity) do
+  defp row_failures(rows, spec, proximity) do
     clients = client_locations(spec)
     k = min(@solver_neighbours, length(clients) - 1)
 
     rows
     |> Enum.with_index()
     |> Enum.reject(fn {row, location} -> valid_row?(row, location, clients, k, proximity) end)
-    |> Enum.map(fn {row, location} -> %{implementation: implementation, location: location, row: row} end)
+    |> Enum.map(fn {row, location} -> %{location: location, row: row} end)
   end
 
   defp valid_row?(row, 0 = _depot, _clients, _k, _proximity), do: row == []

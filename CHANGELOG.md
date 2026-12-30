@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Removed
+
+- **`ExVrp.Neighbourhood` and `ExVrp.NeighbourhoodParams`, and with them the `nx`
+  dependency.** The solver never called them: it builds its neighbourhood in C++ when it
+  creates its local search, and the tests now check that one directly.
+
 ### Changed
 
 - **The search runs 27% fewer instructions per iteration** (median of `mix bench.speed`,
