@@ -72,6 +72,48 @@ concept Segment = requires(T arg,
     { arg.load(dimension) } -> std::convertible_to<LoadSegment>;
 };
 
+// What a Route::BasicProposal knows of the model at compile time. An operator
+// that evaluates many moves picks one once per evaluation, from
+// ProblemData::isBreakFree(), so that each copy of its folds holds only the
+// code its models run, and inlines all of it.
+namespace features
+{
+// Any model, decided at run time; the break folds stay out of line so that
+// they cost break-free models nothing. For callers outside the hot path.
+struct Any
+{
+    static constexpr bool breakFree = false;
+    static constexpr bool inlineBreaks = false;
+};
+
+// A model without breaks and without break or rest rules.
+struct BreakFree
+{
+    static constexpr bool breakFree = true;
+    static constexpr bool inlineBreaks = false;
+};
+
+// A model with breaks or break or rest rules: its folds inline the break
+// lookups, which nearly every proposal on such a model runs.
+struct Pauses
+{
+    static constexpr bool breakFree = false;
+    static constexpr bool inlineBreaks = true;
+};
+}  // namespace features
+
+// Calls `fn` with the features for `data`: pattern matching on the model,
+// once, so that everything `fn` instantiates knows them at compile time.
+template <typename Fn>
+[[gnu::always_inline]] inline decltype(auto)
+withFeatures(ProblemData const &data, Fn &&fn)
+{
+    if (data.isBreakFree())
+        return fn(features::BreakFree{});
+
+    return fn(features::Pauses{});
+}
+
 // Continues `clocks`, which start where the route does, over the edge into a
 // located segment. A segment that can hold reset legs walks them from the
 // stretches it continues; any other is one stretch, which merges exactly.
@@ -285,7 +327,7 @@ public:
      *    The member functions may shortcut if they detect that a particular
      *    statistic has no impact on the newly proposed route's cost.
      */
-    template <Segment... Segments> class Proposal
+    template <typename Features, Segment... Segments> class BasicProposal
     {
         std::tuple<Segments...> segments_;
 
@@ -349,7 +391,7 @@ public:
     public:
         // Every move evaluation builds a Proposal, so its constructor must not
         // become a call. GCC leaves the size and break folds out of line.
-        [[gnu::always_inline]] inline Proposal(Segments &&...segments);
+        [[gnu::always_inline]] inline BasicProposal(Segments &&...segments);
 
         /**
          * The proposal's route. This is the route associated with the first
@@ -439,7 +481,23 @@ public:
         [[gnu::noinline]] Duration foldFloorWithBreaks() const;
 
         [[gnu::noinline]] Distance foldTripExcessDistance() const;
+
+        // countBreaks(), inline for models whose proposals all count.
+        [[gnu::always_inline]] inline size_t sumBreaks() const;
     };
+
+    // A proposal for any model; see features::Any.
+    template <Segment... Segments>
+    using Proposal = BasicProposal<features::Any, Segments...>;
+
+    // A proposal whose folds know the model's features; see withFeatures().
+    template <typename Features, Segment... Segments>
+    [[gnu::always_inline]] static inline BasicProposal<Features, Segments...>
+    propose(Features, Segments &&...segments)
+    {
+        return BasicProposal<Features, Segments...>(
+            std::forward<Segments>(segments)...);
+    }
 
     /**
      * Light wrapper class around a client or depot location. This class tracks
@@ -2730,15 +2788,21 @@ Route::SegmentBetween Route::between(size_t start, size_t end) const
     return {*this, start, end};
 }
 
-template <Segment... Segments>
-Route::Proposal<Segments...>::Proposal(Segments &&...segments)
+template <typename Features, Segment... Segments>
+Route::BasicProposal<Features, Segments...>::BasicProposal(
+    Segments &&...segments)
     : segments_(std::forward<Segments>(segments)...)
 {
     static_assert(sizeof...(Segments) > 0, "Proposal cannot be empty.");
 
     // Empty if the proposal holds only the start and end depot, and breaks:
     // those are placed for clients, so without clients they go too.
-    auto const numBreaks = route()->data.hasBreaks() ? countBreaks() : 0;
+    size_t numBreaks = 0;
+    if constexpr (Features::inlineBreaks)
+        numBreaks = sumBreaks();
+    else if constexpr (!Features::breakFree)
+        numBreaks = route()->data.hasBreaks() ? countBreaks() : 0;
+
     empty_ = size() - numBreaks == 2;
     withBreaks_ = numBreaks > 0;
 
@@ -2751,44 +2815,61 @@ Route::Proposal<Segments...>::Proposal(Segments &&...segments)
     assert(last.last() == route->endDepot());      // must end at route end
 }
 
-template <Segment... Segments> size_t Route::Proposal<Segments...>::size() const
+template <typename Features, Segment... Segments>
+size_t Route::BasicProposal<Features, Segments...>::size() const
 {
     return std::apply([](auto &&...args) { return (args.size() + ...); },
                       segments_);
 }
 
-template <Segment... Segments>
-size_t Route::Proposal<Segments...>::countBreaks() const
+template <typename Features, Segment... Segments>
+size_t Route::BasicProposal<Features, Segments...>::countBreaks() const
 {
-    return std::apply([](auto &&...args) { return (args.numBreaks() + ...); },
-                      segments_);
+    return sumBreaks();
 }
 
-template <Segment... Segments>
-Route const *Route::Proposal<Segments...>::route() const
+template <typename Features, Segment... Segments>
+size_t Route::BasicProposal<Features, Segments...>::sumBreaks() const
+{
+    return [&]<size_t... Idx>(std::index_sequence<Idx...>)
+               __attribute__((always_inline))
+    {
+        return (std::get<Idx>(segments_).numBreaks() + ...);
+    }(std::index_sequence_for<Segments...>{});
+}
+
+template <typename Features, Segment... Segments>
+Route const *Route::BasicProposal<Features, Segments...>::route() const
 {
     return std::get<0>(segments_).route();
 }
 
-template <Segment... Segments>
-std::pair<Cost, Distance> Route::Proposal<Segments...>::distance() const
+template <typename Features, Segment... Segments>
+std::pair<Cost, Distance>
+Route::BasicProposal<Features, Segments...>::distance() const
 {
     if (empty())
         return std::make_pair(0, 0);
 
-    return withBreaks_ ? distanceWithBreaks() : foldDistance<false>();
+    if constexpr (Features::breakFree)
+        return foldDistance<false>();
+    else if constexpr (Features::inlineBreaks)
+        return withBreaks_ ? foldDistance<true>() : foldDistance<false>();
+    else
+        return withBreaks_ ? distanceWithBreaks() : foldDistance<false>();
 }
 
-template <Segment... Segments>
+template <typename Features, Segment... Segments>
 std::pair<Cost, Distance>
-Route::Proposal<Segments...>::distanceWithBreaks() const
+Route::BasicProposal<Features, Segments...>::distanceWithBreaks() const
 {
     return foldDistance<true>();
 }
 
-template <Segment... Segments>
+template <typename Features, Segment... Segments>
 template <bool WithBreaks>
-std::pair<Cost, Distance> Route::Proposal<Segments...>::foldDistance() const
+std::pair<Cost, Distance>
+Route::BasicProposal<Features, Segments...>::foldDistance() const
 {
     auto const &data = route()->data;
     auto const unitDistanceCost = route()->unitDistanceCost();
@@ -2833,8 +2914,8 @@ std::pair<Cost, Distance> Route::Proposal<Segments...>::foldDistance() const
     return std::apply(fn, segments_);
 }
 
-template <Segment... Segments>
-Distance Route::Proposal<Segments...>::tripExcessDistance() const
+template <typename Features, Segment... Segments>
+Distance Route::BasicProposal<Features, Segments...>::tripExcessDistance() const
 {
     // Checked before empty(), which folds size() over the whole segment pack.
     // hasDistanceCost() is true for anyone paying per unit of distance, so
@@ -2846,8 +2927,9 @@ Distance Route::Proposal<Segments...>::tripExcessDistance() const
     return foldTripExcessDistance();
 }
 
-template <Segment... Segments>
-Distance Route::Proposal<Segments...>::foldTripExcessDistance() const
+template <typename Features, Segment... Segments>
+Distance
+Route::BasicProposal<Features, Segments...>::foldTripExcessDistance() const
 {
     if (empty())
         return 0;
@@ -2935,8 +3017,8 @@ Distance Route::Proposal<Segments...>::foldTripExcessDistance() const
     return std::apply(fn, segments_);
 }
 
-template <Segment... Segments>
-Cost Route::Proposal<Segments...>::penalty() const
+template <typename Features, Segment... Segments>
+Cost Route::BasicProposal<Features, Segments...>::penalty() const
 {
     if (!route()->data.hasPenaltyChannel() || empty())
         return 0;
@@ -2955,37 +3037,48 @@ Cost Route::Proposal<Segments...>::penalty() const
     }(std::index_sequence_for<Segments...>{});
 }
 
-template <Segment... Segments>
-std::pair<Cost, Duration> Route::Proposal<Segments...>::duration() const
+template <typename Features, Segment... Segments>
+std::pair<Cost, Duration>
+Route::BasicProposal<Features, Segments...>::duration() const
 {
     return duration([](Cost, Duration) { return false; });
 }
 
-template <Segment... Segments>
+template <typename Features, Segment... Segments>
 template <typename Prune>
 std::pair<Cost, Duration>
-Route::Proposal<Segments...>::duration(Prune const &prune) const
+Route::BasicProposal<Features, Segments...>::duration(Prune const &prune) const
 {
     if (empty())
         return std::make_pair(0, 0);
 
+    if constexpr (Features::breakFree)
+        return foldDuration<false>(prune);
+
     // A break rule prices the breaks a route lacks, so it takes the break
     // fold too, even without a break in any segment.
-    return withBreaks_ || route()->hasBreakRule_ ? durationWithBreaks(prune)
-                                                 : foldDuration<false>(prune);
+    if (!withBreaks_ && !route()->hasBreakRule_)
+        return foldDuration<false>(prune);
+
+    if constexpr (Features::inlineBreaks)
+        return foldDuration<true>(prune);
+    else
+        return durationWithBreaks(prune);
 }
 
-template <Segment... Segments>
+template <typename Features, Segment... Segments>
 template <typename Prune>
 std::pair<Cost, Duration>
-Route::Proposal<Segments...>::durationWithBreaks(Prune const &prune) const
+Route::BasicProposal<Features, Segments...>::durationWithBreaks(
+    Prune const &prune) const
 {
     return foldDuration<true>(prune);
 }
 
-template <Segment... Segments>
+template <typename Features, Segment... Segments>
 template <bool WithBreaks, typename Prune>
-std::pair<Cost, Duration> Route::Proposal<Segments...>::foldDuration(
+std::pair<Cost, Duration>
+Route::BasicProposal<Features, Segments...>::foldDuration(
     [[maybe_unused]] Prune const &prune) const
 {
     auto const &data = route()->data;
@@ -3145,26 +3238,35 @@ Duration Route::SegmentBetween::floorDuration(Route const *proposed) const
            + pauses;
 }
 
-template <Segment... Segments>
-Cost Route::Proposal<Segments...>::durationFloorCost() const
+template <typename Features, Segment... Segments>
+Cost Route::BasicProposal<Features, Segments...>::durationFloorCost() const
 {
     auto const *route = this->route();
     if (!route->hasDurationBound_ || empty())
         return 0;
 
-    auto const floor = withBreaks_ ? foldFloorWithBreaks() : foldFloor<false>();
+    auto const floor = [&]
+    {
+        if constexpr (Features::breakFree)
+            return foldFloor<false>();
+        else if constexpr (Features::inlineBreaks)
+            return withBreaks_ ? foldFloor<true>() : foldFloor<false>();
+        else
+            return withBreaks_ ? foldFloorWithBreaks() : foldFloor<false>();
+    }();
     return route->unitDurationCost() * static_cast<Cost>(floor);
 }
 
-template <Segment... Segments>
-Duration Route::Proposal<Segments...>::foldFloorWithBreaks() const
+template <typename Features, Segment... Segments>
+Duration
+Route::BasicProposal<Features, Segments...>::foldFloorWithBreaks() const
 {
     return foldFloor<true>();
 }
 
-template <Segment... Segments>
+template <typename Features, Segment... Segments>
 template <bool WithBreaks>
-Duration Route::Proposal<Segments...>::foldFloor() const
+Duration Route::BasicProposal<Features, Segments...>::foldFloor() const
 {
     auto const *proposed = route();
     auto const &matrix = proposed->data.durationMatrix(proposed->profile());
@@ -3205,11 +3307,11 @@ Duration Route::Proposal<Segments...>::foldFloor() const
     return std::apply(fn, segments_);
 }
 
-template <Segment... Segments>
+template <typename Features, Segment... Segments>
 template <typename Prune>
 std::pair<Cost, Duration>
-Route::Proposal<Segments...>::walkPauses(Prune const &prune,
-                                         ProposalWalk::Ahead const *ahead) const
+Route::BasicProposal<Features, Segments...>::walkPauses(
+    Prune const &prune, ProposalWalk::Ahead const *ahead) const
 {
     ProposalWalk::Prune const erased{
         &prune,
@@ -3236,14 +3338,14 @@ Route::Proposal<Segments...>::walkPauses(Prune const &prune,
     return walk.cost();
 }
 
-template <Segment... Segments>
-Duration Route::Proposal<Segments...>::clockOverrun() const
+template <typename Features, Segment... Segments>
+Duration Route::BasicProposal<Features, Segments...>::clockOverrun() const
 {
     return clocks().overrun(route()->vehicleTypeData().breakLimits());
 }
 
-template <Segment... Segments>
-size_t Route::Proposal<Segments...>::missingBreaks() const
+template <typename Features, Segment... Segments>
+size_t Route::BasicProposal<Features, Segments...>::missingBreaks() const
 {
     auto const &vehType = route()->vehicleTypeData();
     if (!vehType.hasBreakRule())  // models without one pay a load and compare
@@ -3252,15 +3354,15 @@ size_t Route::Proposal<Segments...>::missingBreaks() const
     return missingBreaksUnderRule(vehType);
 }
 
-template <Segment... Segments>
-size_t Route::Proposal<Segments...>::missingBreaksUnderRule(
+template <typename Features, Segment... Segments>
+size_t Route::BasicProposal<Features, Segments...>::missingBreaksUnderRule(
     ProblemData::VehicleType const &vehType) const
 {
     return clocks().missing(vehType.breakLimits());
 }
 
-template <Segment... Segments>
-BreakClocks Route::Proposal<Segments...>::clocks() const
+template <typename Features, Segment... Segments>
+BreakClocks Route::BasicProposal<Features, Segments...>::clocks() const
 {
     // Checked first, as in tripExcessDistance(): models without a break rule
     // pay one load and compare.
@@ -3312,8 +3414,9 @@ BreakClocks Route::Proposal<Segments...>::clocks() const
     return std::apply(fn, segments_);
 }
 
-template <Segment... Segments>
-Load Route::Proposal<Segments...>::excessLoad(size_t dimension) const
+template <typename Features, Segment... Segments>
+Load Route::BasicProposal<Features, Segments...>::excessLoad(
+    size_t dimension) const
 {
     if (empty())
         return 0;

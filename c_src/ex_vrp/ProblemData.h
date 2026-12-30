@@ -1006,6 +1006,8 @@ private:
     // search::Route::Proposal, so problems without breaks skip counting them.
     bool const hasBreaks_;
 
+    // See isBreakFree().
+    bool const isBreakFree_;
     static constexpr size_t NO_SHIPMENT = std::numeric_limits<size_t>::max();
 
     // The shipment each location belongs to, or NO_SHIPMENT, packed like
@@ -1262,6 +1264,13 @@ public:
     [[nodiscard]] inline bool hasBreaks() const;
 
     /**
+     * Whether no location is a break client and no vehicle type has a break
+     * or rest rule. Then no route ever holds, lacks or prices a pause, so the
+     * search
+     * evaluates its moves with the folds that know nothing of breaks.
+     */
+    [[nodiscard]] inline bool isBreakFree() const;
+    /**
      * Whether the instance has any shipments. Without them every shipment
      * check is vacuous, so search skips them wholesale.
      */
@@ -1500,6 +1509,7 @@ Duration ProblemData::pauseDuration(VehicleType const &vehicleType,
 
 bool ProblemData::hasBreaks() const { return hasBreaks_; }
 
+bool ProblemData::isBreakFree() const { return isBreakFree_; }
 bool ProblemData::hasShipments() const { return !shipments_.empty(); }
 
 bool ProblemData::isShipmentPickup(size_t location) const

@@ -21,6 +21,14 @@ class SwapTails : public NodeOperator
 {
     using NodeOperator::NodeOperator;
 
+    // Adds the cost of the two proposals the swap makes to ``deltaCost``.
+    template <typename Features>
+    void addTailsCost(Features features,
+                      Route::Node *U,
+                      Route::Node *V,
+                      CostEvaluator const &costEvaluator,
+                      Cost &deltaCost) const;
+
 public:
     Cost evaluate(Route::Node *U,
                   Route::Node *V,

@@ -44,21 +44,36 @@ class RelocateWithDepot : public NodeOperator
 
     // Evaluates moves where a reload depot is inserted before U, as
     // V -> depot -> U.
-    void evalDepotBefore(Cost fixedCost,
+    template <typename Features>
+    void evalDepotBefore(Features features,
+                         Cost fixedCost,
                          Route::Node *U,
                          Route::Node *V,
                          CostEvaluator const &costEvaluator);
 
     // Evaluates moves where a reload depot is inserted after U, as
     // V -> U -> depot.
-    void evalDepotAfter(Cost fixedCost,
+    template <typename Features>
+    void evalDepotAfter(Features features,
+                        Cost fixedCost,
                         Route::Node *U,
                         Route::Node *V,
                         CostEvaluator const &costEvaluator);
 
     // Evaluates in-place depot insertion between consecutive clients V and
     // n(V). This is a pure depot insertion without relocating any client.
-    void evalInPlaceDepot(Route::Node *V, CostEvaluator const &costEvaluator);
+    template <typename Features>
+    void evalInPlaceDepot(Features features,
+                          Route::Node *V,
+                          CostEvaluator const &costEvaluator);
+
+    // The depot-before and depot-after moves, as their checks allow.
+    template <typename Features>
+    void evalDepotMoves(Features features,
+                        Cost fixedCost,
+                        Route::Node *U,
+                        Route::Node *V,
+                        CostEvaluator const &costEvaluator);
 
     // The best evaluated move's cost, or 0 when no move was evaluated.
     Cost bestCost() const;
