@@ -923,8 +923,7 @@ bool LocalSearch::wouldMoveViolateForbidden(NodeOperator const &nodeOp,
                                             Route::Node const *V,
                                             ForbiddenReach const &reach) const
 {
-    if (reach.unrestricted)
-        return false;
+    assert(!reach.unrestricted);
 
     if (nodeOp.affectsEntireTail())
         return wouldTailSwapViolateForbidden(U, V);
@@ -1068,65 +1067,102 @@ bool LocalSearch::applyNodeOps(Route::Node *U,
     auto const reach
         = rU != rV ? forbiddenReach(U, V) : ForbiddenReach{true, 0, 0};
 
-    for (auto *nodeOp : nodeOps)
-    {
-        // Reachability is checked per operator rather than once for the pair,
-        // because the operators disagree about which nodes actually cross:
-        // Exchange(2, *) carries n(U) along, and SwapTails carries both whole
-        // tails. Under the old distance sentinel this enforced itself — such a
-        // move cost 1'000'000'000, so deltaCost < 0 never held. With the
-        // distance channel carrying real distances, nothing stops it but this.
-        // A barred operator is skipped rather than abandoning the pair, since
-        // another operator may move a subset that is perfectly allowed.
-        if (wouldMoveViolateForbidden(*nodeOp, U, V, reach))
-            continue;
+    if (tryNodeOpsAtSites(std::make_index_sequence<NODE_OP_SITES>{},
+                          nodeOps.data(),
+                          nodeOps.size(),
+                          U,
+                          V,
+                          costEvaluator,
+                          reach))
+        return true;
 
-        auto const deltaCost = nodeOp->evaluate(U, V, costEvaluator);
-        if (deltaCost < 0)
-        {
-            // For operators that swap entire tails (SwapTails/2-OPT*),
-            // the per-client SVG check above is insufficient — we must
-            // verify that no SVG group gets split by the tail swap.
-            if (rU != rV && nodeOp->affectsEntireTail()
-                && wouldTailSwapSplitSVG(U, V))
-                continue;
-
-            // Asked only here, of improving moves, so that every other
-            // evaluation pays nothing for shipments.
-            if (data.hasShipments() && !nodeOp->keepsShipments(U, V))
-                continue;
-
-            [[maybe_unused]] auto const costBefore
-                = costEvaluator.penalisedCost(*rU)
-                  + Cost(rU != rV) * costEvaluator.penalisedCost(*rV);
-
-            searchSpace_.markPromising(U);
-            searchSpace_.markPromising(V);
-
-            nodeOp->apply(U, V);
-            update(rU, rV);
-
-            [[maybe_unused]] auto const costAfter
-                = costEvaluator.penalisedCost(*rU)
-                  + Cost(rU != rV) * costEvaluator.penalisedCost(*rV);
-
-            // When there is an improving move, the delta cost evaluation must
-            // be exact. The resulting cost is then the sum of the cost before
-            // the move, plus the delta cost. The assertion is skipped for
-            // routes with forbidden windows because the delta evaluation uses
-            // DurationSegment-only costs for consistency (forbidden window
-            // effects cannot be predicted in O(1)).
-            assert(rU->hasForbiddenWindows()
-                   || (rU != rV && rV->hasForbiddenWindows())
-                   || costAfter == costBefore + deltaCost);
-
-            assert(shipmentsIntact());
-
+    for (size_t idx = NODE_OP_SITES; idx < nodeOps.size(); ++idx)
+        if (tryNodeOp(*nodeOps[idx], U, V, costEvaluator, reach))
             return true;
-        }
-    }
 
     return false;
+}
+
+template <size_t... Site>
+bool LocalSearch::tryNodeOpsAtSites(std::index_sequence<Site...>,
+                                    NodeOperator *const *ops,
+                                    size_t numOps,
+                                    Route::Node *U,
+                                    Route::Node *V,
+                                    CostEvaluator const &costEvaluator,
+                                    ForbiddenReach const &reach)
+{
+    return ((Site < numOps && tryNodeOp(*ops[Site], U, V, costEvaluator, reach))
+            || ...);
+}
+
+bool LocalSearch::tryNodeOp(NodeOperator &nodeOp,
+                            Route::Node *U,
+                            Route::Node *V,
+                            CostEvaluator const &costEvaluator,
+                            ForbiddenReach const &reach)
+{
+    // Reachability is checked per operator rather than once for the pair,
+    // because the operators disagree about which nodes actually cross:
+    // Exchange(2, *) carries n(U) along, and SwapTails carries both whole
+    // tails. Under the old distance sentinel this enforced itself — such a
+    // move cost 1'000'000'000, so deltaCost < 0 never held. With the
+    // distance channel carrying real distances, nothing stops it but this.
+    // A barred operator is skipped rather than abandoning the pair, since
+    // another operator may move a subset that is perfectly allowed.
+    if (!reach.unrestricted && wouldMoveViolateForbidden(nodeOp, U, V, reach))
+        return false;
+
+    auto const deltaCost = nodeOp.evaluate(U, V, costEvaluator);
+    return deltaCost < 0
+           && applyImproving(nodeOp, U, V, deltaCost, costEvaluator);
+}
+
+bool LocalSearch::applyImproving(NodeOperator &nodeOp,
+                                 Route::Node *U,
+                                 Route::Node *V,
+                                 [[maybe_unused]] Cost deltaCost,
+                                 CostEvaluator const &costEvaluator)
+{
+    auto *rU = U->route();
+    auto *rV = V->route();
+
+    // For operators that swap entire tails (SwapTails/2-OPT*), the per-client
+    // SVG check is insufficient — we must verify that no SVG group gets split
+    // by the tail swap.
+    if (rU != rV && nodeOp.affectsEntireTail() && wouldTailSwapSplitSVG(U, V))
+        return false;
+
+    // Asked only here, of improving moves, so that every other evaluation
+    // pays nothing for shipments.
+    if (data.hasShipments() && !nodeOp.keepsShipments(U, V))
+        return false;
+
+    [[maybe_unused]] auto const costBefore
+        = costEvaluator.penalisedCost(*rU)
+          + Cost(rU != rV) * costEvaluator.penalisedCost(*rV);
+
+    searchSpace_.markPromising(U);
+    searchSpace_.markPromising(V);
+
+    nodeOp.apply(U, V);
+    update(rU, rV);
+
+    [[maybe_unused]] auto const costAfter
+        = costEvaluator.penalisedCost(*rU)
+          + Cost(rU != rV) * costEvaluator.penalisedCost(*rV);
+
+    // When there is an improving move, the delta cost evaluation must be
+    // exact. The resulting cost is then the sum of the cost before the move,
+    // plus the delta cost. The assertion is skipped for routes with forbidden
+    // windows because the delta evaluation uses DurationSegment-only costs for
+    // consistency (forbidden window effects cannot be predicted in O(1)).
+    assert(rU->hasForbiddenWindows() || (rU != rV && rV->hasForbiddenWindows())
+           || costAfter == costBefore + deltaCost);
+
+    assert(shipmentsIntact());
+
+    return true;
 }
 
 bool LocalSearch::applyRouteOps(Route *U,

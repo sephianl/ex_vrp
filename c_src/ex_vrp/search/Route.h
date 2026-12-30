@@ -1634,6 +1634,17 @@ public:
     [[nodiscard]] inline size_t location(size_t idx) const;
 
     /**
+     * @return The location of node ``idx`` as of the last update(), break or
+     *         not: ``(*this)[idx]->client()``, read off the route's own array
+     *         instead of the node, which lives elsewhere in memory.
+     */
+    [[nodiscard, gnu::always_inline]] inline size_t visit(size_t idx) const
+    {
+        assert(!dirty && idx < visits.size());
+        return visits[idx];
+    }
+
+    /**
      * @return The quantity node ``idx`` does itself: service for work (none
      *         on a break), plus the carries at the start and end depots.
      */
