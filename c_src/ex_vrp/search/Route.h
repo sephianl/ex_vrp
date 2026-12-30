@@ -875,9 +875,11 @@ private:
 
     std::vector<Node> depots_;  // start, end, and reload depots (in that order)
 
-    // Break nodes on this route, kept as nodes come and go, like depots_, so
-    // numClients() is right between updates too.
+    // Break and client nodes on this route, kept as nodes come and go, like
+    // depots_, so numClients() is right between updates too, and empty() is
+    // a single load for the loops that ask it of every route.
     size_t numBreaks_ = 0;
+    size_t numClients_ = 0;
 
     // Whether the last update() saw a break node. Without one, locs_ is
     // visits and nextReal_ the identity, so the segments skip both lookups.
@@ -2819,7 +2821,11 @@ bool Route::empty() const { return numClients() == 0; }
 
 size_t Route::size() const { return nodes.size(); }
 
-size_t Route::numClients() const { return size() - numDepots() - numBreaks_; }
+size_t Route::numClients() const
+{
+    assert(numClients_ == size() - numDepots() - numBreaks_);
+    return numClients_;
+}
 
 size_t Route::numBreaks() const { return numBreaks_; }
 

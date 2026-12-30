@@ -131,6 +131,7 @@ void Route::clear()
     nodes.clear();
     depots_.clear();
     numBreaks_ = 0;
+    numClients_ = 0;
 
     depots_.emplace_back(vehicleType_.startDepot);
     depots_.emplace_back(vehicleType_.endDepot);
@@ -171,7 +172,9 @@ void Route::insert(size_t idx, Node *node)
     touch(idx);
     nodes.insert(nodes.begin() + idx, node);
     node->assign(this, idx, nodes[idx - 1]->trip());
-    numBreaks_ += data.isBreak(node->client());
+    auto const isBreak = data.isBreak(node->client());
+    numBreaks_ += isBreak;
+    numClients_ += !isDepot && !isBreak;
 
     for (size_t after = idx; after != nodes.size(); ++after)
     {
@@ -201,7 +204,9 @@ void Route::remove(size_t idx)
     assert(0 < idx && idx < nodes.size() - 1);  // is not start or end depot
     assert(nodes[idx]->route() == this);        // must be in this route
     auto const isDepot = nodes[idx]->isReloadDepot();
-    numBreaks_ -= data.isBreak(nodes[idx]->client());
+    auto const isBreak = data.isBreak(nodes[idx]->client());
+    numBreaks_ -= isBreak;
+    numClients_ -= !isDepot && !isBreak;
     touch(idx);
 
     if (isDepot)
@@ -238,9 +243,14 @@ void Route::swap(Node *first, Node *second)
     auto const recount = [](Node const *leaving, Node const *arriving)
     {
         if (auto *route = leaving->route_)
-            route->numBreaks_ = route->numBreaks_
-                                - route->data.isBreak(leaving->client())
-                                + route->data.isBreak(arriving->client());
+        {
+            auto const leavingBreak = route->data.isBreak(leaving->client());
+            auto const arrivingBreak = route->data.isBreak(arriving->client());
+            route->numBreaks_
+                = route->numBreaks_ - leavingBreak + arrivingBreak;
+            route->numClients_
+                = route->numClients_ - !leavingBreak + !arrivingBreak;
+        }
     };
 
     recount(first, second);
