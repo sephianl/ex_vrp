@@ -4,18 +4,26 @@
 
 ### Changed
 
-- **The search runs 22% fewer instructions per iteration** (median of `mix bench.speed`,
-  14.4–53.4% per instance), with the same solutions on every instance:
+- **The search runs 27% fewer instructions per iteration** (median of `mix bench.speed`,
+  17.9–58.0% per instance), with the same solutions on every instance:
   - Cheap lower bounds rule out most insertions and cross-route moves before their proposal is
-    built, and shipment insertion no longer scans neighbour lists per position (prize-collecting
-    and pickup-and-delivery instances 41–53%).
+    built, on rest-ruled routes too by the least the pauses still to come can last; on simple
+    routes they price an insertion outright. Shipment insertion no longer scans neighbour lists
+    per position (prize-collecting and pickup-and-delivery instances 48–58%).
+  - A route keeps its client count instead of recounting it on every `empty()`.
+  - Multi-trip insertion skips attempts that already failed on an unchanged route, and
+    unloading reuses solution routes whose trips did not change.
   - The hot operators are compiled separately for models with and without pauses, so break
     models inline their break folds while break-free ones never see them.
   - The rest-rule walk crosses pause-free stretches of a route in one step.
   - A route rebuilds its cached data only from its first change, once per perturbation.
   - The proposal accessors every evaluation calls inline, models without penalties or vehicle
     locks skip the penalty fold, and the release NIF is built with higher GCC inlining limits.
-  - The NIF is about 35% larger (1.74 MB → 2.35 MB).
+  - The NIF is about 37% larger (1.74 MB → 2.38 MB) before profile-guided optimisation.
+- The ILS builds a cost evaluator only when the penalties change and keeps its late-acceptance
+  history in a tuple.
+- Fixed: the insertion floor left a shipment's amount out of a delivery's load, so it could
+  overstate excess load and pass over an improving insertion.
 - **The Linux release NIF is built with profile-guided optimisation**, trained on the instances
   of `mix pgo.train`, none of which `mix bench.speed` measures but one prize-collecting
   stand-in: 6.8% fewer instructions and 6.9% fewer estimated cycles per iteration (medians;
