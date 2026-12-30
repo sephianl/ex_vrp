@@ -963,6 +963,9 @@ private:
     // type is its own group.
     std::vector<size_t> const lockGroups_;
 
+    // See hasPenaltyChannel().
+    bool const hasPenaltyChannel_;
+
     // Exclusive vehicle groups; see exclusiveGroups(). Each lists vehicle
     // types of which at most one route may be used, and groups may overlap.
     std::vector<std::vector<size_t>> const exclusiveGroups_;
@@ -1196,6 +1199,13 @@ public:
      * Whether any location carries a vehicle lock.
      */
     [[nodiscard]] inline bool hasVehicleLocks() const;
+
+    /**
+     * Whether any location carries a penalty or a vehicle lock, on any
+     * profile or vehicle type. Without one the penalty channel is zero on
+     * every route and proposal.
+     */
+    [[nodiscard]] inline bool hasPenaltyChannel() const;
 
     /**
      * The lock group of ``vehicleType``: vehicle types in one group serve
@@ -1437,6 +1447,8 @@ Cost ProblemData::lockPenalty(size_t vehicleType, size_t location) const
 }
 
 bool ProblemData::hasVehicleLocks() const { return !locks_.empty(); }
+
+bool ProblemData::hasPenaltyChannel() const { return hasPenaltyChannel_; }
 
 size_t ProblemData::lockGroup(size_t vehicleType) const
 {

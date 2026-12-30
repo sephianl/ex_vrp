@@ -88,6 +88,19 @@ penaltyClasses(std::vector<std::vector<ex_vrp::Cost>> const &penalties)
     return classes;
 }
 
+bool anyPenalty(std::vector<std::vector<ex_vrp::Cost>> const &penalties)
+{
+    return std::any_of(penalties.begin(),
+                       penalties.end(),
+                       [](auto const &profile)
+                       {
+                           return std::any_of(profile.begin(),
+                                              profile.end(),
+                                              [](auto const penalty)
+                                              { return penalty != 0; });
+                       });
+}
+
 // An empty allowed argument means "everything is reachable".
 std::vector<ex_vrp::DynamicBitset>
 normaliseAllowed(std::vector<ex_vrp::DynamicBitset> allowed,
@@ -1381,6 +1394,7 @@ ProblemData::ProblemData(std::vector<Client> clients,
       penaltyClass_(penaltyClasses(penalties_)),
       locks_(std::move(locks)),
       lockGroups_(std::move(lockGroups)),
+      hasPenaltyChannel_(!locks_.empty() || anyPenalty(penalties_)),
       exclusiveGroups_(std::move(exclusiveGroups)),
       typeExclusiveGroups_(
           typeExclusiveGroups(exclusiveGroups_, vehicleTypes_.size())),

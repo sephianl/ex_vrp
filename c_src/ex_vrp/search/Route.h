@@ -411,7 +411,7 @@ public:
         /**
          * Returns the excess load of the proposed route.
          */
-        Load excessLoad(size_t dimension) const;
+        [[gnu::always_inline]] inline Load excessLoad(size_t dimension) const;
 
         /**
          * Returns a lower bound on the duration cost duration() returns: the
@@ -2910,7 +2910,7 @@ Distance Route::Proposal<Segments...>::foldTripExcessDistance() const
 template <Segment... Segments>
 Cost Route::Proposal<Segments...>::penalty() const
 {
-    if (empty())
+    if (!route()->data.hasPenaltyChannel() || empty())
         return 0;
 
     auto const profile = route()->profile();
@@ -2918,10 +2918,13 @@ Cost Route::Proposal<Segments...>::penalty() const
 
     // Penalties and locks are node-additive, so unlike distance there is no
     // cross-edge term between consecutive segments and this is a plain fold.
-    auto const fn = [&](auto &&...segments) __attribute__((always_inline))
-    { return (segments.penalty(profile, vehicleType) + ...); };
-
-    return std::apply(fn, segments_);
+    // Folded over indices rather than through std::apply, whose invoke GCC
+    // keeps out of line once the segments' penalty() inline into the fold.
+    return [&]<size_t... Idx>(std::index_sequence<Idx...>)
+               __attribute__((always_inline))
+    {
+        return (std::get<Idx>(segments_).penalty(profile, vehicleType) + ...);
+    }(std::index_sequence_for<Segments...>{});
 }
 
 template <Segment... Segments>
