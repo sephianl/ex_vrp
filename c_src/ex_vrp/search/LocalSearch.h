@@ -256,6 +256,33 @@ class LocalSearch
     // Indexed by route index times the number of profiles plus the profile.
     mutable std::vector<LastForbidden> lastForbidden_;
 
+    // An attempt by improveWithMultiTrip() to give a client a trip of its own
+    // depends only on the client and the route, so one that failed fails
+    // again while the route is as it was. A failed attempt is undone, which
+    // updates the route without changing it, so each route carries a stamp
+    // that only a lasting change renews: the update count after that change,
+    // kept while the update count stays at sameSince.
+    struct RouteStamp
+    {
+        size_t stamp = std::numeric_limits<size_t>::max();
+        size_t sameSince = std::numeric_limits<size_t>::max();
+    };
+
+    std::vector<RouteStamp> routeStamp_;  // per route
+
+    // The route's stamp, renewed if it changed since the last call.
+    size_t stampOf(Route const *route);
+
+    // Per client, the route and its stamp when it last failed to take the
+    // client in a trip of its own.
+    struct FailedTrip
+    {
+        Route const *route = nullptr;
+        size_t stamp = 0;
+    };
+
+    std::vector<FailedTrip> failedTrip_;
+
     // Checks whether applying nodeOp to the pair (U, V) would land a client on
     // a route whose profile forbids it. Dispatches on the operator's own
     // account of which nodes it moves, so it is exact rather than merely safe:

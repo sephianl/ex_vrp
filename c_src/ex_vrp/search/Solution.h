@@ -7,6 +7,7 @@
 #include "Route.h"  // ex_vrp::search::Route
 #include "SearchSpace.h"
 
+#include <optional>
 #include <vector>
 
 namespace ex_vrp::search
@@ -39,6 +40,12 @@ class Solution
     // the delivery's few neighbours without clearing the rest.
     std::vector<size_t> deliveryNeighbourMark_;
     size_t deliveryNeighbourStamp_ = 0;
+
+    // Per route, the solution route unload() last built for it. A search
+    // changes only a few routes, and building a solution route computes its
+    // statistics and schedule, so unload() copies the one it built before
+    // when the route still has the same trips.
+    mutable std::vector<std::optional<ex_vrp::Route>> unloaded_;
 
     // Route of a routed client that shares a same-vehicle group with client,
     // if any: the route client must then join.

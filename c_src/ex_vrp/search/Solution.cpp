@@ -10,8 +10,61 @@
 
 using ex_vrp::search::Solution;
 
+namespace
+{
+// Whether route is the solution route of the given vehicle type with these
+// trips, each as unload() writes it: start depot, end depot, number of visits
+// and the visits.
+bool hasTrips(ex_vrp::Route const &route,
+              size_t vehicleType,
+              std::vector<size_t> const &trips)
+{
+    if (route.vehicleType() != vehicleType)
+        return false;
+
+    auto pos = trips.begin();
+    for (auto const &trip : route.trips())
+    {
+        if (trips.end() - pos < 3 || trip.startDepot() != pos[0]
+            || trip.endDepot() != pos[1] || trip.size() != pos[2])
+            return false;
+
+        auto const visits = pos + 3;
+        if (static_cast<size_t>(trips.end() - visits) < trip.size()
+            || !std::equal(trip.begin(), trip.end(), visits))
+            return false;
+
+        pos = visits + static_cast<std::ptrdiff_t>(trip.size());
+    }
+
+    return pos == trips.end();
+}
+
+std::vector<ex_vrp::Trip> makeTrips(ex_vrp::ProblemData const &data,
+                                    size_t vehicleType,
+                                    std::vector<size_t> const &trips)
+{
+    std::vector<ex_vrp::Trip> made;
+    for (auto pos = trips.begin(); pos != trips.end();)
+    {
+        auto const visits = pos + 3;
+        auto const end = visits + static_cast<std::ptrdiff_t>(pos[2]);
+        made.emplace_back(data,
+                          std::vector<size_t>(visits, end),
+                          vehicleType,
+                          pos[0],
+                          pos[1]);
+        pos = end;
+    }
+
+    return made;
+}
+}  // namespace
+
 Solution::Solution(ProblemData const &data)
-    : data_(data), deliveryNeighbourMark_(data.numLocations(), 0)
+    : data_(data),
+      deliveryNeighbourMark_(data.numLocations(), 0),
+      unloaded_(data.numVehicles())
 {
     nodes.reserve(data.numLocations());
     for (size_t loc = 0; loc != data.numLocations(); ++loc)
@@ -200,14 +253,16 @@ ex_vrp::Solution Solution::unload() const
         }
     };
 
+    // Each trip of the route being written, as its start depot, end depot,
+    // number of visits and the visits.
+    std::vector<size_t> tripsOut;
+
     for (auto const &route : routes)
     {
         if (route.empty())
             continue;
 
-        std::vector<Trip> trips;
-        trips.reserve(route.numTrips());
-
+        tripsOut.clear();
         visits.clear();
         visits.reserve(route.numClients());
 
@@ -234,18 +289,23 @@ ex_vrp::Solution Solution::unload() const
                 continue;
             }
 
-            trips.emplace_back(data_,
-                               visits,
-                               route.vehicleType(),
-                               prevDepot->client(),
-                               node->client());
+            tripsOut.push_back(prevDepot->client());
+            tripsOut.push_back(node->client());
+            tripsOut.push_back(visits.size());
+            tripsOut.insert(tripsOut.end(), visits.begin(), visits.end());
 
             visits.clear();
             prevDepot = node;
         }
 
-        assert(trips.size() == route.numTrips());
-        solRoutes.emplace_back(data_, std::move(trips), route.vehicleType());
+        auto &unloaded = unloaded_[route.idx()];
+        if (!unloaded || !hasTrips(*unloaded, route.vehicleType(), tripsOut))
+            unloaded.emplace(data_,
+                             makeTrips(data_, route.vehicleType(), tripsOut),
+                             route.vehicleType());
+
+        assert(unloaded->numTrips() == route.numTrips());
+        solRoutes.push_back(*unloaded);
     }
 
     return {data_, std::move(solRoutes)};

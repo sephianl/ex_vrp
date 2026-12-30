@@ -2053,6 +2053,11 @@ void LocalSearch::improveWithMultiTrip(
         // Fall back to the end if no earlier position works.
         if (bestRoute && bestCost < 0)
         {
+            auto &failed = failedTrip_[client];
+            auto const stamp = stampOf(bestRoute);
+            if (failed.route == bestRoute && failed.stamp == stamp)
+                continue;
+
             auto const &vehType = data.vehicleType(bestRoute->vehicleType());
             auto const reloadDepot = vehType.reloadDepots[0];
             auto const profile = vehType.profile;
@@ -2172,12 +2177,24 @@ void LocalSearch::improveWithMultiTrip(
                     bestRoute->remove(clientIdx);
                 }
                 bestRoute->update();
+                routeStamp_[bestRoute->idx()].sameSince
+                    = bestRoute->numUpdates();
+                failed = {bestRoute, stamp};
                 continue;
             }
 
             searchSpace_.markPromising(U);
         }
     }
+}
+
+size_t LocalSearch::stampOf(Route const *route)
+{
+    auto &stamp = routeStamp_[route->idx()];
+    if (stamp.sameSince != route->numUpdates())
+        stamp = {route->numUpdates(), route->numUpdates()};
+
+    return stamp.stamp;
 }
 
 void LocalSearch::stripForbiddenWindowViolations()
@@ -2565,7 +2582,9 @@ LocalSearch::LocalSearch(ProblemData const &data,
       inSameVehicleGroup_(data.numLocations(), false),
       retypeOp_(data),
       openable_(data.numVehicleTypes(), false),
-      wasEmpty_(data.numVehicles(), true)
+      wasEmpty_(data.numVehicles(), true),
+      routeStamp_(data.numVehicles()),
+      failedTrip_(data.numLocations())
 {
     lastForbidden_.resize(data.numVehicles() * data.numProfiles());
 
