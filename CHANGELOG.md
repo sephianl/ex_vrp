@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **The search runs 13% fewer instructions per iteration** (median of `mix bench.speed`,
+  7.7–25.5% per instance), with the same solutions on every instance. The proposal accessors
+  every move evaluation calls now inline, models without penalties or vehicle locks skip the
+  penalty fold, and the release NIF is built with higher GCC inlining limits, which makes it
+  about 20% larger.
+
 ## 0.29.0
 
 ### Changed
