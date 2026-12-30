@@ -953,9 +953,22 @@ private:
     std::vector<PauseWalk::Excess> excessTo_;
     std::vector<Pause> pauses_;
 
-    // Walks the route from its start (PauseWalk), building the structures
-    // above, and returns its duration segment with the walk's pauses.
-    DurationSegment updatePauses();
+    // Walks the route (PauseWalk), building the structures above, and returns
+    // its duration segment with the walk's pauses. The walk resumes at the
+    // last located node before ``from``, as nothing before it changed.
+    DurationSegment updatePauses(size_t from);
+
+    // The first position insert(), remove() or swap() changed since the last
+    // update(): every prefix structure before it still holds, so update()
+    // rebuilds them from there. Suffix structures are always rebuilt.
+    size_t dirtyFrom_ = 0;
+
+    // Marks the route changed from position ``idx`` on.
+    void touch(size_t idx)
+    {
+        dirtyFrom_ = std::min(dirtyFrom_, idx);
+        spansCleanBefore_ = std::min(spansCleanBefore_, idx);
+    }
 
     struct DurationSummary
     {
@@ -1093,6 +1106,10 @@ private:
     // instance that never prices duration, does not pay for them.
     mutable std::vector<std::vector<DurationSegment>> durSpans_;
     mutable bool durSpansStale_ = true;
+
+    // Spans over positions before this one held no change since durSpans_
+    // was last built, so updateDurationSpans() keeps them.
+    mutable size_t spansCleanBefore_ = 0;
 
     // Break lookups and clocks follow every member a move evaluation reads,
     // so on routes without breaks they stay off the cache lines it touches.
