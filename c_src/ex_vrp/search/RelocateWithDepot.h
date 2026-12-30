@@ -3,6 +3,8 @@
 
 #include "LocalSearchOperator.h"
 
+#include <type_traits>
+
 namespace ex_vrp::search
 {
 /**
@@ -41,6 +43,57 @@ class RelocateWithDepot : public NodeOperator
 
     // U taken off its route, priced once per U across its V's.
     RemovalDelta<1> removal_;
+
+    // CostEvaluator::deltaFloor() of the pair's moves, less the reload cost
+    // and the legs around the depot, which differ by depot and move type: a
+    // move whose floor reaches the best so far is never folded. Worked out
+    // once per pair, and only when neither route holds breaks, whose nodes
+    // are then all their own locations.
+    struct DepotFloor
+    {
+        bool known = false;
+        Cost base = 0;
+        Cost unitDistance = 0;  // Zero when distance is not priced
+        Cost unitDuration = 0;  // Zero when duration is not bounded
+        size_t v = 0;           // The location the depot or U follows
+        size_t u = 0;           // U's location
+        size_t next = 0;        // The location after them
+        MatrixView<Distance> const *distances = nullptr;  // V's profile
+        MatrixView<Duration> const *durations = nullptr;  // V's profile
+    };
+
+    // The cost floor_ prices driving through `stops`, in order, from
+    // floor_.v and on to floor_.next.
+    template <typename... Stops> Cost legs(Stops... stops) const
+    {
+        auto const along = [&](auto const &matrix)
+        {
+            auto from = floor_.v;
+            std::remove_cvref_t<decltype(matrix(from, from))> total = 0;
+            ((total += matrix(from, stops), from = stops), ...);
+            return total + matrix(from, floor_.next);
+        };
+
+        auto cost
+            = floor_.unitDistance * static_cast<Cost>(along(*floor_.distances));
+        if (floor_.unitDuration != 0)
+            cost += floor_.unitDuration
+                    * static_cast<Cost>(along(*floor_.durations));
+
+        return cost;
+    }
+
+    DepotFloor floor_;
+
+    // Sets floor_ for moving U after V, or for a depot alone after V when U
+    // is already there.
+    void setFloor(Cost fixedCost,
+                  Route::Node *U,
+                  Route::Node *V,
+                  CostEvaluator const &costEvaluator);
+
+    // Whether floor_ rules out a move whose legs() cost `legsCost`.
+    bool ruledOut(Cost reloadCost, Cost legsCost) const;
 
     // Evaluates moves where a reload depot is inserted before U, as
     // V -> depot -> U.

@@ -1353,6 +1353,39 @@ public:
      */
     [[nodiscard]] inline Distance distance() const;
 
+    // What a route keeps of itself when it drops the nodes strictly between
+    // two of them, and the edges into and out of those: see kept().
+    struct Kept
+    {
+        Distance distance;  // Over the edges left
+        Duration travel;    // Over the edges left
+        Duration service;   // Of the clients left
+        Duration duration;  // The least the nodes left last, waiting included
+    };
+
+    /**
+     * What this route keeps when it drops the nodes strictly between ``from``
+     * and ``to`` and the edges around them, as a proposal that splices a
+     * segment in between them does. Only for routes without breaks, whose
+     * nodes are their own locations.
+     */
+    [[nodiscard]] inline Kept kept(size_t from, size_t to) const;
+
+    /**
+     * The edges and clients along nodes [first, last] of this route, which
+     * another route on the same profile splicing them in drives as they are.
+     * Its duration is their travel and service. Only for routes without
+     * breaks.
+     */
+    [[nodiscard]] inline Kept stretch(size_t first, size_t last) const;
+
+    /**
+     * Whether a floor built on kept() can rule out a proposal on this route:
+     * the route holds no breaks, and carries no excess that the proposal
+     * might shed, which would leave the floor too low to rule anything out.
+     */
+    [[nodiscard]] inline bool floorsProposals() const;
+
     /**
      * @return Cost of the distance travelled on this route.
      */
@@ -2341,6 +2374,29 @@ Distance Route::distance() const
 {
     assert(!dirty);
     return distance_;
+}
+
+Route::Kept Route::kept(size_t from, size_t to) const
+{
+    assert(!dirty && !hasBreaks_ && from < to && to < visits.size());
+    return {cumDist[from] + (distance_ - cumDist[to]),
+            travelTo_[from] + (travel_ - travelTo_[to]),
+            clientService_ - (serviceTo_[to - 1] - serviceTo_[from]),
+            durBefore[from].durationFloor() + durAfter[to].durationFloor()};
+}
+
+Route::Kept Route::stretch(size_t first, size_t last) const
+{
+    assert(!dirty && !hasBreaks_ && 0 < first && first <= last);
+    auto const travel = travelTo_[last] - travelTo_[first];
+    auto const service = serviceTo_[last] - serviceTo_[first - 1];
+    return {cumDist[last] - cumDist[first], travel, service, travel + service};
+}
+
+bool Route::floorsProposals() const
+{
+    assert(!dirty);
+    return !hasBreaks_ && !hasDeltaExcess_;
 }
 
 Cost Route::distanceCost() const
