@@ -16,6 +16,19 @@ using ex_vrp::search::NodeOperator;
 using ex_vrp::search::RouteOperator;
 using ex_vrp::search::SearchSpace;
 
+namespace
+{
+// Whether any vehicle type may reload, and so open a trip of its own.
+bool anyVehicleReloads(ex_vrp::ProblemData const &data)
+{
+    for (size_t vehType = 0; vehType != data.numVehicleTypes(); ++vehType)
+        if (!data.vehicleType(vehType).reloadDepots.empty())
+            return true;
+
+    return false;
+}
+}  // namespace
+
 ex_vrp::Solution LocalSearch::operator()(ex_vrp::Solution const &solution,
                                          CostEvaluator const &costEvaluator,
                                          bool exhaustive,
@@ -1865,6 +1878,9 @@ void LocalSearch::improveWithMultiTrip(
     // Sort by tw_early so clients with earlier time windows are inserted
     // first.  New trips are appended at the route end, so inserting in
     // time order avoids "can't arrive in time" rejections.
+    if (!anyVehicleReloads(data))
+        return;
+
     std::vector<size_t> candidates;
     auto const hasShipments = data.hasShipments();
     for (auto client = data.numDepots(); client != data.numLocations();

@@ -5,6 +5,83 @@
 #include <cassert>
 #include <limits>
 
+namespace
+{
+// Whether inserting U after V provably adds `out` or more to `out`, which
+// then must stay below zero for the insertion to win. Works up a lower bound
+// on the delta in steps, cheapest first, stopping once one rules the move
+// out: the route's distance with the edge from V replaced by the two through
+// U and U's penalty, then the excess load of the merged load segments, then
+// the duration and time warp of the merged duration segments. These merges
+// are what the proposal's folds start with; overtime, drive cost and pauses
+// only add to what they give. Only for a route that floorsProposals() and has
+// no reloads, so that merging the route's own segments around U is all those
+// folds do before they price the result.
+bool insertRuledOut(ex_vrp::search::Route::Node *U,
+                    ex_vrp::search::Route::Node *V,
+                    ex_vrp::ProblemData const &data,
+                    ex_vrp::CostEvaluator const &costEvaluator,
+                    ex_vrp::Cost out)
+{
+    using ex_vrp::DurationSegment;
+    using ex_vrp::LoadSegment;
+
+    auto const *route = V->route();
+    auto const profile = route->profile();
+    auto const vehicleType = route->vehicleType();
+    auto const from = V->client();
+    auto const to = (*route)[V->idx() + 1]->client();
+    auto const client = U->client();
+
+    auto const &dist = data.distanceMatrix(profile);
+    auto const distance = route->kept(V->idx(), V->idx() + 1).distance
+                          + dist(from, client) + dist(client, to);
+
+    auto penalty = route->penaltyCost();
+    if (data.hasPenaltyChannel())
+        penalty += data.penalty(profile, client)
+                   + data.lockPenalty(vehicleType, client);
+
+    out += costEvaluator.deltaFloor(route, distance, 0, penalty);
+    if (out >= 0)
+        return true;
+
+    auto const before = route->before(V->idx());
+    auto const after = route->after(V->idx() + 1);
+    ex_vrp::ProblemData::Client const &clientData = data.location(client);
+
+    for (auto const dim : route->loadedDimensions())
+    {
+        auto const ls = LoadSegment::merge(
+            before.load(dim),
+            LoadSegment::merge(LoadSegment(clientData, dim), after.load(dim)));
+        out += costEvaluator.loadPenalty(
+            ls.excessLoad(route->capacity()[dim]), 0, dim);
+    }
+
+    if (out >= 0)
+        return true;
+
+    if (!route->hasDurationCost())
+        return false;
+
+    auto const &dur = data.durationMatrix(profile);
+    auto const ds = DurationSegment::merge(
+        dur(from, client),
+        before.duration<false>(profile, vehicleType),
+        DurationSegment::merge(dur(client, to),
+                               DurationSegment(clientData),
+                               after.duration<false>(profile, vehicleType)));
+
+    if (route->hasDurationBound())
+        out += route->unitDurationCost()
+               * static_cast<ex_vrp::Cost>(ds.duration());
+
+    out += costEvaluator.twPenalty(ds.timeWarp(route->maxDuration()));
+    return out >= 0;
+}
+}  // namespace
+
 ex_vrp::Cost ex_vrp::search::insertCost(Route::Node *U,
                                         Route::Node *V,
                                         ProblemData const &data,
@@ -49,6 +126,10 @@ bool ex_vrp::search::insertCostBelow(Route::Node *U,
     // below the bound. Only an evaluation that runs to the end is exact.
     Cost deltaCost = Cost(route->empty()) * route->fixedVehicleCost()
                      - client.prize - bound;
+
+    if (route->floorsProposals() && !route->hasReloads()
+        && insertRuledOut(U, V, data, costEvaluator, deltaCost))
+        return false;
 
     // The proposal's duration is at least the route's travel with V's
     // outgoing edge replaced by the two through U, plus the route's client
@@ -113,13 +194,23 @@ ex_vrp::Cost ex_vrp::search::insertTripCost(Route::Node *U,
     return deltaCost;
 }
 
-ex_vrp::Cost
-ex_vrp::search::insertShipmentCost(Route::Node *pickup,
-                                   Route::Node *V,
-                                   Route::Node *W,
-                                   ProblemData const &data,
-                                   CostEvaluator const &costEvaluator)
+namespace
 {
+// Adds the shipment's insertion to `deltaCost`, as deltaCost<exact> does:
+// returns whether the result is exact.
+template <bool exact>
+bool addShipmentInsertion(ex_vrp::Cost &deltaCost,
+                          ex_vrp::search::Route::Node *pickup,
+                          ex_vrp::search::Route::Node *V,
+                          ex_vrp::search::Route::Node *W,
+                          ex_vrp::ProblemData const &data,
+                          ex_vrp::CostEvaluator const &costEvaluator)
+{
+    using ex_vrp::Cost;
+    using ex_vrp::ProblemData;
+    using ex_vrp::search::ClientSegment;
+    using ex_vrp::search::Route;
+
     auto *delivery = pickup->partner();
     auto *route = V->route();
     assert(delivery && route && W->route() == route);
@@ -128,26 +219,57 @@ ex_vrp::search::insertShipmentCost(Route::Node *pickup,
     ProblemData::Client const &pickupData = data.location(pickup->client());
     ProblemData::Client const &deliveryData = data.location(delivery->client());
 
-    Cost deltaCost = Cost(route->empty()) * route->fixedVehicleCost()
-                     - pickupData.prize - deliveryData.prize;
+    deltaCost += Cost(route->empty()) * route->fixedVehicleCost()
+                 - pickupData.prize - deliveryData.prize;
 
     if (V == W)
-        costEvaluator.deltaCost<true>(
+        return costEvaluator.deltaCost<exact>(
             deltaCost,
             Route::Proposal(route->before(V->idx()),
                             ClientSegment(data, pickup->client()),
                             ClientSegment(data, delivery->client()),
                             route->after(V->idx() + 1)));
-    else
-        costEvaluator.deltaCost<true>(
-            deltaCost,
-            Route::Proposal(route->before(V->idx()),
-                            ClientSegment(data, pickup->client()),
-                            route->between(V->idx() + 1, W->idx()),
-                            ClientSegment(data, delivery->client()),
-                            route->after(W->idx() + 1)));
 
+    return costEvaluator.deltaCost<exact>(
+        deltaCost,
+        Route::Proposal(route->before(V->idx()),
+                        ClientSegment(data, pickup->client()),
+                        route->between(V->idx() + 1, W->idx()),
+                        ClientSegment(data, delivery->client()),
+                        route->after(W->idx() + 1)));
+}
+}  // namespace
+
+ex_vrp::Cost
+ex_vrp::search::insertShipmentCost(Route::Node *pickup,
+                                   Route::Node *V,
+                                   Route::Node *W,
+                                   ProblemData const &data,
+                                   CostEvaluator const &costEvaluator)
+{
+    Cost deltaCost = 0;
+    addShipmentInsertion<true>(deltaCost, pickup, V, W, data, costEvaluator);
     return deltaCost;
+}
+
+bool ex_vrp::search::insertShipmentCostBelow(Route::Node *pickup,
+                                             Route::Node *V,
+                                             Route::Node *W,
+                                             ProblemData const &data,
+                                             CostEvaluator const &costEvaluator,
+                                             Cost bound,
+                                             Cost &cost)
+{
+    // Measured from the bound, as in insertCostBelow().
+    Cost deltaCost = -bound;
+    auto const exact = addShipmentInsertion<false>(
+        deltaCost, pickup, V, W, data, costEvaluator);
+
+    if (!exact || deltaCost >= 0)
+        return false;
+
+    cost = deltaCost + bound;
+    return true;
 }
 
 namespace

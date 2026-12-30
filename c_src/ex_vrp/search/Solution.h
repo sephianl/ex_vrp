@@ -34,6 +34,12 @@ class Solution
     // Index of the first route of each vehicle type in routes.
     std::vector<size_t> typeOffset_;
 
+    // Per location, the insertShipment() call that last marked it as a
+    // neighbour of the delivery it inserts: a stamp, so that each call marks
+    // the delivery's few neighbours without clearing the rest.
+    std::vector<size_t> deliveryNeighbourMark_;
+    size_t deliveryNeighbourStamp_ = 0;
+
     // Route of a routed client that shares a same-vehicle group with client,
     // if any: the route client must then join.
     Route *sameVehicleRoute(size_t client);

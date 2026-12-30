@@ -172,6 +172,20 @@ Cost insertShipmentCost(Route::Node *pickup,
                         CostEvaluator const &costEvaluator);
 
 /**
+ * insertShipmentCost() as insertCostBelow() is to insertCost(): whether the
+ * shipment's insertion costs strictly less than ``bound``, writing that exact
+ * cost to ``cost`` if so, and ruling it out on a lower bound otherwise.
+ * ``bound`` must be a real cost, not ``std::numeric_limits<Cost>::max()``.
+ */
+bool insertShipmentCostBelow(Route::Node *pickup,
+                             Route::Node *V,
+                             Route::Node *W,
+                             ProblemData const &data,
+                             CostEvaluator const &costEvaluator,
+                             Cost bound,
+                             Cost &cost);
+
+/**
  * Whether U is a shipment pickup whose delivery is on a route. Removing U
  * then removes the delivery too: it may not be visited without its pickup.
  */

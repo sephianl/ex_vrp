@@ -10,7 +10,8 @@
 
 using ex_vrp::search::Solution;
 
-Solution::Solution(ProblemData const &data) : data_(data)
+Solution::Solution(ProblemData const &data)
+    : data_(data), deliveryNeighbourMark_(data.numLocations(), 0)
 {
     nodes.reserve(data.numLocations());
     for (size_t loc = 0; loc != data.numLocations(); ++loc)
@@ -719,15 +720,19 @@ bool Solution::insertDelivery(Route::Node *delivery,
 
     Route::Node *after = pickup;
     auto bestCost = insertCost(delivery, pickup, data_, costEvaluator);
+    // When the delivery need not go in, only a cost below zero can win.
     for (auto *W = n(pickup); !W->isDepot(); W = n(W))
-    {
-        auto const cost = insertCost(delivery, W, data_, costEvaluator);
-        if (cost < bestCost)
+        if (Cost cost;
+            insertCostBelow(delivery,
+                            W,
+                            data_,
+                            costEvaluator,
+                            required ? bestCost : std::min<Cost>(bestCost, 0),
+                            cost))
         {
             bestCost = cost;
             after = W;
         }
-    }
 
     if (!required && bestCost >= 0)
         return false;
@@ -749,16 +754,26 @@ bool Solution::insertShipment(Route::Node *pickup,
 
     // The delivery goes directly after the pickup, or after one of its own
     // neighbours: the granular neighbourhood every other insertion keeps to.
-    auto const &deliveryNeighbours
-        = searchSpace.neighboursOf(delivery->client());
+    auto const stamp = ++deliveryNeighbourStamp_;
+    for (auto const neighbour : searchSpace.neighboursOf(delivery->client()))
+        deliveryNeighbourMark_[neighbour] = stamp;
+
     auto const deliveryMayFollow
         = [&](Route::Node const *V, Route::Node const *W)
+    { return W == V || deliveryNeighbourMark_[W->client()] == stamp; };
+
+    // Whether inserting after V and W costs less than the best so far. When
+    // the pair need not go in, only a cost below zero can win, so that bounds
+    // the search from the start; otherwise the first position is exact.
+    auto const improves = [&](Route::Node *V, Route::Node *W, Cost &cost)
     {
-        return W == V
-               || std::find(deliveryNeighbours.begin(),
-                            deliveryNeighbours.end(),
-                            W->client())
-                      != deliveryNeighbours.end();
+        auto const bound = required ? bestCost : std::min<Cost>(bestCost, 0);
+        if (bound != std::numeric_limits<Cost>::max())
+            return insertShipmentCostBelow(
+                pickup, V, W, data_, costEvaluator, bound, cost);
+
+        cost = insertShipmentCost(pickup, V, W, data_, costEvaluator);
+        return cost < bestCost;
     };
 
     auto const tryAfter = [&](Route::Node *V)
@@ -770,15 +785,12 @@ bool Solution::insertShipment(Route::Node *pickup,
 
         for (auto *W = V;; W = n(W))
         {
-            if (deliveryMayFollow(V, W))
-                if (auto const cost
-                    = insertShipmentCost(pickup, V, W, data_, costEvaluator);
-                    cost < bestCost)
-                {
-                    bestCost = cost;
-                    bestV = V;
-                    bestW = W;
-                }
+            if (Cost cost; deliveryMayFollow(V, W) && improves(V, W, cost))
+            {
+                bestCost = cost;
+                bestV = V;
+                bestW = W;
+            }
 
             if (n(W)->isDepot())
                 break;
