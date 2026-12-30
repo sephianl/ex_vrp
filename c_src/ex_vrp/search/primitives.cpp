@@ -73,7 +73,8 @@ bool insertRuledOut(ex_vrp::search::Route::Node *U,
     {
         auto const ls = LoadSegment::merge(
             before.load(dim),
-            LoadSegment::merge(LoadSegment(clientData, dim), after.load(dim)));
+            LoadSegment::merge(LoadSegment(data, client, dim),
+                               after.load(dim)));
         out += costEvaluator.loadPenalty(
             ls.excessLoad(route->capacity()[dim]), 0, dim);
     }
