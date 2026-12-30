@@ -37,6 +37,20 @@ defmodule ExVrp.ABBenchmark.Speed do
   its instances from the baseline, so one only the candidate measures is not compared,
   and one only the baseline measures fails as missing.
 
+  Instructions are blind to what makes the same instructions slow: cache misses and
+  mispredicted branches. With `:caches_and_branches`, Callgrind also simulates the caches
+  and the branch predictor, and each instance gains `estimated_cycles_per_iteration`:
+
+      Ir + 10 * (I1mr + D1mr + D1mw) + 100 * (ILmr + DLmr + DLmw) + 15 * (Bcm + Bim)
+
+  that is, each instruction one cycle, each first-level miss ten more, each last-level miss
+  a hundred more (a last-level miss also counts as a first-level one), each mispredicted
+  conditional or indirect branch fifteen more. The weights are KCachegrind's cycle estimate
+  with a mispredict at fifteen cycles, nearer today's cores than its ten. Like the
+  instruction count it is deterministic: Callgrind simulates one fixed cache, not the
+  machine's, so it ranks two refs, it does not predict either's wall-clock time. The
+  simulation roughly doubles Callgrind's run time, so it is opt-in.
+
   The `eu561_<size>_<mode>` instances are `ExVrp.EU561Corpus` weeks of seed 1 under a rule
   mode, solved from their warm start. Their warm-start repair runs in both solves, so the
   difference counts only the search's steady state. The tiny and medium weeks are measured; the
@@ -83,11 +97,24 @@ defmodule ExVrp.ABBenchmark.Speed do
   @timed_out_status 124
   @killed_status 137
 
+  @miss_cycles %{
+    "I1mr" => 10,
+    "D1mr" => 10,
+    "D1mw" => 10,
+    "ILmr" => 100,
+    "DLmr" => 100,
+    "DLmw" => 100,
+    "Bcm" => 15,
+    "Bim" => 15
+  }
+
+  @type simulation :: :instructions_only | :caches_and_branches
+
   @spec corpus() :: [{String.t(), pos_integer()}]
   def corpus, do: @corpus
 
-  @spec run([{String.t(), pos_integer()}], String.t(), String.t()) :: map()
-  def run(corpus, ref, commit) do
+  @spec run([{String.t(), pos_integer()}], String.t(), String.t(), simulation()) :: map()
+  def run(corpus, ref, commit, simulation) do
     interpreter_erl = build_interpreter_erl()
 
     %{
@@ -96,7 +123,7 @@ defmodule ExVrp.ABBenchmark.Speed do
       "instances" =>
         corpus
         |> Enum.filter(&in_this_refs_corpus?/1)
-        |> Task.async_stream(fn {id, iterations} -> {id, measure(interpreter_erl, id, iterations)} end,
+        |> Task.async_stream(fn {id, iterations} -> {id, measure(interpreter_erl, id, iterations, simulation)} end,
           max_concurrency: System.schedulers_online(),
           timeout: :infinity,
           ordered: false
@@ -107,7 +134,7 @@ defmodule ExVrp.ABBenchmark.Speed do
 
   @spec solve(String.t(), pos_integer()) :: :ok
   def solve(id, iterations) do
-    {model, options} = instance(id)
+    {model, options} = instance(id, 1)
     start_instrumentation()
 
     {:ok, result} =
@@ -116,12 +143,19 @@ defmodule ExVrp.ABBenchmark.Speed do
     IO.puts("#{@solve_marker} distance=#{result.best.distance}")
   end
 
+  @doc """
+  The model and solve options of the instance `id`, an `ExVrp.ABBenchmark.Corpus` id or an
+  `eu561_<size>_<mode>` week drawn from `week_seed`. The speed corpus draws seed 1.
+  """
+  @spec instance(String.t(), pos_integer()) :: {ExVrp.Model.t(), keyword()}
+  def instance(id, week_seed)
+
   # An EU 561 week is drawn in Elixir before instrumentation starts, and solved from its warm
   # start with the local search cap lifted, as `mix bench.eu561` solves it, so the count covers
   # no clock. Its warm-start repair runs in both solves and so drops out of the difference.
-  defp instance("eu561_" <> _rest = id) do
+  def instance("eu561_" <> _rest = id, week_seed) do
     {size, mode} = eu561_week(id)
-    week = EU561Corpus.week(size, 1)
+    week = EU561Corpus.week(size, week_seed)
 
     {Fleet.with_rules(week.model, mode),
      [
@@ -131,9 +165,13 @@ defmodule ExVrp.ABBenchmark.Speed do
      ]}
   end
 
-  defp instance(id) do
+  # The default cap ends a local search after five seconds of wall-clock time. Under
+  # Callgrind, and above all under its cache simulation, a search can run that long, and
+  # where the cap fires depends on the machine's load: the count and the solution would
+  # follow the clock instead of the code. Lifted, as for an EU 561 week.
+  def instance(id, _week_seed) do
     %Instance{model: model, penalty_params: penalty_params} = id |> corpus_entry() |> Loader.load()
-    {model, [penalty_params: penalty_params]}
+    {model, [penalty_params: penalty_params, ils_params: Benchmark.uncapped()]}
   end
 
   defp eu561_week("eu561_" <> size_and_mode) do
@@ -143,13 +181,24 @@ defmodule ExVrp.ABBenchmark.Speed do
 
   defp named(atoms, name), do: Map.fetch!(Map.new(atoms, &{Atom.to_string(&1), &1}), name)
 
-  @spec instructions_from_callgrind_out(String.t()) :: non_neg_integer()
-  def instructions_from_callgrind_out(callgrind_out) do
-    case Regex.run(~r/^totals: (\d+)/m, callgrind_out) do
-      [_line, instructions] -> String.to_integer(instructions)
-      nil -> 0
+  @spec event_counts_from_callgrind_out(String.t()) :: %{String.t() => non_neg_integer()}
+  def event_counts_from_callgrind_out(callgrind_out) do
+    with [_line, events] <- Regex.run(~r/^events: (.+)$/m, callgrind_out),
+         [_line, totals] <- Regex.run(~r/^totals: (.+)$/m, callgrind_out) do
+      Map.new(Enum.zip(String.split(events), Enum.map(String.split(totals), &String.to_integer/1)))
+    else
+      nil -> %{}
     end
   end
+
+  @spec estimated_cycles(%{String.t() => non_neg_integer()}) :: non_neg_integer()
+  def estimated_cycles(event_counts) do
+    Enum.reduce(@miss_cycles, instructions(event_counts), fn {event, cycles}, total ->
+      total + cycles * Map.get(event_counts, event, 0)
+    end)
+  end
+
+  defp instructions(event_counts), do: Map.get(event_counts, "Ir", 0)
 
   @spec distance_from_solve_output(String.t()) :: {:ok, non_neg_integer()} | {:error, String.t()}
   def distance_from_solve_output(output) do
@@ -159,18 +208,27 @@ defmodule ExVrp.ABBenchmark.Speed do
     end
   end
 
-  defp measure(interpreter_erl, id, iterations) do
-    {short_instructions, short_distance} = count_solve(interpreter_erl, id, iterations)
-    {long_instructions, long_distance} = count_solve(interpreter_erl, id, 3 * iterations)
-    instructions_per_iteration = (long_instructions - short_instructions) / (2 * iterations)
+  defp measure(interpreter_erl, id, iterations, simulation) do
+    {short_counts, short_distance} = count_solve(interpreter_erl, id, iterations, simulation)
+    {long_counts, long_distance} = count_solve(interpreter_erl, id, 3 * iterations, simulation)
+    per_iteration = fn count -> (count.(long_counts) - count.(short_counts)) / (2 * iterations) end
+    instructions_per_iteration = per_iteration.(&instructions/1)
     Logger.warning("[speed] #{id}: #{round(instructions_per_iteration)} instructions per iteration")
 
-    %{
-      "iterations" => [iterations, 3 * iterations],
-      "distances" => [short_distance, long_distance],
-      "instructions_per_iteration" => instructions_per_iteration
-    }
+    Map.merge(
+      %{
+        "iterations" => [iterations, 3 * iterations],
+        "distances" => [short_distance, long_distance],
+        "instructions_per_iteration" => instructions_per_iteration
+      },
+      simulated_per_iteration(simulation, per_iteration)
+    )
   end
+
+  defp simulated_per_iteration(:instructions_only, _per_iteration), do: %{}
+
+  defp simulated_per_iteration(:caches_and_branches, per_iteration),
+    do: %{"estimated_cycles_per_iteration" => per_iteration.(&estimated_cycles/1)}
 
   defp build_interpreter_erl do
     "nix"
@@ -187,7 +245,7 @@ defmodule ExVrp.ABBenchmark.Speed do
     {_output, 0} = System.cmd("callgrind_control", ["--instr=on", System.pid()], stderr_to_stdout: true)
   end
 
-  defp count_solve(interpreter_erl, id, iterations) do
+  defp count_solve(interpreter_erl, id, iterations, simulation) do
     out_dir = Path.join([Mix.Project.build_path(), "bench_speed", "#{id}_#{iterations}"])
     File.rm_rf!(out_dir)
     File.mkdir_p!(out_dir)
@@ -195,7 +253,9 @@ defmodule ExVrp.ABBenchmark.Speed do
     {output, status} =
       System.cmd(
         "timeout",
-        time_limit_args() ++ ["valgrind" | callgrind_args(out_dir)] ++ [interpreter_erl | solve_args(id, iterations)],
+        time_limit_args() ++
+          ["valgrind" | callgrind_args(out_dir) ++ simulation_args(simulation)] ++
+          [interpreter_erl | solve_args(id, iterations)],
         env: [{"ERL_LIBS", erl_libs()}],
         stderr_to_stdout: true
       )
@@ -218,6 +278,9 @@ defmodule ExVrp.ABBenchmark.Speed do
     ]
   end
 
+  defp simulation_args(:instructions_only), do: []
+  defp simulation_args(:caches_and_branches), do: ["--cache-sim=yes", "--branch-sim=yes"]
+
   defp solve_args(id, iterations) do
     solve_call =
       "{ok, _} = application:ensure_all_started(ex_vrp), " <>
@@ -234,7 +297,8 @@ defmodule ExVrp.ABBenchmark.Speed do
     out_dir
     |> Path.join("callgrind.*")
     |> Path.wildcard()
-    |> Enum.sum_by(&(&1 |> File.read!() |> instructions_from_callgrind_out()))
+    |> Enum.map(&(&1 |> File.read!() |> event_counts_from_callgrind_out()))
+    |> Enum.reduce(%{}, &Map.merge(&1, &2, fn _event, a, b -> a + b end))
     |> nonzero_count(id)
   end
 
@@ -255,10 +319,12 @@ defmodule ExVrp.ABBenchmark.Speed do
   defp counted(_out_dir, id, status, output),
     do: raise(SpeedMeasurementError, instance: id, reason: "valgrind exited #{status}:\n#{output}")
 
-  defp nonzero_count(0, id),
-    do: raise(SpeedMeasurementError, instance: id, reason: "Callgrind counted no instructions inside the solver")
-
-  defp nonzero_count(instructions, _id), do: instructions
+  defp nonzero_count(event_counts, id) do
+    case instructions(event_counts) do
+      0 -> raise SpeedMeasurementError, instance: id, reason: "Callgrind counted no instructions inside the solver"
+      _instructions -> event_counts
+    end
+  end
 
   defp solved_distance(id, output) do
     case distance_from_solve_output(output) do

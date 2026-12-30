@@ -14,7 +14,10 @@ defmodule Mix.Tasks.Bench.Speed do
   Options:
     --out   Output JSON path (required)
     --ref   Label for this run (default: current git branch)
-    --only  Comma-separated instance ids to restrict the corpus
+    --only    Comma-separated instance ids to restrict the corpus
+    --cycles  Also simulate caches and branch prediction, and record each instance's
+              estimated cycles per iteration (see `ExVrp.ABBenchmark.Speed`); about twice
+              as slow
   """
   use Mix.Task
 
@@ -25,16 +28,21 @@ defmodule Mix.Tasks.Bench.Speed do
 
   @impl Mix.Task
   def run(args) do
-    {parsed, _, _} = OptionParser.parse(args, switches: [out: :string, ref: :string, only: :string])
+    {parsed, _, _} =
+      OptionParser.parse(args, switches: [out: :string, ref: :string, only: :string, cycles: :boolean])
+
     out = parsed[:out] || raise "--out is required"
     ref = parsed[:ref] || Checkout.branch()
     commit = Checkout.commit()
     corpus = restrict_corpus(Speed.corpus(), parsed[:only])
 
-    results = Speed.run(corpus, ref, commit)
+    results = Speed.run(corpus, ref, commit, simulation(parsed[:cycles]))
     File.write!(out, Jason.encode!(results, pretty: true))
     Mix.shell().info("Wrote #{out} (ref=#{ref}, commit=#{commit}, instances=#{map_size(results["instances"])})")
   end
+
+  defp simulation(true), do: :caches_and_branches
+  defp simulation(_cycles), do: :instructions_only
 
   defp restrict_corpus(corpus, nil), do: corpus
 
