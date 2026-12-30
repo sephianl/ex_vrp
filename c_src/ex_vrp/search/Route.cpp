@@ -919,6 +919,24 @@ void Route::ProposalWalk::span(Route const &route, size_t start, size_t end)
         auto const edge = own && prev <= endIdx
                               ? route.travelTo_[idx] - route.travelTo_[prev]
                               : matrix_(last_, location);
+
+        if (own && fixed_.empty() && !fold_.afterReload() && !route.hasBreaks_)
+            if (auto const passed = passStretch(route, idx, end, edge, mayJoin))
+            {
+                idx += passed - 1;
+                last_ = route.visits[idx];
+                prev = idx;
+
+                if (!mayJoin)
+                {
+                    boundWithin(route, idx, end);
+                    if (stopped_)
+                        return;
+                }
+
+                continue;
+            }
+
         auto const &node = route.durAt[idx];
         auto const reload = route.nodes[idx]->isReloadDepot();
 
@@ -978,6 +996,48 @@ void Route::ProposalWalk::span(Route const &route, size_t start, size_t end)
                 return;
         }
     }
+}
+
+size_t Route::ProposalWalk::passStretch(
+    Route const &route, size_t idx, size_t end, Duration edge, bool mayJoin)
+{
+    assert(idx > 0);
+    auto const &walk = fold_.walk();
+    auto const &state = walk.state();
+    auto const &rules = proposed_.pauseRules_;
+
+    // Up to the end depot, which closes the last period, and short of any
+    // reload depot, which the stretch's duration segment cannot hold.
+    auto const last = std::min(end, route.nodes.size() - 2);
+    auto const travelFrom = route.travelTo_[idx];
+    auto const serviceFrom = route.serviceTo_[idx - 1];
+    auto const travelTo
+        = [&](size_t to) { return edge + route.travelTo_[to] - travelFrom; };
+    auto const serviceTo
+        = [&](size_t to) { return route.serviceTo_[to] - serviceFrom; };
+
+    // A join needs equal states, and so equal driving in the period, which
+    // without a pause grows along the stretch exactly as the route's own.
+    auto stop = idx;
+    while (stop <= last && !route.nodes[stop]->isReloadDepot()
+           && walk.clocksPass(travelTo(stop), serviceTo(stop), rules)
+           && !(mayJoin
+                && route.walkAt_[stop].periodDrive
+                       == state.periodDrive + travelTo(stop)))
+        ++stop;
+
+    // Duty, waiting and time warp need the stretch's duration segment, and
+    // only grow with it, so a stretch that fails is halved until one passes.
+    for (auto through = stop - 1; through > idx && stop > idx;
+         through = idx + (through - idx) / 2)
+        if (fold_.pass(edge,
+                       route.durationOver(idx, through),
+                       travelTo(through),
+                       serviceTo(through),
+                       rules))
+            return through - idx + 1;
+
+    return 0;
 }
 
 std::pair<ex_vrp::Cost, ex_vrp::Duration> Route::ProposalWalk::cost()

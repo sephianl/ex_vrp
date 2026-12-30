@@ -196,6 +196,17 @@ private:
                      Duration work,
                      bool reload);
 
+        // Walks nodes `idx` on of the proposal's own route in one merge, as
+        // far as no pause or rest falls and no node could join the route's
+        // own walk (when `mayJoin`), but at most up to `end`; `edge` is the
+        // leg into `idx`. Returns how many nodes it walked, none when fewer
+        // than two qualify, as those are as cheap to walk one by one.
+        size_t passStretch(Route const &route,
+                           size_t idx,
+                           size_t end,
+                           Duration edge,
+                           bool mayJoin);
+
         void pauseNode(size_t client);
 
         // The proposal keeps the route's nodes up to `end`: the walk resumes
