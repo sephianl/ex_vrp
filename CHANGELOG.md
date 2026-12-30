@@ -4,11 +4,18 @@
 
 ### Changed
 
-- **The search runs 13% fewer instructions per iteration** (median of `mix bench.speed`,
-  7.7–25.5% per instance), with the same solutions on every instance. The proposal accessors
-  every move evaluation calls now inline, models without penalties or vehicle locks skip the
-  penalty fold, and the release NIF is built with higher GCC inlining limits, which makes it
-  about 20% larger.
+- **The search runs 22% fewer instructions per iteration** (median of `mix bench.speed`,
+  14.4–53.4% per instance), with the same solutions on every instance:
+  - Cheap lower bounds rule out most insertions and cross-route moves before their proposal is
+    built, and shipment insertion no longer scans neighbour lists per position (prize-collecting
+    and pickup-and-delivery instances 41–53%).
+  - The hot operators are compiled separately for models with and without pauses, so break
+    models inline their break folds while break-free ones never see them.
+  - The rest-rule walk crosses pause-free stretches of a route in one step.
+  - A route rebuilds its cached data only from its first change, once per perturbation.
+  - The proposal accessors every evaluation calls inline, models without penalties or vehicle
+    locks skip the penalty fold, and the release NIF is built with higher GCC inlining limits.
+  - The NIF is about 35% larger (1.74 MB → 2.35 MB).
 
 ## 0.29.0
 
