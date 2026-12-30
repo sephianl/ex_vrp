@@ -51,12 +51,21 @@ ex_vrp::Cost SwapTails::tailFloor(Route::Node *keep,
     auto const &dur = data.durationMatrix(profile);
 
     auto const end = route->size() - 1;
+    auto const first = give->idx() + 1;
+    auto const last = source->size() - 2;
+
+    // Left without clients, the route's proposal is empty, and costs nothing.
+    if (keep->idx() == 0 && first > last)
+        return costEvaluator.deltaFloor(route, 0, 0, 0);
+
     auto floor = route->kept(keep->idx(), end);
+
+    // The proposals fold the end depot as a lone node, whose least duration
+    // is no more than the travel to it: only the kept head's own counts.
+    floor.duration = route->before(keep->idx()).floorDuration(route);
     auto penalty = route->penaltyCost();
     auto prev = keep->client();
 
-    auto const first = give->idx() + 1;
-    auto const last = source->size() - 2;
     if (first <= last)
     {
         auto const tail = source->stretch(first, last);

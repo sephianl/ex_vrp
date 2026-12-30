@@ -1383,6 +1383,9 @@ public:
      * Whether a floor built on kept() can rule out a proposal on this route:
      * the route holds no breaks, and carries no excess that the proposal
      * might shed, which would leave the floor too low to rule anything out.
+     * Nor is it under a break or rest rule: the pauses those place are most
+     * of what such a proposal costs over the floor, which then rarely rules
+     * a move out and only adds to the evaluations it does not.
      */
     [[nodiscard]] inline bool floorsProposals() const;
 
@@ -2396,7 +2399,7 @@ Route::Kept Route::stretch(size_t first, size_t last) const
 bool Route::floorsProposals() const
 {
     assert(!dirty);
-    return !hasBreaks_ && !hasDeltaExcess_;
+    return !hasBreaks_ && !hasDeltaExcess_ && !hasBreakRule_ && !hasRestRule_;
 }
 
 Cost Route::distanceCost() const
