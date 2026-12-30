@@ -8,66 +8,97 @@
 
 namespace
 {
-// Under a rest rule, the least the route lasts with U inserted after V
-// (Route::restedFloor()), which can top the pause-free duration the merged
-// segments give, as pauses only lengthen the route.
-ex_vrp::Duration restedInsertFloor(ex_vrp::search::Route::Node *U,
-                                   ex_vrp::search::Route::Node *V,
-                                   ex_vrp::ProblemData const &data)
-{
-    auto const *route = V->route();
-    auto const &dur = data.durationMatrix(route->profile());
-    auto const client = U->client();
-    ex_vrp::ProblemData::Client const &clientData = data.location(client);
+// A cost no real delta reaches, yet far enough from the largest cost that a
+// delta measured from it cannot overflow.
+ex_vrp::Cost const UNREACHED_COST{std::numeric_limits<int64_t>::max() / 4};
 
-    auto const travel = dur(V->client(), client)
-                        + dur(client, (*route)[V->idx() + 1]->client());
-    return route->restedFloor(
-        V->idx(), V->idx() + 1, travel + clientData.serviceDuration, travel);
+// What insertFloor() settled about placing a client.
+enum class InsertFloor
+{
+    RuledOut,  // the delta provably does not go below zero
+    Priced,    // `priced` holds `out` plus the delta, as the proposal prices it
+    Open,      // neither: only the proposal's own evaluation can tell
+};
+
+// The least duration cost a proposal pays that places `client` between the
+// nodes at indices `last` and `next` of a route that does not
+// mergesDuration(), `ds` being its merged pause-free duration segment. Under
+// a rest rule the route lasts at least Route::restedFloor(), which can top
+// that segment's duration, as pauses only lengthen the route.
+ex_vrp::Cost restedDurationFloor(ex_vrp::search::Route const *route,
+                                 size_t last,
+                                 size_t next,
+                                 size_t client,
+                                 ex_vrp::ProblemData const &data,
+                                 ex_vrp::DurationSegment const &ds)
+{
+    if (!route->hasDurationBound())
+        return 0;
+
+    auto duration = ds.duration();
+    if (route->hasRestRule())
+    {
+        auto const &dur = data.durationMatrix(route->profile());
+        ex_vrp::ProblemData::Client const &clientData = data.location(client);
+        auto const travel = dur((*route)[last]->client(), client)
+                            + dur(client, (*route)[next]->client());
+        duration = std::max(
+            duration,
+            route->restedFloor(
+                last, next, travel + clientData.serviceDuration, travel));
+    }
+
+    return route->unitDurationCost() * static_cast<ex_vrp::Cost>(duration);
 }
 
-// Whether inserting U after V provably adds `out` or more to `out`, which
-// then must stay below zero for the insertion to win. Works up a lower bound
-// on the delta in steps, cheapest first, stopping once one rules the move
-// out: the route's distance with the edge from V replaced by the two through
-// U and U's penalty, then the excess load of the merged load segments, then
-// the duration and time warp of the merged duration segments. These merges
-// are what the proposal's folds start with; overtime, drive cost and pauses
-// only add to what they give. Only for a route that floorsProposals() and has
-// no reloads, so that merging the route's own segments around U is all those
-// folds do before they price the result.
-bool insertRuledOut(ex_vrp::search::Route::Node *U,
-                    ex_vrp::search::Route::Node *V,
-                    ex_vrp::ProblemData const &data,
-                    ex_vrp::CostEvaluator const &costEvaluator,
-                    ex_vrp::Cost out)
+// Adds to a copy of `out` the delta of placing `client` between the nodes at
+// indices `last` and `next`, any between them leaving, in steps, cheapest
+// first, stopping once the sum rules the move out: the route's distance with
+// the edges between the two nodes replaced by those through `client` and the
+// penalty of the segments kept and `client`, then the excess load of the
+// merged load segments, then the duration cost and time warp of the merged
+// duration segments. Every step adds a non-negative term to what the route's
+// whole cost was taken off, so each sum is a lower bound. Only for a route
+// floorsInsertions() admits. On one that mergesDuration(), merging the
+// route's own segments around `client` is all the proposal's folds do, so
+// once every step has run the only term left out is the excess distance, and
+// on a route that does not capsDistance() the sum is the delta itself. On a
+// rest-ruled route the duration step counts the pauses the walk must take
+// (restedDurationFloor()), and the floor only ever rules a move out.
+InsertFloor insertFloor(ex_vrp::search::Route const *route,
+                        size_t last,
+                        size_t next,
+                        size_t client,
+                        ex_vrp::ProblemData const &data,
+                        ex_vrp::CostEvaluator const &costEvaluator,
+                        ex_vrp::Cost out,
+                        ex_vrp::Cost &priced)
 {
     using ex_vrp::DurationSegment;
     using ex_vrp::LoadSegment;
 
-    auto const *route = V->route();
     auto const profile = route->profile();
     auto const vehicleType = route->vehicleType();
-    auto const from = V->client();
-    auto const to = (*route)[V->idx() + 1]->client();
-    auto const client = U->client();
+    auto const from = (*route)[last]->client();
+    auto const to = (*route)[next]->client();
 
     auto const &dist = data.distanceMatrix(profile);
-    auto const distance = route->kept(V->idx(), V->idx() + 1).distance
-                          + dist(from, client) + dist(client, to);
+    auto const distance = route->kept(last, next).distance + dist(from, client)
+                          + dist(client, to);
 
-    auto penalty = route->penaltyCost();
+    auto const before = route->before(last);
+    auto const after = route->after(next);
+
+    ex_vrp::Cost penalty = 0;
     if (data.hasPenaltyChannel())
-        penalty += data.penalty(profile, client)
-                   + data.lockPenalty(vehicleType, client);
+        penalty = before.penalty(profile, vehicleType)
+                  + after.penalty(profile, vehicleType)
+                  + data.penalty(profile, client)
+                  + data.lockPenalty(vehicleType, client);
 
     out += costEvaluator.deltaFloor(route, distance, 0, penalty);
     if (out >= 0)
-        return true;
-
-    auto const before = route->before(V->idx());
-    auto const after = route->after(V->idx() + 1);
-    ex_vrp::ProblemData::Client const &clientData = data.location(client);
+        return InsertFloor::RuledOut;
 
     for (auto const dim : route->loadedDimensions())
     {
@@ -80,30 +111,51 @@ bool insertRuledOut(ex_vrp::search::Route::Node *U,
     }
 
     if (out >= 0)
-        return true;
+        return InsertFloor::RuledOut;
 
-    if (!route->hasDurationCost())
-        return false;
-
-    auto const &dur = data.durationMatrix(profile);
-    auto const ds = DurationSegment::merge(
-        dur(from, client),
-        before.duration<false>(profile, vehicleType),
-        DurationSegment::merge(dur(client, to),
-                               DurationSegment(clientData),
-                               after.duration<false>(profile, vehicleType)));
-
-    if (route->hasDurationBound())
+    if (route->hasDurationCost())
     {
-        auto duration = ds.duration();
-        if (route->hasRestRule())
-            duration = std::max(duration, restedInsertFloor(U, V, data));
+        auto const &dur = data.durationMatrix(profile);
+        ex_vrp::ProblemData::Client const &clientData = data.location(client);
+        auto const ds = DurationSegment::merge(
+            dur(from, client),
+            before.duration<false>(profile, vehicleType),
+            DurationSegment::merge(
+                dur(client, to),
+                DurationSegment(clientData),
+                after.duration<false>(profile, vehicleType)));
 
-        out += route->unitDurationCost() * static_cast<ex_vrp::Cost>(duration);
+        if (route->mergesDuration())
+        {
+            auto const [cost, timeWarp] = route->priceDuration(ds, 0, 0);
+            out += cost + costEvaluator.twPenalty(timeWarp);
+        }
+        else
+            out += restedDurationFloor(route, last, next, client, data, ds)
+                   + costEvaluator.twPenalty(ds.timeWarp(route->maxDuration()));
+
+        if (out >= 0)
+            return InsertFloor::RuledOut;
     }
 
-    out += costEvaluator.twPenalty(ds.timeWarp(route->maxDuration()));
-    return out >= 0;
+    if (!route->mergesDuration() || route->capsDistance())
+        return InsertFloor::Open;
+
+    priced = out;
+    return InsertFloor::Priced;
+}
+
+// Whether insertFloor() may run on the route: one floorsProposals() admits
+// without reloads, so merging the route's own segments around the client is
+// all the proposal's folds do before they price, and pause it. A route that
+// merges but carries excess the move might shed leaves the floor too low to
+// rule much out, so it is floored too only when the floor prices the whole
+// move and replaces the proposal's evaluation.
+bool floorsInsertions(ex_vrp::search::Route const *route)
+{
+    return !route->hasReloads()
+           && (route->floorsProposals()
+               || (route->mergesDuration() && !route->capsDistance()));
 }
 }  // namespace
 
@@ -112,8 +164,12 @@ ex_vrp::Cost ex_vrp::search::insertCost(Route::Node *U,
                                         ProblemData const &data,
                                         CostEvaluator const &costEvaluator)
 {
-    if (!V->route() || U->isDepot())
-        return 0;
+    // Below a bound no real delta reaches, the bounded check prices the move
+    // exactly, through the floor where that prices it. Only a delta past the
+    // bound needs the exact evaluation below.
+    if (Cost cost;
+        insertCostBelow(U, V, data, costEvaluator, UNREACHED_COST, cost))
+        return cost;
 
     auto *route = V->route();
     ProblemData::Client const &client = data.location(U->client());
@@ -152,9 +208,27 @@ bool ex_vrp::search::insertCostBelow(Route::Node *U,
     Cost deltaCost = Cost(route->empty()) * route->fixedVehicleCost()
                      - client.prize - bound;
 
-    if (route->floorsProposals() && !route->hasReloads()
-        && insertRuledOut(U, V, data, costEvaluator, deltaCost))
-        return false;
+    if (floorsInsertions(route))
+    {
+        Cost priced = 0;
+        switch (insertFloor(route,
+                            V->idx(),
+                            V->idx() + 1,
+                            U->client(),
+                            data,
+                            costEvaluator,
+                            deltaCost,
+                            priced))
+        {
+        case InsertFloor::RuledOut:
+            return false;
+        case InsertFloor::Priced:
+            cost = priced + bound;
+            return true;
+        case InsertFloor::Open:
+            break;
+        }
+    }
 
     // The proposal's duration is at least the route's travel with V's
     // outgoing edge replaced by the two through U, plus the route's client
@@ -219,6 +293,50 @@ ex_vrp::Cost ex_vrp::search::insertTripCost(Route::Node *U,
     return deltaCost;
 }
 
+bool ex_vrp::search::shipmentInsertionRuledOut(
+    Route const *route,
+    size_t pickupAfter,
+    size_t deliveryAfter,
+    size_t pickup,
+    size_t delivery,
+    ProblemData const &data,
+    CostEvaluator const &costEvaluator,
+    Cost out)
+{
+    // The same routes as insertFloor(): there kept() is the route's distance
+    // without an edge, and the route's penalty what its segments sum to.
+    if (!floorsInsertions(route))
+        return false;
+
+    auto const profile = route->profile();
+    auto const vehicleType = route->vehicleType();
+    auto const &dist = data.distanceMatrix(profile);
+    auto const from = (*route)[pickupAfter]->client();
+    auto const to = (*route)[deliveryAfter + 1]->client();
+
+    auto distance = route->kept(pickupAfter, pickupAfter + 1).distance
+                    + dist(from, pickup);
+    if (pickupAfter == deliveryAfter)
+        distance += dist(pickup, delivery) + dist(delivery, to);
+    else
+    {
+        auto const next = (*route)[pickupAfter + 1]->client();
+        auto const deliveryFrom = (*route)[deliveryAfter]->client();
+        distance += dist(pickup, next) - dist(deliveryFrom, to)
+                    + dist(deliveryFrom, delivery) + dist(delivery, to);
+    }
+
+    auto penalty = route->penaltyCost();
+    if (data.hasPenaltyChannel())
+        penalty += data.penalty(profile, pickup)
+                   + data.lockPenalty(vehicleType, pickup)
+                   + data.penalty(profile, delivery)
+                   + data.lockPenalty(vehicleType, delivery);
+
+    out += costEvaluator.deltaFloor(route, distance, 0, penalty);
+    return out >= 0;
+}
+
 namespace
 {
 // Adds the shipment's insertion to `deltaCost`, as deltaCost<exact> does:
@@ -246,6 +364,17 @@ bool addShipmentInsertion(ex_vrp::Cost &deltaCost,
 
     deltaCost += Cost(route->empty()) * route->fixedVehicleCost()
                  - pickupData.prize - deliveryData.prize;
+
+    if constexpr (!exact)
+        if (ex_vrp::search::shipmentInsertionRuledOut(route,
+                                                      V->idx(),
+                                                      W->idx(),
+                                                      pickup->client(),
+                                                      delivery->client(),
+                                                      data,
+                                                      costEvaluator,
+                                                      deltaCost))
+            return false;
 
     if (V == W)
         return costEvaluator.deltaCost<exact>(
@@ -468,6 +597,27 @@ bool ex_vrp::search::inplaceImproves(Route::Node *U,
     ProblemData::Client const &vClient = data.location(V->client());
 
     Cost deltaCost = vClient.prize - uClient.prize;
+
+    if (floorsInsertions(route))
+    {
+        Cost priced = 0;
+        switch (insertFloor(route,
+                            V->idx() - 1,
+                            V->idx() + 1,
+                            U->client(),
+                            data,
+                            costEvaluator,
+                            deltaCost,
+                            priced))
+        {
+        case InsertFloor::RuledOut:
+            return false;
+        case InsertFloor::Priced:
+            return true;
+        case InsertFloor::Open:
+            break;
+        }
+    }
 
     // U takes V's place, so the proposal's travel swaps V's two edges for U's,
     // and its service V's for U's; waiting and depot service only add to its

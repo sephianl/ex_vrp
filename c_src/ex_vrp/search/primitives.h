@@ -186,6 +186,21 @@ bool insertShipmentCostBelow(Route::Node *pickup,
                              Cost &cost);
 
 /**
+ * Whether inserting ``pickup`` after the node at index ``pickupAfter`` of
+ * ``route`` and ``delivery`` after the node at ``deliveryAfter`` provably adds
+ * ``out`` or more to ``out``, on a floor of the route's distance and penalty
+ * with the pair in. False when the route is not one a floor holds on.
+ */
+bool shipmentInsertionRuledOut(Route const *route,
+                               size_t pickupAfter,
+                               size_t deliveryAfter,
+                               size_t pickup,
+                               size_t delivery,
+                               ProblemData const &data,
+                               CostEvaluator const &costEvaluator,
+                               Cost out);
+
+/**
  * Whether U is a shipment pickup whose delivery is on a route. Removing U
  * then removes the delivery too: it may not be visited without its pickup.
  */

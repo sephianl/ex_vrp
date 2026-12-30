@@ -4,6 +4,8 @@
 #include "LocalSearchOperator.h"
 #include "SearchSpace.h"
 
+#include <vector>
+
 namespace ex_vrp::search
 {
 /**
@@ -28,11 +30,17 @@ class RelocateShipment : public NodeOperator
     // evaluated.
     Route::Node *deliveryAfter_ = nullptr;
 
+    // The delivery's neighbours, marked with the stamp of the evaluation
+    // that marked them, so each position asks one lookup, not a search.
+    std::vector<size_t> deliveryNeighbourMark_;
+    size_t deliveryNeighbourStamp_ = 0;
+
+    // Marks the delivery's neighbours for deliveryMayFollow().
+    void markDeliveryNeighbours(size_t delivery);
+
     // Whether the delivery may go directly after W, when the pickup goes
     // directly after V.
-    bool deliveryMayFollow(Route::Node const *V,
-                           Route::Node const *W,
-                           size_t delivery) const;
+    bool deliveryMayFollow(Route::Node const *V, Route::Node const *W) const;
 
     // Exact cost delta of taking the pickup U and its delivery off U's
     // route, fixed cost included.
@@ -50,7 +58,8 @@ class RelocateShipment : public NodeOperator
                              CostEvaluator const &costEvaluator) const;
 
     // Cost delta of the move with the pickup directly after V and the
-    // delivery directly after W, given the removal delta.
+    // delivery directly after W, added to ``removed``: exact when the sum is
+    // below zero, and otherwise only known not to be.
     Cost insertionCost(Route::Node const *U,
                        Route::Node const *V,
                        Route::Node const *W,
@@ -60,7 +69,9 @@ class RelocateShipment : public NodeOperator
 public:
     RelocateShipment(ProblemData const &data,
                      SearchSpace::Neighbours const &neighbours)
-        : NodeOperator(data), neighbours_(neighbours)
+        : NodeOperator(data),
+          neighbours_(neighbours),
+          deliveryNeighbourMark_(data.numLocations(), 0)
     {
     }
 

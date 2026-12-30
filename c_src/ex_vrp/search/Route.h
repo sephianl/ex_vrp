@@ -1413,6 +1413,31 @@ public:
     [[nodiscard]] inline bool floorsProposals() const;
 
     /**
+     * Whether a proposal on this route prices its duration by merging its
+     * segments' duration segments and nothing more: the route holds no breaks
+     * or reloads and is under no break or rest rule, so priceDuration() of
+     * that merge is what Proposal::duration() returns.
+     */
+    [[nodiscard]] inline bool mergesDuration() const;
+
+    /**
+     * Whether this route's vehicle type caps distance, in total or per trip,
+     * so that a proposal's distance can carry an excess penalty.
+     */
+    [[nodiscard]] inline bool capsDistance() const;
+
+    /**
+     * The (duration cost, time warp) of a proposal on this route whose merged
+     * duration segment is ``ds``, with ``extra`` the duration of the breaks
+     * it lacks, placed before ``latestEnd`` (see summarise()). The one price
+     * Proposal::duration() and the operators' own merges share.
+     */
+    [[nodiscard, gnu::always_inline]] inline std::pair<Cost, Duration>
+    priceDuration(DurationSegment const &ds,
+                  Duration extra,
+                  Duration latestEnd) const;
+
+    /**
      * @return Cost of the distance travelled on this route.
      */
     [[nodiscard]] inline Cost distanceCost() const;
@@ -2419,6 +2444,33 @@ Route::Kept Route::stretch(size_t first, size_t last) const
     return {cumDist[last] - cumDist[first], travel, service, travel + service};
 }
 
+bool Route::mergesDuration() const
+{
+    assert(!dirty);
+    return !hasBreaks_ && !hasReloads_ && !hasBreakRule_ && !hasRestRule_;
+}
+
+bool Route::capsDistance() const
+{
+    return maxDistance() != std::numeric_limits<Distance>::max()
+           || maxDistancePerTrip() != std::numeric_limits<Distance>::max();
+}
+
+std::pair<Cost, Duration> Route::priceDuration(DurationSegment const &ds,
+                                               Duration extra,
+                                               Duration latestEnd) const
+{
+    auto const summary = summarise(ds, maxDuration(), extra, latestEnd);
+    auto const overtime
+        = vehicleType_.overtime(summary.endTime, summary.duration);
+    auto const cost = unitDurationCost() * static_cast<Cost>(summary.duration)
+                      + unitOvertimeCost() * static_cast<Cost>(overtime)
+                      + vehicleType_.extendedDriveCost(ds.drive());
+    // Drive excess is penalty-only, so it joins the time warp only after
+    // endTime and overtime are derived above.
+    return std::make_pair(cost, summary.timeWarp + ds.driveExcess(maxDrive()));
+}
+
 bool Route::floorsProposals() const
 {
     assert(!dirty);
@@ -3169,11 +3221,7 @@ Route::BasicProposal<Features, Segments...>::foldDuration(
     [[maybe_unused]] Prune const &prune) const
 {
     auto const &data = route()->data;
-    auto const unitDurationCost = route()->unitDurationCost();
-    auto const unitOvertimeCost = route()->unitOvertimeCost();
     auto const &vehType = route()->vehicleTypeData();
-    auto const maxDuration = route()->maxDuration();
-    auto const maxDrive = route()->maxDrive();
     auto const profile = route()->profile();
     auto const vehicleType = route()->vehicleType();
     auto const &matrix = data.durationMatrix(profile);
@@ -3271,16 +3319,7 @@ Route::BasicProposal<Features, Segments...>::foldDuration(
             latestEnd = extra > 0 ? route()->durAt.back().startLate() : 0;
         }
 
-        auto const summary = summarise(ds, maxDuration, extra, latestEnd);
-        auto const overtime
-            = vehType.overtime(summary.endTime, summary.duration);
-        auto const cost = unitDurationCost * static_cast<Cost>(summary.duration)
-                          + unitOvertimeCost * static_cast<Cost>(overtime)
-                          + vehType.extendedDriveCost(ds.drive());
-        // Drive excess is penalty-only, so it joins the time warp only after
-        // endTime and overtime are derived above.
-        return std::make_pair(cost,
-                              summary.timeWarp + ds.driveExcess(maxDrive));
+        return route()->priceDuration(ds, extra, latestEnd);
     };
 
     return std::apply(fn, detail::reverse(segments_));
