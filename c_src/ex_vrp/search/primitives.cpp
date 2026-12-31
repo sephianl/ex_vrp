@@ -22,10 +22,11 @@ enum class InsertFloor
 
 // The least duration cost a proposal pays that places `client` between the
 // nodes at indices `last` and `next` of a route that does not
-// mergesDuration(), `ds` being its merged pause-free duration segment. Under
-// a rest rule the route lasts at least Route::restedFloor(), which can top
-// that segment's duration, as pauses only lengthen the route.
-ex_vrp::Cost restedDurationFloor(ex_vrp::search::Route const *route,
+// mergesDuration(), `ds` being the duration segment of the nodes it keeps
+// around `client`. Pauses only lengthen the route, so under a rest rule it
+// lasts at least Route::restedFloor(), and under a break rule without one
+// Route::pausedFloor(), either of which can top that segment's duration.
+ex_vrp::Cost pausedDurationFloor(ex_vrp::search::Route const *route,
                                  size_t last,
                                  size_t next,
                                  size_t client,
@@ -36,16 +37,20 @@ ex_vrp::Cost restedDurationFloor(ex_vrp::search::Route const *route,
         return 0;
 
     auto duration = ds.duration();
-    if (route->hasRestRule())
+    if (route->hasRestRule() || route->hasBreakRule())
     {
+        auto const kept = route->kept(last, next);
         auto const &dur = data.durationMatrix(route->profile());
         ex_vrp::ProblemData::Client const &clientData = data.location(client);
         auto const travel
-            = dur(route->visit(last), client) + dur(client, route->visit(next));
+            = dur(kept.headEnd, client) + dur(client, kept.tailStart);
+        auto const service = clientData.serviceDuration;
         duration = std::max(
             duration,
-            route->restedFloor(
-                last, next, travel + clientData.serviceDuration, travel));
+            route->hasRestRule()
+                ? route->restedFloor(last, next, travel + service, travel)
+                : route->pausedFloor(kept.travel + travel,
+                                     kept.service + service));
     }
 
     return route->unitDurationCost() * static_cast<ex_vrp::Cost>(duration);
@@ -63,8 +68,12 @@ ex_vrp::Cost restedDurationFloor(ex_vrp::search::Route const *route,
 // route's own segments around `client` is all the proposal's folds do, so
 // once every step has run the only term left out is the excess distance, and
 // on a route that does not capsDistance() the sum is the delta itself. On a
-// rest-ruled route the duration step counts the pauses the walk must take
-// (restedDurationFloor()), and the floor only ever rules a move out.
+// route under a rest or break rule the duration step counts the pauses the
+// proposal must take (pausedDurationFloor()), and the floor only ever rules a
+// move out. Breaks between `next` and the tail kept() starts at count as
+// dropped, which only lowers each step. Compiled apart for routes that hold
+// breaks, so the far more common ones skip Route::kept()'s break lookups.
+template <bool WithBreaks>
 InsertFloor insertFloor(ex_vrp::search::Route const *route,
                         size_t last,
                         size_t next,
@@ -79,15 +88,15 @@ InsertFloor insertFloor(ex_vrp::search::Route const *route,
 
     auto const profile = route->profile();
     auto const vehicleType = route->vehicleType();
-    auto const from = route->visit(last);
-    auto const to = route->visit(next);
+    auto const kept = route->kept<WithBreaks>(last, next);
+    auto const from = kept.headEnd;
+    auto const to = kept.tailStart;
 
     auto const &dist = data.distanceMatrix(profile);
-    auto const distance = route->kept(last, next).distance + dist(from, client)
-                          + dist(client, to);
+    auto const distance = kept.distance + dist(from, client) + dist(client, to);
 
     auto const before = route->before(last);
-    auto const after = route->after(next);
+    auto const after = route->after(kept.tailIdx);
 
     ex_vrp::Cost penalty = 0;
     if (data.hasPenaltyChannel())
@@ -123,7 +132,7 @@ InsertFloor insertFloor(ex_vrp::search::Route const *route,
             DurationSegment::merge(
                 dur(client, to),
                 DurationSegment(clientData),
-                after.duration<false>(profile, vehicleType)));
+                after.template duration<false>(profile, vehicleType)));
 
         if (route->mergesDuration())
         {
@@ -131,7 +140,7 @@ InsertFloor insertFloor(ex_vrp::search::Route const *route,
             out += cost + costEvaluator.twPenalty(timeWarp);
         }
         else
-            out += restedDurationFloor(route, last, next, client, data, ds)
+            out += pausedDurationFloor(route, last, next, client, data, ds)
                    + costEvaluator.twPenalty(ds.timeWarp(route->maxDuration()));
 
         if (out >= 0)
@@ -143,6 +152,34 @@ InsertFloor insertFloor(ex_vrp::search::Route const *route,
 
     priced = out;
     return InsertFloor::Priced;
+}
+
+[[gnu::always_inline]] inline InsertFloor
+insertFloor(ex_vrp::search::Route const *route,
+            size_t last,
+            size_t next,
+            size_t client,
+            ex_vrp::ProblemData const &data,
+            ex_vrp::CostEvaluator const &costEvaluator,
+            ex_vrp::Cost out,
+            ex_vrp::Cost &priced)
+{
+    return route->numBreaks() == 0 ? insertFloor<false>(route,
+                                                        last,
+                                                        next,
+                                                        client,
+                                                        data,
+                                                        costEvaluator,
+                                                        out,
+                                                        priced)
+                                   : insertFloor<true>(route,
+                                                       last,
+                                                       next,
+                                                       client,
+                                                       data,
+                                                       costEvaluator,
+                                                       out,
+                                                       priced);
 }
 
 // Whether insertFloor() may run on the route: one floorsProposals() admits
@@ -304,8 +341,9 @@ bool ex_vrp::search::shipmentInsertionRuledOut(
     Cost out)
 {
     // The same routes as insertFloor(): there kept() is the route's distance
-    // without an edge, and the route's penalty what its segments sum to.
-    if (!floorsInsertions(route))
+    // without an edge, and the route's penalty what its segments sum to. The
+    // floor reads the route's nodes as locations, so not on one with breaks.
+    if (!floorsInsertions(route) || route->numBreaks() != 0)
         return false;
 
     auto const profile = route->profile();
@@ -314,7 +352,7 @@ bool ex_vrp::search::shipmentInsertionRuledOut(
     auto const from = route->visit(pickupAfter);
     auto const to = route->visit(deliveryAfter + 1);
 
-    auto distance = route->kept(pickupAfter, pickupAfter + 1).distance
+    auto distance = route->kept<false>(pickupAfter, pickupAfter + 1).distance
                     + dist(from, pickup);
     if (pickupAfter == deliveryAfter)
         distance += dist(pickup, delivery) + dist(delivery, to);

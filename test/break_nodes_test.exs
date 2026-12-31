@@ -130,6 +130,9 @@ defmodule ExVrp.BreakNodesTest do
     defp operator(:exchange10),
       do: {&Native.create_exchange10_nif/1, &Native.exchange10_evaluate_nif/4, &Native.exchange10_apply_nif/3}
 
+    defp operator(:exchange11),
+      do: {&Native.create_exchange11_nif/1, &Native.exchange11_evaluate_nif/4, &Native.exchange11_apply_nif/3}
+
     defp operator(:exchange20),
       do: {&Native.create_exchange20_nif/1, &Native.exchange20_evaluate_nif/4, &Native.exchange20_apply_nif/3}
 
@@ -175,6 +178,14 @@ defmodule ExVrp.BreakNodesTest do
 
     test "Exchange10 leaving a break at the head of the rest of the route" do
       assert assert_delta_matches_applied(:exchange10, @routes, 1, 1, @opts) != 0
+    end
+
+    test "Exchange10 placing a client right before a break" do
+      assert assert_delta_matches_applied(:exchange10, {[4], [1, @break, 2]}, 1, 1, @opts) != 0
+    end
+
+    test "Exchange11 swapping a client for one right before a break" do
+      assert assert_delta_matches_applied(:exchange11, @routes, 1, 1, @opts) != 0
     end
 
     test "Exchange10 moving a lone break into another route" do

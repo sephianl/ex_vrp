@@ -56,8 +56,8 @@ template <size_t N, size_t M> class Exchange : public NodeOperator
     // CostEvaluator::deltaFloor() of `route` keeping its nodes up to `from`
     // and from `until` on, with the `count` clients of `source` from `first`
     // spliced in between: what both proposals of a cross-route move fold, from
-    // a few lookups. Only for a route that floorsProposals(), and a source
-    // without breaks. A break-free model has no rest rule to floor.
+    // a few lookups. Only for a route that floorsProposals(), and source
+    // nodes that hold no break. A break-free model has no pause to floor.
     template <typename Features>
     Cost spliceFloor(Features features,
                      Route const *route,
@@ -151,13 +151,13 @@ Cost Exchange<N, M>::spliceFloor([[maybe_unused]] Features features,
                                  CostEvaluator const &costEvaluator) const
 {
     auto const profile = route->profile();
-    auto const kept = route->kept(from, until);
+    auto const kept = route->kept<!Features::breakFree>(from, until);
 
-    // Along the spliced path: from `from` through the source's clients to
-    // `until`, over the given matrix.
+    // Along the spliced path: from where the kept head ends through the
+    // source's clients to where the kept tail starts, over the given matrix.
     auto const along = [&](auto const &matrix)
     {
-        auto prev = route->visit(from);
+        auto prev = kept.headEnd;
         std::remove_cvref_t<decltype(matrix(prev, prev))> total = 0;
         for (size_t idx = first; idx != first + count; ++idx)
         {
@@ -166,7 +166,7 @@ Cost Exchange<N, M>::spliceFloor([[maybe_unused]] Features features,
             prev = client;
         }
 
-        return total + matrix(prev, route->visit(until));
+        return total + matrix(prev, kept.tailStart);
     };
 
     auto const distance = kept.distance + along(data.distanceMatrix(profile));
@@ -175,18 +175,25 @@ Cost Exchange<N, M>::spliceFloor([[maybe_unused]] Features features,
     if (route->hasDurationBound())
     {
         auto const travel = along(data.durationMatrix(profile));
-        duration = kept.duration + travel;
+        Duration service = 0;
         for (size_t idx = first; idx != first + count; ++idx)
         {
             ProblemData::Client const &client
                 = data.location(source->visit(idx));
-            duration += client.serviceDuration;
+            service += client.serviceDuration;
         }
 
+        duration = kept.duration + travel + service;
         if constexpr (!Features::breakFree)
+        {
             if (route->hasRestRule())
-                duration = route->restedFloor(
-                    from, until, duration - kept.duration, travel);
+                duration
+                    = route->restedFloor(from, until, travel + service, travel);
+            else if (route->hasBreakRule())
+                duration = std::max(duration,
+                                    route->pausedFloor(kept.travel + travel,
+                                                       kept.service + service));
+        }
     }
 
     auto penalty = route->penaltyCost();
@@ -231,7 +238,7 @@ Cost Exchange<N, M>::evalRelocateMove(Features features,
 
         deltaCost += removal_(U, costEvaluator);
 
-        if (uRoute->numBreaks() == 0 && vRoute->floorsProposals())
+        if (moved.numBreaks() == 0 && vRoute->floorsProposals())
             if (auto const floor = deltaCost
                                    + spliceFloor(features,
                                                  vRoute,
@@ -295,7 +302,11 @@ Cost Exchange<N, M>::evalSwapMove(Features features,
         auto const *uRoute = U->route();
         auto const *vRoute = V->route();
 
-        if (uRoute->floorsProposals() && vRoute->floorsProposals())
+        if (uRoute->floorsProposals() && vRoute->floorsProposals()
+            && (Features::breakFree
+                || (uRoute->between(U->idx(), U->idx() + N - 1).numBreaks() == 0
+                    && vRoute->between(V->idx(), V->idx() + M - 1).numBreaks()
+                           == 0)))
             if (auto const floor = spliceFloor(features,
                                                uRoute,
                                                U->idx() - 1,

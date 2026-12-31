@@ -1359,19 +1359,29 @@ public:
     // two of them, and the edges into and out of those: see kept().
     struct Kept
     {
-        Distance distance;  // Over the edges left
-        Duration travel;    // Over the edges left
-        Duration service;   // Of the clients left
-        Duration duration;  // The least the nodes left last, waiting included
+        Distance distance;   // Over the edges left
+        Duration travel;     // Over the edges left
+        Duration service;    // Of the clients left
+        Duration duration;   // The least the nodes left last, waiting included
+        size_t headEnd = 0;  // Location the kept head ends at
+        size_t tailStart = 0;  // Location the kept tail starts at
+        size_t tailIdx = 0;    // Index of the node the kept tail starts at
     };
 
     /**
      * What this route keeps when it drops the nodes strictly between ``from``
      * and ``to`` and the edges around them, as a proposal that splices a
-     * segment in between them does. Only for routes without breaks, whose
-     * nodes are their own locations. Under a rest rule its duration is no
-     * floor: see restedFloor().
+     * segment in between them does: the splice runs from ``headEnd`` to
+     * ``tailStart``. A break has no location of its own, so on a route with
+     * breaks the head ends where the last located node at or before ``from``
+     * is, and the tail starts at the first located node at or after ``to``,
+     * at ``tailIdx``: the breaks before it then count as dropped, which only
+     * lowers the floor, though the proposal keeps them. A caller that knows
+     * the route holds no break passes ``WithBreaks = false`` to skip those
+     * lookups. Under a rest rule its duration is no floor: see
+     * restedFloor(); under a break rule without one, see pausedFloor().
      */
+    template <bool WithBreaks = true>
     [[nodiscard]] inline Kept kept(size_t from, size_t to) const;
 
     /**
@@ -1394,23 +1404,56 @@ public:
     [[nodiscard]] bool hasRestRule() const { return hasRestRule_; }
 
     /**
+     * @return Whether this route's vehicle type has a break rule, which
+     *         without a rest rule prices the breaks a route lacks (see
+     *         pausedFloor()).
+     */
+    [[nodiscard]] bool hasBreakRule() const { return hasBreakRule_; }
+
+    /**
+     * Under a break rule without a rest rule, the least a proposal lasts that
+     * keeps no more breaks than this route holds, and travels ``travel`` and
+     * serves ``service`` of clients in all: those, plus the breaks it lacks.
+     * Each break lets a clock run at most its limit further (each further one
+     * on a leg a spacing no longer than either limit), so a proposal with Q
+     * of a clock in all, carry-ins included, needs ceil(Q / limit) - 1 of
+     * them. A real break may fill waiting and cost nothing, but the search
+     * price charges every missing one as a break's length taken before the
+     * end depot (summarise()), on top of the route's own duration.
+     */
+    [[nodiscard, gnu::noinline]] Duration pausedFloor(Duration travel,
+                                                      Duration service) const;
+
+    /**
      * The edges and clients along nodes [first, last] of this route, which
      * another route on the same profile splicing them in drives as they are.
-     * Its duration is their travel and service. Only for routes without
-     * breaks.
+     * Its duration is their travel and service. Only for nodes that hold no
+     * break.
      */
     [[nodiscard]] inline Kept stretch(size_t first, size_t last) const;
 
     /**
      * Whether a floor built on kept() can rule out a proposal on this route:
-     * the route holds no breaks, and carries no excess that the proposal
-     * might shed, which would leave the floor too low to rule anything out.
-     * Nor is it under a break rule without a rest rule: the breaks it lacks
-     * are most of what such a proposal costs over the floor. Under a rest
-     * rule the floor counts the pauses too (restedFloor()), except with
-     * reloads, which the walk finalises at.
+     * the route carries no excess that the proposal might shed, which would
+     * leave the floor too low to rule anything out. Under a break rule
+     * without a rest rule the floor counts the breaks the proposal needs
+     * (pausedFloor()), on routes without reloads, the only ones its checker
+     * build covered; under a rest rule it counts the pauses the walk must
+     * take (restedFloor()), except with reloads, which the walk finalises at,
+     * or with break nodes, which the walk's cached state leaves out (a rest
+     * rule's route holds them only until BreakRepair strips them).
+     * Floors that read the route's nodes as locations, rather than through
+     * kept(), and count no missing break check floorsByLocation() instead.
      */
     [[nodiscard]] inline bool floorsProposals() const;
+
+    /**
+     * Whether a floor that reads this route's nodes as their own locations
+     * and counts no missing break can rule out a proposal on it:
+     * floorsProposals(), and the route holds no break and is under no break
+     * rule without a rest rule.
+     */
+    [[nodiscard]] inline bool floorsByLocation() const;
 
     /**
      * Whether a proposal on this route prices its duration by merging its
@@ -2447,21 +2490,36 @@ Distance Route::distance() const
     return distance_;
 }
 
-Route::Kept Route::kept(size_t from, size_t to) const
+template <bool WithBreaks> Route::Kept Route::kept(size_t from, size_t to) const
 {
-    assert(!dirty && !hasBreaks_ && from < to && to < visits.size());
-    return {cumDist[from] + (distance_ - cumDist[to]),
-            travelTo_[from] + (travel_ - travelTo_[to]),
-            clientService_ - (serviceTo_[to - 1] - serviceTo_[from]),
-            durBefore[from].durationFloor() + durAfter[to].durationFloor()};
+    assert(!dirty && from < to && to < visits.size());
+    assert(WithBreaks || !hasBreaks_);
+
+    // The prefix sums run over located nodes, a break counting as the one
+    // before it, so cut at a break the tail would count the edge into it.
+    auto const tail = realAt<WithBreaks>(to);
+    return {cumDist[from] + (distance_ - cumDist[tail]),
+            travelTo_[from] + (travel_ - travelTo_[tail]),
+            clientService_ - (serviceTo_[tail - 1] - serviceTo_[from]),
+            durBefore[from].durationFloor() + durAfter[tail].durationFloor(),
+            locAt<WithBreaks>(from),
+            visits[tail],
+            tail};
 }
 
 Route::Kept Route::stretch(size_t first, size_t last) const
 {
-    assert(!dirty && !hasBreaks_ && 0 < first && first <= last);
+    assert(!dirty && 0 < first && first <= last);
+    assert(!hasBreaks_ || cumBreaks_[last + 1] == cumBreaks_[first]);
     auto const travel = travelTo_[last] - travelTo_[first];
     auto const service = serviceTo_[last] - serviceTo_[first - 1];
-    return {cumDist[last] - cumDist[first], travel, service, travel + service};
+    return {cumDist[last] - cumDist[first],
+            travel,
+            service,
+            travel + service,
+            visits[first],
+            visits[last],
+            last};
 }
 
 bool Route::mergesDuration() const
@@ -2494,8 +2552,13 @@ std::pair<Cost, Duration> Route::priceDuration(DurationSegment const &ds,
 bool Route::floorsProposals() const
 {
     assert(!dirty);
-    return !hasBreaks_ && !hasDeltaExcess_ && (!hasBreakRule_ || hasRestRule_)
-           && !(hasRestRule_ && hasReloads_);
+    return !hasDeltaExcess_ && !((hasRestRule_ || hasBreakRule_) && hasReloads_)
+           && !(hasRestRule_ && hasBreaks_);
+}
+
+bool Route::floorsByLocation() const
+{
+    return floorsProposals() && !hasBreaks_ && (!hasBreakRule_ || hasRestRule_);
 }
 
 Cost Route::distanceCost() const
