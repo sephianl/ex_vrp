@@ -206,11 +206,8 @@ defmodule ExVrp.MixProject do
     ]
   end
 
-  defp published?(module, _metadata) do
-    not String.starts_with?(inspect(module), [
-      "ExVrp.ABBenchmark",
-      "ExVrp.Literature",
-      "Mix.Tasks.Bench"
-    ])
-  end
+  defp published?(_module, %{source_path: source_path}),
+    do: source_path |> to_string() |> Path.relative_to_cwd() |> String.starts_with?("lib/")
+
+  defp published?(_module, _metadata_without_source), do: false
 end
