@@ -696,8 +696,10 @@ defmodule ExVrp.Model do
   chooses which driver takes which vehicle. Changing a load's driver is a move of its own, so it
   costs only what the two drivers' types differ in: their shifts, costs and lock groups.
 
-  The search never shares a group. A solution handed to it that does, such as a warm start, is
-  infeasible and counts its surplus routes in `ExVrp.Solution.num_exclusive_violations/1`.
+  The search never shares a group. A solution that does is infeasible and counts its surplus routes
+  in `ExVrp.Solution.num_exclusive_violations/1`. A warm start that does keeps one route per group,
+  the one with the most clients first, and `ExVrp.Solver.solve/2` hands the others' clients to the
+  search unassigned.
 
   ## Example
 

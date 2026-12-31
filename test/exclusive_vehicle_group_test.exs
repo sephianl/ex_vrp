@@ -7,6 +7,8 @@ defmodule ExVrp.ExclusiveVehicleGroupTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
+  import ExUnit.CaptureLog
+
   alias ExVrp.Model
   alias ExVrp.Route
   alias ExVrp.Solution
@@ -82,6 +84,48 @@ defmodule ExVrp.ExclusiveVehicleGroupTest do
 
       assert Solution.num_exclusive_violations(result.best) == 0
       assert Solution.feasible?(result.best)
+    end
+
+    test "with two routes on one group drops the smaller and places its clients" do
+      # Two clusters far apart, a route each: moving one client across costs far more than it
+      # saves, so no single move takes a route towards empty and the repair descent cannot clear
+      # the share. No ILS iterations, so the warm start alone has to come back feasible.
+      locations = [{0, 0}, {1000, 0}, {1001, 0}, {1002, 0}, {0, 1000}, {0, 1001}, {0, 1002}, {0, 1003}]
+      matrix = for {xa, ya} <- locations, do: for({xb, yb} <- locations, do: abs(xa - xb) + abs(ya - yb))
+
+      model =
+        Enum.reduce(1..7, Model.add_depot(Model.new(), []), fn _client, model ->
+          Model.add_client(model, delivery: [1])
+        end)
+
+      model =
+        model
+        |> Model.add_vehicle_type(num_available: 1, capacity: [10])
+        |> Model.add_vehicle_type(num_available: 1, capacity: [10])
+        |> Model.set_distance_matrices([matrix])
+        |> Model.set_duration_matrices([matrix])
+        |> Model.set_exclusive_vehicle_groups([[0, 1]])
+
+      log =
+        capture_log(fn ->
+          {:ok, result} =
+            Solver.solve(model,
+              stop: StoppingCriteria.max_iterations(0),
+              initial_routes: warm_start(%{0 => [1, 2, 3], 1 => [4, 5, 6, 7]}, 2),
+              seed: 1,
+              num_starts: 1
+            )
+
+          send(self(), {:best, result.best})
+        end)
+
+      assert_received {:best, best}
+      assert Solution.num_exclusive_violations(best) == 0
+      assert Solution.feasible?(best)
+      assert Solution.complete?(best)
+      assert [type] = route_types(best)
+      assert route_of_type(best, type) == Enum.to_list(1..7)
+      assert log =~ "dropped 1 route(s) (vehicle types 0)"
     end
   end
 
