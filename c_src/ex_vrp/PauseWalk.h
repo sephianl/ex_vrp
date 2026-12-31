@@ -251,6 +251,59 @@ public:
                 OnPause &&onPause);
 
     /**
+     * Whether the clocks and the period's driving leave room for ``travel``
+     * more driving and ``service`` more work without a pause: the part of
+     * passes() that needs no duration segment.
+     */
+    [[nodiscard]] bool
+    clocksPass(Duration travel, Duration service, PauseRules const &rules) const
+    {
+        return state_.clockDrive + travel <= rules.breaks.drive
+               && state_.clockWork + travel + service <= rules.breaks.work
+               && state_.periodDrive + travel <= driveLimit(rules);
+    }
+
+    /**
+     * Whether the walk takes no pause and no rest on a stretch of legs and
+     * visits that ends with the walk's period ``period``, drives ``travel``
+     * and works ``service`` at its visits, so that passThrough() walks it.
+     * The period must gain no time warp: then its duty only grows along the
+     * stretch, and is largest at its end, and every wait at a visit is part
+     * of the stretch's waiting, which must stay short of a rest.
+     */
+    [[nodiscard]] bool passes(DurationSegment const &period,
+                              Duration travel,
+                              Duration service,
+                              PauseRules const &rules) const
+    {
+        if (!clocksPass(travel, service, rules)
+            || period.timeWarp() != state_.period.timeWarp()
+            || state_.period.duration() < state_.period.timeWarp())
+            return false;
+
+        auto const waited
+            = period.duration() - state_.period.duration() - travel - service;
+        return waited < rules.restDuration
+               && onDuty(period, rules)
+                      <= std::min(dutyLimit(rules), rules.duty.duty);
+    }
+
+    /**
+     * Walks a stretch passes() admits: what leg() and arrive() do node by
+     * node, with ``period`` the walk's period at its end.
+     */
+    void passThrough(DurationSegment const &period,
+                     Duration travel,
+                     Duration service)
+    {
+        state_.period = period;
+        state_.periodDrive += travel;
+        state_.clockDrive += travel;
+        state_.clockWork += travel + service;
+        state_.located = true;
+    }
+
+    /**
      * Resumes the walk from a cached state, with no excess yet.
      */
     void resume(State const &state)
@@ -270,6 +323,15 @@ public:
     [[nodiscard]] Duration pauseFloor(Duration drive,
                                       PauseRules const &rules) const
     {
+        return pauseFloor(state_, drive, rules);
+    }
+
+    /**
+     * pauseFloor() of a walk in the given state, as a route caches it.
+     */
+    [[nodiscard]] static Duration
+    pauseFloor(State const &state, Duration drive, PauseRules const &rules)
+    {
         auto const needed = [&](Duration used, Duration limit)
         {
             if (limit <= 0 || limit == std::numeric_limits<Duration>::max())
@@ -280,10 +342,10 @@ public:
         };
 
         auto const rests
-            = needed(state_.periodDrive,
+            = needed(state.periodDrive,
                      std::max(rules.duty.drive, rules.duty.extendedDrive));
         auto const pauses
-            = std::max(needed(state_.clockDrive, rules.breaks.drive), rests);
+            = std::max(needed(state.clockDrive, rules.breaks.drive), rests);
         auto const shortest = std::min(rules.restDuration, rules.breakDuration);
         return rests * (rules.restDuration - shortest) + pauses * shortest;
     }
@@ -539,11 +601,10 @@ void PauseWalk::arrive(DurationSegment const &node,
     // period so far, ended at the rest, and the visit opening the next.
     auto const wait
         = visit.duration() - state_.period.duration() - node.duration();
-    if (state_.located)
+    // Splitting the period at a rest never overruns less than nothing, so
+    // only a visit that overruns the period may be better off after a rest.
+    auto const split = [&]()
     {
-        auto const joined = onDuty(visit, rules) + afterEnd;
-        auto const keep = over(joined, limitFor(joined, atEnd));
-
         auto const before = onDuty(state_.period, rules);
         auto const beforeLimit = limitFor(before, false);
         size_t const usedAfter
@@ -553,13 +614,22 @@ void PauseWalk::arrive(DurationSegment const &node,
         auto const alone
             = std::max<Duration>(node.duration() - node.timeWarp(), 0)
               + afterEnd;
-        auto const split
-            = over(before, beforeLimit)
-              + over(alone,
-                     nextReducible ? rules.duty.reducedDuty : rules.duty.duty);
+        return over(before, beforeLimit)
+               + over(alone,
+                      nextReducible ? rules.duty.reducedDuty : rules.duty.duty);
+    };
 
-        if (wait >= rules.restDuration || split < keep)
+    if (state_.located)
+    {
+        if (wait >= rules.restDuration)
             rest();
+        else
+        {
+            auto const joined = onDuty(visit, rules) + afterEnd;
+            auto const keep = over(joined, limitFor(joined, atEnd));
+            if (keep > 0 && split() < keep)
+                rest();
+        }
     }
 
     // A break before the service that would overrun the work clock, or a
@@ -687,6 +757,29 @@ public:
             ds_ = DurationSegment::merge(edge, before_, node);
 
         afterReload_ = reload;
+    }
+
+    /**
+     * Walks a stretch of ``travel`` and ``service`` in one go when no pause
+     * or rest falls in it (PauseWalk::passes()): ``stretch`` is the duration
+     * segment of its nodes and inner legs, and ``edge`` the leg into it.
+     * Returns whether it did; if not, nothing changed.
+     */
+    bool pass(Duration edge,
+              DurationSegment const &stretch,
+              Duration travel,
+              Duration service,
+              PauseRules const &rules)
+    {
+        assert(!afterReload_);
+        auto const period
+            = DurationSegment::merge(edge, walk_.state().period, stretch);
+        if (!walk_.passes(period, travel, service, rules))
+            return false;
+
+        walk_.passThrough(period, travel, service);
+        ds_ = DurationSegment::merge(edge, ds_, stretch);
+        return true;
     }
 
     template <typename OnPause>

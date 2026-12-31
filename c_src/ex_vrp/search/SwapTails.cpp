@@ -40,6 +40,70 @@ ex_vrp::Cost fixedCostDelta(ex_vrp::search::Route::Node *node, size_t incoming)
 }
 }  // namespace
 
+template <typename Features>
+ex_vrp::Cost SwapTails::tailFloor([[maybe_unused]] Features features,
+                                  Route::Node *keep,
+                                  Route::Node *give,
+                                  CostEvaluator const &costEvaluator) const
+{
+    auto const *route = keep->route();
+    auto const *source = give->route();
+    auto const profile = route->profile();
+    auto const &dist = data.distanceMatrix(profile);
+    auto const &dur = data.durationMatrix(profile);
+
+    auto const end = route->size() - 1;
+    auto const first = give->idx() + 1;
+    auto const last = source->size() - 2;
+
+    // Left without clients, the route's proposal is empty, and costs nothing.
+    if (keep->idx() == 0 && first > last)
+        return costEvaluator.deltaFloor(route, 0, 0, 0);
+
+    auto floor = route->kept(keep->idx(), end);
+
+    // The proposals fold the end depot as a lone node, whose least duration
+    // is no more than the travel to it: only the kept head's own counts.
+    auto const head = route->before(keep->idx()).floorDuration(route);
+    floor.duration = head;
+    auto penalty = route->penaltyCost();
+    auto prev = keep->client();
+    Duration service = 0;
+
+    if (first <= last)
+    {
+        auto const tail = source->stretch(first, last);
+        auto const firstLoc = source->visit(first);
+        floor.distance += dist(prev, firstLoc) + tail.distance;
+        floor.duration += dur(prev, firstLoc) + tail.duration;
+        service = tail.service;
+        prev = source->visit(last);
+
+        if (data.hasPenaltyChannel())
+            penalty += source->between(first, last)
+                           .penalty(profile, route->vehicleType());
+    }
+
+    if (data.hasPenaltyChannel() && keep->idx() + 1 < end)
+        penalty -= route->between(keep->idx() + 1, end - 1)
+                       .penalty(profile, route->vehicleType());
+
+    auto const endLoc = route->visit(end);
+    floor.distance += dist(prev, endLoc);
+    floor.duration += dur(prev, endLoc);
+
+    if constexpr (!Features::breakFree)
+        if (route->hasRestRule())
+        {
+            auto const work = floor.duration - head;
+            floor.duration
+                = route->restedFloor(keep->idx(), end, work, work - service);
+        }
+
+    return costEvaluator.deltaFloor(
+        route, floor.distance, floor.duration, penalty);
+}
+
 ex_vrp::Cost SwapTails::evaluate(Route::Node *U,
                                  Route::Node *V,
                                  CostEvaluator const &costEvaluator)
@@ -87,47 +151,82 @@ ex_vrp::Cost SwapTails::evaluate(Route::Node *U,
         deltaCost += fixedCostDelta(V, clientsAfter(U));
     }
 
+    auto const floors = uRoute->floorsProposals() && vRoute->floorsProposals()
+                        && uRoute->profile() == vRoute->profile();
+
+    withFeatures(data,
+                 [&](auto features)
+                 {
+                     if (floors)
+                         if (auto const floor
+                             = deltaCost
+                               + tailFloor(features, U, V, costEvaluator)
+                               + tailFloor(features, V, U, costEvaluator);
+                             floor >= 0)
+                         {
+                             deltaCost = floor;
+                             return;
+                         }
+
+                     addTailsCost(features, U, V, costEvaluator, deltaCost);
+                 });
+
+    return deltaCost;
+}
+
+template <typename Features>
+void SwapTails::addTailsCost(Features features,
+                             Route::Node *U,
+                             Route::Node *V,
+                             CostEvaluator const &costEvaluator,
+                             Cost &deltaCost) const
+{
+    auto const *uRoute = U->route();
+    auto const *vRoute = V->route();
+
     // deltaCost floors both proposals' duration itself.
     if (!n(U)->isEndDepot() && !n(V)->isEndDepot())
     {
         auto const uProposal
-            = Route::Proposal(uRoute->before(U->idx()),
-                              vRoute->between(V->idx() + 1, vRoute->size() - 2),
-                              uRoute->at(uRoute->size() - 1));
+            = Route::propose(features,
+                             uRoute->before(U->idx()),
+                             vRoute->between(V->idx() + 1, vRoute->size() - 2),
+                             uRoute->at(uRoute->size() - 1));
 
         auto const vProposal
-            = Route::Proposal(vRoute->before(V->idx()),
-                              uRoute->between(U->idx() + 1, uRoute->size() - 2),
-                              vRoute->at(vRoute->size() - 1));
+            = Route::propose(features,
+                             vRoute->before(V->idx()),
+                             uRoute->between(U->idx() + 1, uRoute->size() - 2),
+                             vRoute->at(vRoute->size() - 1));
 
         costEvaluator.deltaCost(deltaCost, uProposal, vProposal);
     }
     else if (!n(U)->isEndDepot() && n(V)->isEndDepot())
     {
-        auto const uProposal = Route::Proposal(uRoute->before(U->idx()),
-                                               uRoute->at(uRoute->size() - 1));
+        auto const uProposal = Route::propose(
+            features, uRoute->before(U->idx()), uRoute->at(uRoute->size() - 1));
 
         auto const vProposal
-            = Route::Proposal(vRoute->before(V->idx()),
-                              uRoute->between(U->idx() + 1, uRoute->size() - 2),
-                              vRoute->at(vRoute->size() - 1));
+            = Route::propose(features,
+                             vRoute->before(V->idx()),
+                             uRoute->between(U->idx() + 1, uRoute->size() - 2),
+                             vRoute->at(vRoute->size() - 1));
 
         costEvaluator.deltaCost(deltaCost, uProposal, vProposal);
     }
     else if (n(U)->isEndDepot() && !n(V)->isEndDepot())
     {
         auto const uProposal
-            = Route::Proposal(uRoute->before(U->idx()),
-                              vRoute->between(V->idx() + 1, vRoute->size() - 2),
-                              uRoute->at(uRoute->size() - 1));
+            = Route::propose(features,
+                             uRoute->before(U->idx()),
+                             vRoute->between(V->idx() + 1, vRoute->size() - 2),
+                             uRoute->at(uRoute->size() - 1));
 
-        auto const vProposal = Route::Proposal(vRoute->before(V->idx()),
-                                               vRoute->at(vRoute->size() - 1));
+        auto const vProposal = Route::propose(
+            features, vRoute->before(V->idx()), vRoute->at(vRoute->size() - 1));
 
         costEvaluator.deltaCost(deltaCost, uProposal, vProposal);
     }
-
-    return deltaCost;
 }
 
 bool SwapTails::keepsShipments(Route::Node *U, Route::Node *V) const

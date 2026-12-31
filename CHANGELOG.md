@@ -1,5 +1,63 @@
 # Changelog
 
+## 0.30.0
+
+### Removed
+
+- **`ExVrp.Neighbourhood` and `ExVrp.NeighbourhoodParams`, and with them the `nx`
+  dependency.** The solver never called them: it builds its neighbourhood in C++ when it
+  creates its local search, and the tests now check that one directly.
+
+### Changed
+
+- **The search runs 27% fewer instructions per iteration** (median over the speed benchmark's
+  instances, 17.9–58.0% per instance), with the same solutions on every instance:
+  - Cheap lower bounds rule out most insertions and cross-route moves before their proposal is
+    built, on rest-ruled routes too by the least the pauses still to come can last; on simple
+    routes they price an insertion outright. Shipment insertion no longer scans neighbour lists
+    per position (prize-collecting and pickup-and-delivery instances 48–58%).
+  - A route keeps its client count instead of recounting it on every `empty()`.
+  - Multi-trip insertion skips attempts that already failed on an unchanged route, and
+    unloading reuses solution routes whose trips did not change.
+  - The hot operators are compiled separately for models with and without pauses, so break
+    models inline their break folds while break-free ones never see them.
+  - The rest-rule walk crosses pause-free stretches of a route in one step.
+  - A route rebuilds its cached data only from its first change, once per perturbation.
+  - The proposal accessors every evaluation calls inline, models without penalties or vehicle
+    locks skip the penalty fold, and the release NIF is built with higher GCC inlining limits.
+  - The NIF is about 37% larger (1.74 MB → 2.38 MB) before profile-guided optimisation.
+- The ILS builds a cost evaluator only when the penalties change and keeps its late-acceptance
+  history in a tuple.
+- Fixed: the insertion floor left a shipment's amount out of a delivery's load, so it could
+  overstate excess load and pass over an improving insertion.
+- **The Linux release NIF is built with profile-guided optimisation**, trained on
+  instances the speed benchmark does not measure, but for one prize-collecting stand-in: 6.8% fewer instructions and 6.9% fewer estimated cycles per iteration (medians;
+  4.0% and 2.6% on the least improved instance), with the same solutions, and a 6% smaller
+  NIF. `task nif:pgo` builds one locally.
+- `mix bench.speed --cycles` also estimates cycles per iteration from Callgrind's cache and
+  branch simulation, which counts the cache misses and mispredicted branches that instructions
+  miss. The speed corpus now solves every instance with the local search's wall-clock cap
+  lifted, which the cache simulation was slow enough to hit.
+
+### Fixed
+
+- **Splitting profiles no longer moves the hard-to-place guard (VRP-5).** The search keeps an
+  optional client from an improving removal when few profiles can reach it, and turned that
+  guard on from three profiles. It now counts reachability classes, profiles that forbid the
+  same locations, instead, so profiles split only by matrices or penalties, such as one per
+  departure hour, count once: two zone classes with several start hours no longer pin down
+  every zone client, and a client only a small-van class reaches stays protected however many
+  start hours those vans have. The classes and the guard are computed once per `ProblemData`
+  rather than per move.
+- **A warm start that shares an exclusive vehicle group drops its surplus routes (VRP-8).** The
+  search could not undo such a share: it takes emptying a whole route, which no single move
+  does, and the gates keep the group held, so the solve never became feasible and came back
+  empty. `Solver.solve/2` now keeps one route per group, the one with the most clients first,
+  leaves the others' clients unassigned for the search to place, and logs how many it dropped.
+- **The warm-start repair keeps a descent that places a required client the seed left out.**
+  Penalised cost does not see a missing required client, so the seed looked cheaper than the
+  descent that completed it and was kept, incomplete and infeasible.
+
 ## 0.29.0
 
 ### Changed

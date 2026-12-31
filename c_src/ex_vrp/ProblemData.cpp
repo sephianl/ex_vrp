@@ -88,6 +88,19 @@ penaltyClasses(std::vector<std::vector<ex_vrp::Cost>> const &penalties)
     return classes;
 }
 
+bool anyPenalty(std::vector<std::vector<ex_vrp::Cost>> const &penalties)
+{
+    return std::any_of(penalties.begin(),
+                       penalties.end(),
+                       [](auto const &profile)
+                       {
+                           return std::any_of(profile.begin(),
+                                              profile.end(),
+                                              [](auto const penalty)
+                                              { return penalty != 0; });
+                       });
+}
+
 // An empty allowed argument means "everything is reachable".
 std::vector<ex_vrp::DynamicBitset>
 normaliseAllowed(std::vector<ex_vrp::DynamicBitset> allowed,
@@ -119,6 +132,44 @@ transposeAllowed(std::vector<ex_vrp::DynamicBitset> const &allowed,
                 masks[loc] |= uint64_t{1} << profile;
 
     return masks;
+}
+
+// See ProblemData::isHardToPlace. Profiles are grouped into reachability
+// classes by their allowed set first, so that profiles which differ only in
+// matrices or penalties, such as one per departure hour, count once.
+std::vector<bool>
+hardToPlaceLocations(std::vector<ex_vrp::DynamicBitset> const &allowed,
+                     bool hasForbidden,
+                     size_t numDepots,
+                     size_t numLocations)
+{
+    std::vector<bool> hard(numLocations, false);
+    if (!hasForbidden)  // then every profile is in one class
+        return hard;
+
+    // One representative profile per reachability class.
+    std::vector<size_t> classes;
+    for (size_t profile = 0; profile != allowed.size(); ++profile)
+        if (std::none_of(classes.begin(),
+                         classes.end(),
+                         [&](size_t other)
+                         { return allowed[other] == allowed[profile]; }))
+            classes.push_back(profile);
+
+    if (classes.size() <= 2)
+        return hard;
+
+    for (size_t loc = numDepots; loc != numLocations; ++loc)
+    {
+        size_t reaching = 0;
+        for (auto const profile : classes)
+            if (allowed[profile][loc])
+                reaching++;
+
+        hard[loc] = reaching <= 2;
+    }
+
+    return hard;
 }
 
 // An empty profiles argument means one profile per matrix pair, replacing no
@@ -1381,6 +1432,7 @@ ProblemData::ProblemData(std::vector<Client> clients,
       penaltyClass_(penaltyClasses(penalties_)),
       locks_(std::move(locks)),
       lockGroups_(std::move(lockGroups)),
+      hasPenaltyChannel_(!locks_.empty() || anyPenalty(penalties_)),
       exclusiveGroups_(std::move(exclusiveGroups)),
       typeExclusiveGroups_(
           typeExclusiveGroups(exclusiveGroups_, vehicleTypes_.size())),
@@ -1395,6 +1447,10 @@ ProblemData::ProblemData(std::vector<Client> clients,
                                 { return !set.all(); })),
       allowedProfiles_(transposeAllowed(
           allowed_, hasForbidden_, clients_.size() + depots_.size())),
+      hardToPlace_(hardToPlaceLocations(allowed_,
+                                        hasForbidden_,
+                                        depots_.size(),
+                                        clients_.size() + depots_.size())),
       numVehicles_(std::accumulate(vehicleTypes_.begin(),
                                    vehicleTypes_.end(),
                                    0,
@@ -1418,6 +1474,14 @@ ProblemData::ProblemData(std::vector<Client> clients,
       isRest_(clientFlags(depots_.size(), clients_, &Client::isRest)),
       hasBreaks_(std::find(isBreak_.begin(), isBreak_.end(), true)
                  != isBreak_.end()),
+      isBreakFree_(!hasBreaks_
+                   && std::none_of(vehicleTypes_.begin(),
+                                   vehicleTypes_.end(),
+                                   [](VehicleType const &vehicleType)
+                                   {
+                                       return vehicleType.hasBreakRule()
+                                              || vehicleType.hasRestRule();
+                                   })),
       shipmentOf_(
           shipmentOfLocation(depots_.size() + clients_.size(), shipments_)),
       shipmentLoads_(signedShipmentLoads(

@@ -303,6 +303,63 @@ defmodule ExVrp.IsAllowedTest do
     end
   end
 
+  describe "hard to place" do
+    # The search keeps an optional client from an improving removal when few
+    # vehicles could take it back. "Few" counts reachability classes, profiles
+    # with the same forbidden set, so splitting one profile into several that
+    # differ only in their matrices, as one per departure hour does, must not
+    # change which clients are protected (VRP-5).
+    defp hard_to_place(forbidden) do
+      matrix = distances(4, [], 10)
+      profiles = length(forbidden)
+
+      model =
+        Enum.reduce(1..3, Model.add_depot(Model.new(), tw_late: 1000), fn _client, model ->
+          Model.add_client(model,
+            delivery: [0],
+            service_duration: 0,
+            tw_early: 0,
+            tw_late: 1000,
+            required: false,
+            prize: 1000
+          )
+        end)
+
+      model =
+        0..(profiles - 1)
+        |> Enum.reduce(model, fn profile, model ->
+          Model.add_vehicle_type(model, num_available: 1, capacity: [100], profile: profile)
+        end)
+        |> Model.set_distance_matrices(List.duplicate(matrix, profiles))
+        |> Model.set_duration_matrices(List.duplicate(matrix, profiles))
+        |> Model.set_forbidden(forbidden)
+
+      {:ok, data} = ExVrp.Native.create_problem_data(model)
+      ExVrp.Native.problem_data_hard_to_place_nif(data)
+    end
+
+    test "with three classes, clients at most two classes reach are hard to place" do
+      assert hard_to_place([[], [1], [1, 2]]) == [1, 2]
+    end
+
+    test "splitting a profile into copies with the same forbidden set changes nothing" do
+      assert hard_to_place([[], [], [], [1], [1, 2]]) == hard_to_place([[], [1], [1, 2]])
+      assert hard_to_place([[], [1], [1], [1], [1, 2], [1, 2]]) == hard_to_place([[], [1], [1, 2]])
+    end
+
+    test "two classes, however many profiles, protect nothing" do
+      # Profile counting turned this guard on at three profiles, so two start
+      # hours on two zone classes pinned down every zone client.
+      assert hard_to_place([[], [1]]) == []
+      assert hard_to_place([[], [], [1], [1]]) == []
+      assert hard_to_place([[2], [2], [2], [1], [1]]) == []
+    end
+
+    test "without forbidden locations nothing is hard to place" do
+      assert hard_to_place([[], [], [], []]) == []
+    end
+  end
+
   describe "robustness" do
     test "forbidding a depot is rejected" do
       # Location 0 is the depot. A vehicle starts and ends there regardless, so

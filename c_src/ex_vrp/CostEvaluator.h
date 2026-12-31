@@ -254,6 +254,34 @@ public:
                    T<vArgs...> const &vProposal,
                    Cost durationBound = 0) const;
 
+    /**
+     * A lower bound on what deltaCost() adds to ``out`` for a proposal on
+     * ``route`` that drives ``distance``, lasts at least ``duration`` and
+     * charges at least ``penalty``: the route's cost taken off, the
+     * proposal's distance cost, penalty and least duration cost added, and
+     * none of the excess, load, overtime or time warp terms, which only add.
+     * An operator that works these out from a few lookups can rule a move out
+     * without building the proposal.
+     */
+    template <bool skipLoad = false, typename Route>
+    [[nodiscard, gnu::always_inline]] inline Cost deltaFloor(Route const *route,
+                                                             Distance distance,
+                                                             Duration duration,
+                                                             Cost penalty) const
+    {
+        Cost out = penalty;
+        if (!route->empty())
+            subtractRouteCost<skipLoad>(out, route);
+
+        if (route->hasDistanceCost())
+            out += route->unitDistanceCost() * static_cast<Cost>(distance);
+
+        if (route->hasDurationBound())
+            out += route->unitDurationCost() * static_cast<Cost>(duration);
+
+        return out;
+    }
+
 private:
     // Whether `out` plus the duration bound already rules the move out. When it
     // does, the bound joins `out`, so the caller still reads a delta that is

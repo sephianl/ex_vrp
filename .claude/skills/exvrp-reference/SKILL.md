@@ -122,8 +122,8 @@ of the same route coexist, and mixing them up is the trap:
   return each other to the same solution, so a round that moved breaks only earns another round
   if it lowered `LocalSearch::penalisedCost()`.
 - Their zero matrix rows make a break every client's "nearest" location, so anything that ranks
-  locations must skip them: the C++ `build_neighbours`, `ExVrp.Neighbourhood`, and
-  `SearchSpace::setNeighbours`, which rejects a neighbourhood that lists one.
+  locations must skip them: the C++ `build_neighbours`, and `SearchSpace::setNeighbours`, which
+  rejects a neighbourhood that lists one.
 - Breaks are not clients: `numClients()`/`empty()` and `Proposal::empty()` skip them, so operator
   fixed-cost terms must count clients, not ask whether the next node is a depot (SwapTails,
   Exchange). Delta exactness is covered by `break_nodes_test.exs` and SANITIZE's
@@ -325,7 +325,19 @@ Benchmark caveats:
   `perf`; the self-hosted fleet serves only private repos) and fails when the median instance runs
   more than 1% more. Valgrind cannot run the BEAM JIT, so solves run on the interpreter-only Erlang
   of `dev/ab_benchmark/interpreter_erlang.nix`. Iterations within a wall-clock budget are not a
-  speed measure: unchanged code swung −8%…+22% per instance on hosted runners.
+  speed measure: unchanged code swung −8%…+22% per instance on hosted runners. `--cycles` adds
+  Callgrind's cache and branch simulation and an estimated cycle count, as repeatable but about
+  twice as slow; on a loaded machine keep it to a few schedulers (`elixir --erl "+S 3" -S mix
+  bench.speed --cycles`): at sixteen at once beside other runs, instances ran out of memory or
+  past the thirty-minute limit. Each instance solves
+  with the local search's wall-clock cap lifted, or a slow run could hit it and solve differently.
+- Every Mix env's `_build/<env>/lib/ex_vrp/priv` is a symlink to the checkout's one `priv/`, so
+  every build in a checkout overwrites the NIF all of its runs load, whatever its
+  `MIX_BUILD_PATH`. To measure two NIFs side by side, use two checkouts.
+- The release NIF is trained (`task nif:pgo`: `PGO=generate` build, `mix pgo.train`, `PGO=use`
+  build, all in one checkout, as GCC keys profiles by absolute object path; PGO builds keep
+  their objects in the Makefile's `PGO_OBJ_DIR` so the dev training matches the prod
+  precompile).
 - EU 561 at long-haul scale is `dev/eu561_corpus/` behind `mix bench.eu561`: seeded synthetic
   weeks (50 / 300 / 2,500 clients, multi-day, every truck its own type, a rule-breaking warm
   start) per rule mode, reporting setup, first three iterations, steady-state ms/iteration,

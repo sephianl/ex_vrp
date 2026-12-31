@@ -1,7 +1,7 @@
 defmodule ExVrp.MixProject do
   use Mix.Project
 
-  @version "0.29.0"
+  @version "0.30.0"
   @github_url "https://github.com/sephianl/ex_vrp"
 
   def project do
@@ -116,7 +116,6 @@ defmodule ExVrp.MixProject do
       {:elixir_make, "~> 0.8", runtime: false},
       {:cc_precompiler, "~> 0.1", runtime: false},
       {:fine, "~> 0.2.0"},
-      {:nx, "~> 1.0"},
 
       # Testing
       {:stream_data, "~> 1.0", only: [:test, :dev]},
@@ -184,9 +183,7 @@ defmodule ExVrp.MixProject do
           ExVrp.PenaltyManager.Params,
           ExVrp.IteratedLocalSearch,
           ExVrp.IteratedLocalSearch.Params,
-          ExVrp.PerturbationManager,
-          ExVrp.Neighbourhood,
-          ExVrp.NeighbourhoodParams
+          ExVrp.PerturbationManager
         ],
         Results: [
           ExVrp.Solution,
@@ -209,11 +206,8 @@ defmodule ExVrp.MixProject do
     ]
   end
 
-  defp published?(module, _metadata) do
-    not String.starts_with?(inspect(module), [
-      "ExVrp.ABBenchmark",
-      "ExVrp.Literature",
-      "Mix.Tasks.Bench"
-    ])
-  end
+  defp published?(_module, %{source_path: source_path}),
+    do: source_path |> to_string() |> Path.relative_to_cwd() |> String.starts_with?("lib/")
+
+  defp published?(_module, _metadata_without_source), do: false
 end

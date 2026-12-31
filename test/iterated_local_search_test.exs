@@ -21,7 +21,7 @@ defmodule ExVrp.IteratedLocalSearchTest do
 
       assert rb.maxlen == 5
       assert rb.idx == 0
-      assert length(rb.buffer) == 5
+      assert tuple_size(rb.buffer) == 5
     end
 
     test "peek returns nil for fresh buffer" do

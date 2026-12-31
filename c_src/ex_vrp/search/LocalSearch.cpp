@@ -16,6 +16,19 @@ using ex_vrp::search::NodeOperator;
 using ex_vrp::search::RouteOperator;
 using ex_vrp::search::SearchSpace;
 
+namespace
+{
+// Whether any vehicle type may reload, and so open a trip of its own.
+bool anyVehicleReloads(ex_vrp::ProblemData const &data)
+{
+    for (size_t vehType = 0; vehType != data.numVehicleTypes(); ++vehType)
+        if (!data.vehicleType(vehType).reloadDepots.empty())
+            return true;
+
+    return false;
+}
+}  // namespace
+
 ex_vrp::Solution LocalSearch::operator()(ex_vrp::Solution const &solution,
                                          CostEvaluator const &costEvaluator,
                                          bool exhaustive,
@@ -804,28 +817,12 @@ void LocalSearch::shuffle(RandomNumberGenerator &rng)
 
 bool LocalSearch::isHardToPlace(Route::Node const *U) const
 {
-    if (!U->route() || U->isDepot())
-        return false;
-
-    // "Hard to place" is a relative judgement: it protects the clients that
-    // few profiles can reach from removal. That needs a spread to measure
-    // against, which two profiles do not give — a client barred from one of
-    // two still has a whole half of the fleet, and calling that hard to place
-    // would pin down most of the instance.
-    if (data.numProfiles() <= 2)
-        return false;
-
-    auto const client = U->client();
-
-    // Count how many distinct profiles can reach this client
-    size_t reachableProfiles = 0;
-    for (size_t p = 0; p < data.numProfiles(); ++p)
-        if (data.isAllowed(p, client))
-            reachableProfiles++;
-
-    // A client reachable from very few profiles (relative to total) is
-    // hard to place — protect it from removal.
-    return reachableProfiles <= 2;
+    // Precomputed per location by ProblemData over reachability classes, not
+    // profiles, so profiles split by departure hour or penalties alone do not
+    // move this guard. "Hard to place" is relative, and with two classes or
+    // fewer a client barred from one still has a whole class left, so then
+    // nothing is: protecting it would pin down most of the instance.
+    return U->route() && !U->isDepot() && data.isHardToPlace(U->client());
 }
 
 bool LocalSearch::wouldViolateForbidden(Route::Node const *U,
@@ -910,8 +907,7 @@ bool LocalSearch::wouldMoveViolateForbidden(NodeOperator const &nodeOp,
                                             Route::Node const *V,
                                             ForbiddenReach const &reach) const
 {
-    if (reach.unrestricted)
-        return false;
+    assert(!reach.unrestricted);
 
     if (nodeOp.affectsEntireTail())
         return wouldTailSwapViolateForbidden(U, V);
@@ -1055,65 +1051,102 @@ bool LocalSearch::applyNodeOps(Route::Node *U,
     auto const reach
         = rU != rV ? forbiddenReach(U, V) : ForbiddenReach{true, 0, 0};
 
-    for (auto *nodeOp : nodeOps)
-    {
-        // Reachability is checked per operator rather than once for the pair,
-        // because the operators disagree about which nodes actually cross:
-        // Exchange(2, *) carries n(U) along, and SwapTails carries both whole
-        // tails. Under the old distance sentinel this enforced itself — such a
-        // move cost 1'000'000'000, so deltaCost < 0 never held. With the
-        // distance channel carrying real distances, nothing stops it but this.
-        // A barred operator is skipped rather than abandoning the pair, since
-        // another operator may move a subset that is perfectly allowed.
-        if (wouldMoveViolateForbidden(*nodeOp, U, V, reach))
-            continue;
+    if (tryNodeOpsAtSites(std::make_index_sequence<NODE_OP_SITES>{},
+                          nodeOps.data(),
+                          nodeOps.size(),
+                          U,
+                          V,
+                          costEvaluator,
+                          reach))
+        return true;
 
-        auto const deltaCost = nodeOp->evaluate(U, V, costEvaluator);
-        if (deltaCost < 0)
-        {
-            // For operators that swap entire tails (SwapTails/2-OPT*),
-            // the per-client SVG check above is insufficient — we must
-            // verify that no SVG group gets split by the tail swap.
-            if (rU != rV && nodeOp->affectsEntireTail()
-                && wouldTailSwapSplitSVG(U, V))
-                continue;
-
-            // Asked only here, of improving moves, so that every other
-            // evaluation pays nothing for shipments.
-            if (data.hasShipments() && !nodeOp->keepsShipments(U, V))
-                continue;
-
-            [[maybe_unused]] auto const costBefore
-                = costEvaluator.penalisedCost(*rU)
-                  + Cost(rU != rV) * costEvaluator.penalisedCost(*rV);
-
-            searchSpace_.markPromising(U);
-            searchSpace_.markPromising(V);
-
-            nodeOp->apply(U, V);
-            update(rU, rV);
-
-            [[maybe_unused]] auto const costAfter
-                = costEvaluator.penalisedCost(*rU)
-                  + Cost(rU != rV) * costEvaluator.penalisedCost(*rV);
-
-            // When there is an improving move, the delta cost evaluation must
-            // be exact. The resulting cost is then the sum of the cost before
-            // the move, plus the delta cost. The assertion is skipped for
-            // routes with forbidden windows because the delta evaluation uses
-            // DurationSegment-only costs for consistency (forbidden window
-            // effects cannot be predicted in O(1)).
-            assert(rU->hasForbiddenWindows()
-                   || (rU != rV && rV->hasForbiddenWindows())
-                   || costAfter == costBefore + deltaCost);
-
-            assert(shipmentsIntact());
-
+    for (size_t idx = NODE_OP_SITES; idx < nodeOps.size(); ++idx)
+        if (tryNodeOp(*nodeOps[idx], U, V, costEvaluator, reach))
             return true;
-        }
-    }
 
     return false;
+}
+
+template <size_t... Site>
+bool LocalSearch::tryNodeOpsAtSites(std::index_sequence<Site...>,
+                                    NodeOperator *const *ops,
+                                    size_t numOps,
+                                    Route::Node *U,
+                                    Route::Node *V,
+                                    CostEvaluator const &costEvaluator,
+                                    ForbiddenReach const &reach)
+{
+    return ((Site < numOps && tryNodeOp(*ops[Site], U, V, costEvaluator, reach))
+            || ...);
+}
+
+bool LocalSearch::tryNodeOp(NodeOperator &nodeOp,
+                            Route::Node *U,
+                            Route::Node *V,
+                            CostEvaluator const &costEvaluator,
+                            ForbiddenReach const &reach)
+{
+    // Reachability is checked per operator rather than once for the pair,
+    // because the operators disagree about which nodes actually cross:
+    // Exchange(2, *) carries n(U) along, and SwapTails carries both whole
+    // tails. Under the old distance sentinel this enforced itself — such a
+    // move cost 1'000'000'000, so deltaCost < 0 never held. With the
+    // distance channel carrying real distances, nothing stops it but this.
+    // A barred operator is skipped rather than abandoning the pair, since
+    // another operator may move a subset that is perfectly allowed.
+    if (!reach.unrestricted && wouldMoveViolateForbidden(nodeOp, U, V, reach))
+        return false;
+
+    auto const deltaCost = nodeOp.evaluate(U, V, costEvaluator);
+    return deltaCost < 0
+           && applyImproving(nodeOp, U, V, deltaCost, costEvaluator);
+}
+
+bool LocalSearch::applyImproving(NodeOperator &nodeOp,
+                                 Route::Node *U,
+                                 Route::Node *V,
+                                 [[maybe_unused]] Cost deltaCost,
+                                 CostEvaluator const &costEvaluator)
+{
+    auto *rU = U->route();
+    auto *rV = V->route();
+
+    // For operators that swap entire tails (SwapTails/2-OPT*), the per-client
+    // SVG check is insufficient — we must verify that no SVG group gets split
+    // by the tail swap.
+    if (rU != rV && nodeOp.affectsEntireTail() && wouldTailSwapSplitSVG(U, V))
+        return false;
+
+    // Asked only here, of improving moves, so that every other evaluation
+    // pays nothing for shipments.
+    if (data.hasShipments() && !nodeOp.keepsShipments(U, V))
+        return false;
+
+    [[maybe_unused]] auto const costBefore
+        = costEvaluator.penalisedCost(*rU)
+          + Cost(rU != rV) * costEvaluator.penalisedCost(*rV);
+
+    searchSpace_.markPromising(U);
+    searchSpace_.markPromising(V);
+
+    nodeOp.apply(U, V);
+    update(rU, rV);
+
+    [[maybe_unused]] auto const costAfter
+        = costEvaluator.penalisedCost(*rU)
+          + Cost(rU != rV) * costEvaluator.penalisedCost(*rV);
+
+    // When there is an improving move, the delta cost evaluation must be
+    // exact. The resulting cost is then the sum of the cost before the move,
+    // plus the delta cost. The assertion is skipped for routes with forbidden
+    // windows because the delta evaluation uses DurationSegment-only costs for
+    // consistency (forbidden window effects cannot be predicted in O(1)).
+    assert(rU->hasForbiddenWindows() || (rU != rV && rV->hasForbiddenWindows())
+           || costAfter == costBefore + deltaCost);
+
+    assert(shipmentsIntact());
+
+    return true;
 }
 
 bool LocalSearch::applyRouteOps(Route *U,
@@ -1865,6 +1898,9 @@ void LocalSearch::improveWithMultiTrip(
     // Sort by tw_early so clients with earlier time windows are inserted
     // first.  New trips are appended at the route end, so inserting in
     // time order avoids "can't arrive in time" rejections.
+    if (!anyVehicleReloads(data))
+        return;
+
     std::vector<size_t> candidates;
     auto const hasShipments = data.hasShipments();
     for (auto client = data.numDepots(); client != data.numLocations();
@@ -2037,6 +2073,11 @@ void LocalSearch::improveWithMultiTrip(
         // Fall back to the end if no earlier position works.
         if (bestRoute && bestCost < 0)
         {
+            auto &failed = failedTrip_[client];
+            auto const stamp = stampOf(bestRoute);
+            if (failed.route == bestRoute && failed.stamp == stamp)
+                continue;
+
             auto const &vehType = data.vehicleType(bestRoute->vehicleType());
             auto const reloadDepot = vehType.reloadDepots[0];
             auto const profile = vehType.profile;
@@ -2156,12 +2197,26 @@ void LocalSearch::improveWithMultiTrip(
                     bestRoute->remove(clientIdx);
                 }
                 bestRoute->update();
+                routeStamp_[bestRoute->idx()].sameSince
+                    = bestRoute->numUpdates();
+                failed = {bestRoute, stamp};
                 continue;
             }
 
             searchSpace_.markPromising(U);
         }
     }
+}
+
+size_t LocalSearch::stampOf(Route const *route)
+{
+    assert(!route->isDirty());
+
+    auto &stamp = routeStamp_[route->idx()];
+    if (stamp.sameSince != route->numUpdates())
+        stamp = {route->numUpdates(), route->numUpdates()};
+
+    return stamp.stamp;
 }
 
 void LocalSearch::stripForbiddenWindowViolations()
@@ -2549,7 +2604,9 @@ LocalSearch::LocalSearch(ProblemData const &data,
       inSameVehicleGroup_(data.numLocations(), false),
       retypeOp_(data),
       openable_(data.numVehicleTypes(), false),
-      wasEmpty_(data.numVehicles(), true)
+      wasEmpty_(data.numVehicles(), true),
+      routeStamp_(data.numVehicles()),
+      failedTrip_(data.numLocations())
 {
     lastForbidden_.resize(data.numVehicles() * data.numProfiles());
 

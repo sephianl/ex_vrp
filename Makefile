@@ -50,6 +50,34 @@ LDFLAGS += -flto
 # Only add for GCC, Clang doesn't have this warning
 ifneq (,$(findstring g++,$(shell $(CXX) --version)))
 CXXFLAGS += -Wno-dangling-reference
+# GCC's default inlining limits leave much of the move evaluation's segment
+# folds out of line. LTO inlines at link time, so the link needs them too.
+# -3.6% instructions per iteration on bench.speed (median), for a 20% larger
+# NIF; wall-clock solve time moved with it on every instance measured.
+GCC_INLINE_PARAMS = --param=max-inline-insns-single=1000 \
+	--param=max-inline-insns-auto=150 \
+	--param=early-inlining-insns=40 \
+	--param=inline-unit-growth=300 \
+	--param=large-function-growth=1000
+CXXFLAGS += $(GCC_INLINE_PARAMS)
+LDFLAGS += $(GCC_INLINE_PARAMS)
+# Profile-guided optimisation: PGO=generate builds a NIF that records which
+# branches and calls run, into PGO_DIR when its BEAM exits; PGO=use builds from
+# those records (`task nif:pgo` trains and builds). GCC names a record by its
+# object's absolute path, so a PGO build keeps its objects in PGO_OBJ_DIR, one
+# directory whatever the Mix env: the dev build trains, the prod precompile
+# uses. Train and build in one checkout, never from a profile made elsewhere.
+# -fprofile-partial-training keeps code the training never ran optimised as
+# usual instead of for size.
+PGO_DIR ?= $(CURDIR)/c_src/pgo
+PGO_OBJ_DIR = $(CURDIR)/c_src/obj_pgo
+ifeq ($(PGO),generate)
+PGO_FLAGS = -fprofile-generate=$(PGO_DIR) -fprofile-update=atomic
+else ifeq ($(PGO),use)
+PGO_FLAGS = -fprofile-use=$(PGO_DIR) -fprofile-partial-training -Wno-missing-profile
+endif
+CXXFLAGS += $(PGO_FLAGS)
+LDFLAGS += $(PGO_FLAGS)
 endif
 endif
 
@@ -106,7 +134,9 @@ ALL_SRC = $(NIF_SRC) $(PYVRP_CORE_SRC) $(PYVRP_SEARCH_SRC)
 # stamp that lives in it clears the whole directory whenever the hash differs.
 # So the repo's own build and a consumer depending on it by path delete each
 # other's objects and fail mid-link. One object directory per app path.
-ifdef MIX_APP_PATH
+ifdef PGO_FLAGS
+OBJ_DIR = $(PGO_OBJ_DIR)
+else ifdef MIX_APP_PATH
 OBJ_DIR = $(MIX_APP_PATH)/obj
 else
 OBJ_DIR = c_src/obj

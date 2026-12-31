@@ -963,6 +963,9 @@ private:
     // type is its own group.
     std::vector<size_t> const lockGroups_;
 
+    // See hasPenaltyChannel().
+    bool const hasPenaltyChannel_;
+
     // Exclusive vehicle groups; see exclusiveGroups(). Each lists vehicle
     // types of which at most one route may be used, and groups may overlap.
     std::vector<std::vector<size_t>> const exclusiveGroups_;
@@ -988,6 +991,11 @@ private:
     // clients with one AND per client; empty otherwise.
     std::vector<uint64_t> const allowedProfiles_;
 
+    // Per location, whether few reachability classes may visit it; see
+    // isHardToPlace(). A class is a set of profiles with the same allowed_
+    // row, so profiles split only by matrices or penalties count once.
+    std::vector<bool> const hardToPlace_;
+
     size_t const numVehicles_;
     size_t const numLoadDimensions_;
     bool const hasTimeWindows_;
@@ -1003,6 +1011,8 @@ private:
     // search::Route::Proposal, so problems without breaks skip counting them.
     bool const hasBreaks_;
 
+    // See isBreakFree().
+    bool const isBreakFree_;
     static constexpr size_t NO_SHIPMENT = std::numeric_limits<size_t>::max();
 
     // The shipment each location belongs to, or NO_SHIPMENT, packed like
@@ -1198,6 +1208,13 @@ public:
     [[nodiscard]] inline bool hasVehicleLocks() const;
 
     /**
+     * Whether any location carries a penalty or a vehicle lock, on any
+     * profile or vehicle type. Without one the penalty channel is zero on
+     * every route and proposal.
+     */
+    [[nodiscard]] inline bool hasPenaltyChannel() const;
+
+    /**
      * The lock group of ``vehicleType``: vehicle types in one group serve
      * each other's locked locations free. A type in no group is its own.
      */
@@ -1252,6 +1269,13 @@ public:
     [[nodiscard]] inline bool hasBreaks() const;
 
     /**
+     * Whether no location is a break client and no vehicle type has a break
+     * or rest rule. Then no route ever holds, lacks or prices a pause, so the
+     * search
+     * evaluates its moves with the folds that know nothing of breaks.
+     */
+    [[nodiscard]] inline bool isBreakFree() const;
+    /**
      * Whether the instance has any shipments. Without them every shipment
      * check is vacuous, so search skips them wholesale.
      */
@@ -1294,6 +1318,18 @@ public:
      */
     [[nodiscard]] inline std::vector<uint64_t> const &
     allowedProfileMasks() const;
+
+    /**
+     * Whether the given location is hard to place: at most two reachability
+     * classes may visit it, while the instance has more than two. A
+     * reachability class is a set of profiles that forbid exactly the same
+     * locations, so splitting a profile by matrices or penalties alone
+     * changes no answer. Search keeps such optional clients from improving
+     * removals, since few routes could take them back. Always false for a
+     * depot, and false everywhere with two classes or fewer, where a client
+     * barred from one still has a whole class left.
+     */
+    [[nodiscard]] inline bool isHardToPlace(size_t location) const;
 
     /**
      * Determines whether any of the :meth:`~clients` or :meth:`~depots` in this
@@ -1438,6 +1474,8 @@ Cost ProblemData::lockPenalty(size_t vehicleType, size_t location) const
 
 bool ProblemData::hasVehicleLocks() const { return !locks_.empty(); }
 
+bool ProblemData::hasPenaltyChannel() const { return hasPenaltyChannel_; }
+
 size_t ProblemData::lockGroup(size_t vehicleType) const
 {
     if (lockGroups_.empty())
@@ -1488,6 +1526,7 @@ Duration ProblemData::pauseDuration(VehicleType const &vehicleType,
 
 bool ProblemData::hasBreaks() const { return hasBreaks_; }
 
+bool ProblemData::isBreakFree() const { return isBreakFree_; }
 bool ProblemData::hasShipments() const { return !shipments_.empty(); }
 
 bool ProblemData::isShipmentPickup(size_t location) const
@@ -1531,6 +1570,12 @@ bool ProblemData::hasForbiddenLocations() const { return hasForbidden_; }
 std::vector<uint64_t> const &ProblemData::allowedProfileMasks() const
 {
     return allowedProfiles_;
+}
+
+bool ProblemData::isHardToPlace(size_t location) const
+{
+    assert(location < hardToPlace_.size());
+    return hardToPlace_[location];
 }
 
 bool ProblemData::hasTimeWindows() const { return hasTimeWindows_; }

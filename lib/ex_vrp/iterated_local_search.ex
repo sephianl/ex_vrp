@@ -62,10 +62,10 @@ defmodule ExVrp.IteratedLocalSearch do
   # Key insight: skip() advances index without storing, keeping old element
   defmodule RingBuffer do
     @moduledoc false
-    defstruct buffer: [], idx: 0, maxlen: 0
+    defstruct buffer: {}, idx: 0, maxlen: 0
 
     def new(maxlen) do
-      %__MODULE__{buffer: List.duplicate(nil, maxlen), idx: 0, maxlen: maxlen}
+      %__MODULE__{buffer: Tuple.duplicate(nil, maxlen), idx: 0, maxlen: maxlen}
     end
 
     def clear(%__MODULE__{maxlen: maxlen}) do
@@ -74,14 +74,12 @@ defmodule ExVrp.IteratedLocalSearch do
 
     # Returns the element at current position (will be overwritten on append)
     def peek(%__MODULE__{buffer: buffer, idx: idx, maxlen: maxlen}) do
-      Enum.at(buffer, rem(idx, maxlen))
+      elem(buffer, rem(idx, maxlen))
     end
 
     # Append value at current position and advance index
     def append(%__MODULE__{buffer: buffer, idx: idx, maxlen: maxlen} = rb, value) do
-      pos = rem(idx, maxlen)
-      new_buffer = List.replace_at(buffer, pos, value)
-      %{rb | buffer: new_buffer, idx: idx + 1}
+      %{rb | buffer: put_elem(buffer, rem(idx, maxlen), value), idx: idx + 1}
     end
 
     # Advance index without storing (keeps old value)
@@ -488,17 +486,23 @@ defmodule ExVrp.IteratedLocalSearch do
 
   defp update_history(history, _current, _curr_cost, _late, _late_cost), do: RingBuffer.skip(history)
 
-  # Update penalty manager with candidate solution
+  # Registers the candidate's feasibility, which changes the manager on every
+  # iteration, and builds a new cost evaluator only when its penalties change.
   defp update_penalty_manager(state) do
     new_pm = PenaltyManager.register(state.penalty_manager, state.candidate)
 
-    # If penalties changed, update cost evaluator
-    if new_pm == state.penalty_manager do
-      state
-    else
-      {:ok, new_cost_eval} = PenaltyManager.cost_evaluator(new_pm)
-      %{state | penalty_manager: new_pm, cost_eval: new_cost_eval}
-    end
+    refresh_cost_evaluator(
+      PenaltyManager.penalties(new_pm),
+      PenaltyManager.penalties(state.penalty_manager),
+      %{state | penalty_manager: new_pm}
+    )
+  end
+
+  defp refresh_cost_evaluator(penalties, penalties, state), do: state
+
+  defp refresh_cost_evaluator(_new_penalties, _old_penalties, state) do
+    {:ok, cost_eval} = PenaltyManager.cost_evaluator(state.penalty_manager)
+    %{state | cost_eval: cost_eval}
   end
 
   defp maybe_report_progress(%{on_progress: nil} = state), do: state

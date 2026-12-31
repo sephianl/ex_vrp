@@ -57,14 +57,13 @@ defmodule ExVrp.Native do
     problem_data_num_vehicles: 1,
     problem_data_has_time_windows_nif: 1,
     problem_data_num_profiles_nif: 1,
+    problem_data_hard_to_place_nif: 1,
     matrix_binary_max_nif: 1,
     # ProblemData extraction
     problem_data_clients_nif: 1,
     problem_data_distance_matrix_nif: 2,
     problem_data_duration_matrix_nif: 2,
-    problem_data_vehicle_types_nif: 1,
     problem_data_mean_edge_measures: 1,
-    problem_data_groups_nif: 1,
     build_neighbours_nif: 1,
     # LocalSearch (stateless)
     local_search_nif: 4,
@@ -527,12 +526,20 @@ defmodule ExVrp.Native do
   @spec problem_data_num_profiles_nif(reference()) :: non_neg_integer()
   def problem_data_num_profiles_nif(_problem_data), do: :erlang.nif_error(:nif_not_loaded)
 
+  @doc """
+  The location indices of the clients the search counts as hard to place, which it keeps from
+  improving removals: those at most two reachability classes may visit, when there are more
+  than two (test-only).
+  """
+  @spec problem_data_hard_to_place_nif(reference()) :: [non_neg_integer()]
+  def problem_data_hard_to_place_nif(_problem_data), do: :erlang.nif_error(:nif_not_loaded)
+
   # ---------------------------------------------------------------------------
-  # ProblemData - Data Extraction for Neighbourhood Computation
+  # ProblemData - Data Extraction
   # ---------------------------------------------------------------------------
 
   @doc """
-  Gets all client data for neighbourhood computation.
+  Gets every client's time window, service duration, prize and whether it is a break.
   Returns list of {tw_early, tw_late, service_duration, prize, is_break} tuples.
   """
   @spec problem_data_clients_nif(reference()) ::
@@ -554,14 +561,6 @@ defmodule ExVrp.Native do
   def problem_data_duration_matrix_nif(_problem_data, _profile), do: :erlang.nif_error(:nif_not_loaded)
 
   @doc """
-  Gets vehicle type cost info for neighbourhood computation.
-  Returns list of {unit_distance_cost, unit_duration_cost, profile} tuples.
-  """
-  @spec problem_data_vehicle_types_nif(reference()) ::
-          [{integer(), integer(), integer()}]
-  def problem_data_vehicle_types_nif(_problem_data), do: :erlang.nif_error(:nif_not_loaded)
-
-  @doc """
   Mean over all location pairs, the diagonal included, of the cheapest edge cost any vehicle
   type's `{unit_distance_cost, unit_duration_cost, profile}` gives it, of its shortest distance
   over all profiles, and of its shortest duration over all profiles. What
@@ -569,13 +568,6 @@ defmodule ExVrp.Native do
   """
   @spec problem_data_mean_edge_measures(reference()) :: {float(), float(), float()}
   def problem_data_mean_edge_measures(_problem_data), do: :erlang.nif_error(:nif_not_loaded)
-
-  @doc """
-  Gets client groups for neighbourhood computation.
-  Returns list of {[client_location_indices], mutually_exclusive} tuples.
-  """
-  @spec problem_data_groups_nif(reference()) :: [{[integer()], boolean()}]
-  def problem_data_groups_nif(_problem_data), do: :erlang.nif_error(:nif_not_loaded)
 
   @doc """
   The neighbourhood local search uses, one list of nearby clients per location.

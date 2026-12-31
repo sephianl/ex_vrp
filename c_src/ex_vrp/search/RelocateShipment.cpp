@@ -50,17 +50,31 @@ ex_vrp::Cost RelocateShipment::evaluate(Route::Node *U,
     if (!pickupAloneImproves(U, V, removed, costEvaluator))
         return 0;
 
+    markDeliveryNeighbours(delivery->client());
+
+    // Only an improving move is applied, so each position is measured from
+    // the best so far, or from zero before one improves, and one that cannot
+    // go below that is ruled out on a floor or left part-priced.
     auto bestCost = std::numeric_limits<Cost>::max();
     for (auto *W = V;; W = n(W))
     {
-        if (deliveryMayFollow(V, W, delivery->client()))
+        auto const bound = std::min<Cost>(bestCost, 0);
+        if (deliveryMayFollow(V, W)
+            && !shipmentInsertionRuledOut(vRoute,
+                                          V->idx(),
+                                          W->idx(),
+                                          U->client(),
+                                          delivery->client(),
+                                          data,
+                                          costEvaluator,
+                                          removed - bound))
         {
             auto const deltaCost
-                = insertionCost(U, V, W, removed, costEvaluator);
+                = insertionCost(U, V, W, removed - bound, costEvaluator);
 
-            if (deltaCost < bestCost)
+            if (deltaCost < 0)
             {
-                bestCost = deltaCost;
+                bestCost = deltaCost + bound;
                 deliveryAfter_ = W;
             }
         }
@@ -68,6 +82,13 @@ ex_vrp::Cost RelocateShipment::evaluate(Route::Node *U,
         if (n(W)->isDepot())
             return bestCost;
     }
+}
+
+void RelocateShipment::markDeliveryNeighbours(size_t delivery)
+{
+    ++deliveryNeighbourStamp_;
+    for (auto const neighbour : neighbours_[delivery])
+        deliveryNeighbourMark_[neighbour] = deliveryNeighbourStamp_;
 }
 
 ex_vrp::Cost
@@ -142,12 +163,10 @@ RelocateShipment::insertionCost(Route::Node const *U,
 }
 
 bool RelocateShipment::deliveryMayFollow(Route::Node const *V,
-                                         Route::Node const *W,
-                                         size_t delivery) const
+                                         Route::Node const *W) const
 {
-    auto const &near = neighbours_[delivery];
     return W == V
-           || std::find(near.begin(), near.end(), W->client()) != near.end();
+           || deliveryNeighbourMark_[W->client()] == deliveryNeighbourStamp_;
 }
 
 void RelocateShipment::apply(Route::Node *U, Route::Node *V) const

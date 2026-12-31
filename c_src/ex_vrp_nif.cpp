@@ -3923,12 +3923,31 @@ int64_t problem_data_num_profiles_nif(
 
 FINE_NIF(problem_data_num_profiles_nif, 0);
 
+/**
+ * The location indices ProblemData::isHardToPlace holds true for, in order
+ * (test-only).
+ */
+std::vector<int64_t> problem_data_hard_to_place_nif(
+    [[maybe_unused]] ErlNifEnv *env,
+    fine::ResourcePtr<ProblemDataResource> problem_resource)
+{
+    auto const &data = *problem_resource->data;
+    std::vector<int64_t> locations;
+    for (size_t loc = 0; loc != data.numLocations(); ++loc)
+        if (data.isHardToPlace(loc))
+            locations.push_back(static_cast<int64_t>(loc));
+
+    return locations;
+}
+
+FINE_NIF(problem_data_hard_to_place_nif, 0);
+
 // -----------------------------------------------------------------------------
-// ProblemData - Data Extraction for Neighbourhood Computation
+// ProblemData - Data Extraction
 // -----------------------------------------------------------------------------
 
 /**
- * Get all client data needed for neighbourhood computation.
+ * Get every client's time window, service duration, prize and break flag.
  * Returns: [{tw_early, tw_late, service_duration, prize, is_break}, ...]
  */
 std::vector<std::tuple<int64_t, int64_t, int64_t, int64_t, bool>>
@@ -4125,55 +4144,6 @@ std::tuple<double, double, double> problem_data_mean_edge_measures(
 }
 
 FINE_NIF(problem_data_mean_edge_measures, 0);
-
-/**
- * Get vehicle type cost info for neighbourhood computation.
- * Returns: [{unit_distance_cost, unit_duration_cost, profile}, ...]
- */
-std::vector<std::tuple<int64_t, int64_t, int64_t>>
-problem_data_vehicle_types_nif(
-    [[maybe_unused]] ErlNifEnv *env,
-    fine::ResourcePtr<ProblemDataResource> problem_resource)
-{
-    auto const &vehicleTypes = problem_resource->data->vehicleTypes();
-    std::vector<std::tuple<int64_t, int64_t, int64_t>> result;
-    result.reserve(vehicleTypes.size());
-
-    for (auto const &vt : vehicleTypes)
-    {
-        result.emplace_back(static_cast<int64_t>(vt.unitDistanceCost),
-                            static_cast<int64_t>(vt.unitDurationCost),
-                            static_cast<int64_t>(vt.profile));
-    }
-
-    return result;
-}
-
-FINE_NIF(problem_data_vehicle_types_nif, 0);
-
-/**
- * Get client groups for neighbourhood computation.
- * Returns: [{[client_indices], mutually_exclusive}, ...]
- */
-std::vector<std::tuple<std::vector<int64_t>, bool>>
-problem_data_groups_nif([[maybe_unused]] ErlNifEnv *env,
-                        fine::ResourcePtr<ProblemDataResource> problem_resource)
-{
-    auto const &groups = problem_resource->data->groups();
-    std::vector<std::tuple<std::vector<int64_t>, bool>> result;
-    result.reserve(groups.size());
-
-    for (auto const &group : groups)
-    {
-        std::vector<int64_t> clients(group.clients().begin(),
-                                     group.clients().end());
-        result.emplace_back(std::move(clients), group.mutuallyExclusive);
-    }
-
-    return result;
-}
-
-FINE_NIF(problem_data_groups_nif, 0);
 
 // -----------------------------------------------------------------------------
 // LocalSearch

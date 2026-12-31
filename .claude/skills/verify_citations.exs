@@ -11,6 +11,9 @@ defmodule VerifyCitations do
   Line-number citations are counted separately: they rot on any edit above
   them and should be symbols instead.
 
+  Skills `mix usage_rules.sync` copies from dependencies (`managed-by:
+  usage-rules`) cite their own package, not this repo, and are skipped.
+
   Tokens with spaces are prose, not citations, and are skipped — as are atoms,
   bare snake_case option names, literals and upstream-only paths (`.py`).
   Names a skill cites precisely because they are gone go in `@absent_by_design`.
@@ -28,9 +31,12 @@ defmodule VerifyCitations do
     __DIR__
     |> Path.join("**/*.md")
     |> Path.wildcard()
+    |> Enum.reject(&copied_from_a_dependency?/1)
     |> Enum.flat_map(&check_file/1)
     |> report()
   end
+
+  defp copied_from_a_dependency?(path), do: path |> File.read!() |> String.contains?("managed-by: usage-rules")
 
   defp check_file(path) do
     rel = Path.relative_to(path, @root)

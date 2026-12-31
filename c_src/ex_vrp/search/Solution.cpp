@@ -10,7 +10,61 @@
 
 using ex_vrp::search::Solution;
 
-Solution::Solution(ProblemData const &data) : data_(data)
+namespace
+{
+// Whether route is the solution route of the given vehicle type with these
+// trips, each as unload() writes it: start depot, end depot, number of visits
+// and the visits.
+bool hasTrips(ex_vrp::Route const &route,
+              size_t vehicleType,
+              std::vector<size_t> const &trips)
+{
+    if (route.vehicleType() != vehicleType)
+        return false;
+
+    auto pos = trips.begin();
+    for (auto const &trip : route.trips())
+    {
+        if (trips.end() - pos < 3 || trip.startDepot() != pos[0]
+            || trip.endDepot() != pos[1] || trip.size() != pos[2])
+            return false;
+
+        auto const visits = pos + 3;
+        if (static_cast<size_t>(trips.end() - visits) < trip.size()
+            || !std::equal(trip.begin(), trip.end(), visits))
+            return false;
+
+        pos = visits + static_cast<std::ptrdiff_t>(trip.size());
+    }
+
+    return pos == trips.end();
+}
+
+std::vector<ex_vrp::Trip> makeTrips(ex_vrp::ProblemData const &data,
+                                    size_t vehicleType,
+                                    std::vector<size_t> const &trips)
+{
+    std::vector<ex_vrp::Trip> made;
+    for (auto pos = trips.begin(); pos != trips.end();)
+    {
+        auto const visits = pos + 3;
+        auto const end = visits + static_cast<std::ptrdiff_t>(pos[2]);
+        made.emplace_back(data,
+                          std::vector<size_t>(visits, end),
+                          vehicleType,
+                          pos[0],
+                          pos[1]);
+        pos = end;
+    }
+
+    return made;
+}
+}  // namespace
+
+Solution::Solution(ProblemData const &data)
+    : data_(data),
+      deliveryNeighbourMark_(data.numLocations(), 0),
+      unloaded_(data.numVehicles())
 {
     nodes.reserve(data.numLocations());
     for (size_t loc = 0; loc != data.numLocations(); ++loc)
@@ -199,14 +253,16 @@ ex_vrp::Solution Solution::unload() const
         }
     };
 
+    // Each trip of the route being written, as its start depot, end depot,
+    // number of visits and the visits.
+    std::vector<size_t> tripsOut;
+
     for (auto const &route : routes)
     {
         if (route.empty())
             continue;
 
-        std::vector<Trip> trips;
-        trips.reserve(route.numTrips());
-
+        tripsOut.clear();
         visits.clear();
         visits.reserve(route.numClients());
 
@@ -233,18 +289,23 @@ ex_vrp::Solution Solution::unload() const
                 continue;
             }
 
-            trips.emplace_back(data_,
-                               visits,
-                               route.vehicleType(),
-                               prevDepot->client(),
-                               node->client());
+            tripsOut.push_back(prevDepot->client());
+            tripsOut.push_back(node->client());
+            tripsOut.push_back(visits.size());
+            tripsOut.insert(tripsOut.end(), visits.begin(), visits.end());
 
             visits.clear();
             prevDepot = node;
         }
 
-        assert(trips.size() == route.numTrips());
-        solRoutes.emplace_back(data_, std::move(trips), route.vehicleType());
+        auto &unloaded = unloaded_[route.idx()];
+        if (!unloaded || !hasTrips(*unloaded, route.vehicleType(), tripsOut))
+            unloaded.emplace(data_,
+                             makeTrips(data_, route.vehicleType(), tripsOut),
+                             route.vehicleType());
+
+        assert(unloaded->numTrips() == route.numTrips());
+        solRoutes.push_back(*unloaded);
     }
 
     return {data_, std::move(solRoutes)};
@@ -719,15 +780,19 @@ bool Solution::insertDelivery(Route::Node *delivery,
 
     Route::Node *after = pickup;
     auto bestCost = insertCost(delivery, pickup, data_, costEvaluator);
+    // When the delivery need not go in, only a cost below zero can win.
     for (auto *W = n(pickup); !W->isDepot(); W = n(W))
-    {
-        auto const cost = insertCost(delivery, W, data_, costEvaluator);
-        if (cost < bestCost)
+        if (Cost cost;
+            insertCostBelow(delivery,
+                            W,
+                            data_,
+                            costEvaluator,
+                            required ? bestCost : std::min<Cost>(bestCost, 0),
+                            cost))
         {
             bestCost = cost;
             after = W;
         }
-    }
 
     if (!required && bestCost >= 0)
         return false;
@@ -749,16 +814,26 @@ bool Solution::insertShipment(Route::Node *pickup,
 
     // The delivery goes directly after the pickup, or after one of its own
     // neighbours: the granular neighbourhood every other insertion keeps to.
-    auto const &deliveryNeighbours
-        = searchSpace.neighboursOf(delivery->client());
+    auto const stamp = ++deliveryNeighbourStamp_;
+    for (auto const neighbour : searchSpace.neighboursOf(delivery->client()))
+        deliveryNeighbourMark_[neighbour] = stamp;
+
     auto const deliveryMayFollow
         = [&](Route::Node const *V, Route::Node const *W)
+    { return W == V || deliveryNeighbourMark_[W->client()] == stamp; };
+
+    // Whether inserting after V and W costs less than the best so far. When
+    // the pair need not go in, only a cost below zero can win, so that bounds
+    // the search from the start; otherwise the first position is exact.
+    auto const improves = [&](Route::Node *V, Route::Node *W, Cost &cost)
     {
-        return W == V
-               || std::find(deliveryNeighbours.begin(),
-                            deliveryNeighbours.end(),
-                            W->client())
-                      != deliveryNeighbours.end();
+        auto const bound = required ? bestCost : std::min<Cost>(bestCost, 0);
+        if (bound != std::numeric_limits<Cost>::max())
+            return insertShipmentCostBelow(
+                pickup, V, W, data_, costEvaluator, bound, cost);
+
+        cost = insertShipmentCost(pickup, V, W, data_, costEvaluator);
+        return cost < bestCost;
     };
 
     auto const tryAfter = [&](Route::Node *V)
@@ -770,15 +845,12 @@ bool Solution::insertShipment(Route::Node *pickup,
 
         for (auto *W = V;; W = n(W))
         {
-            if (deliveryMayFollow(V, W))
-                if (auto const cost
-                    = insertShipmentCost(pickup, V, W, data_, costEvaluator);
-                    cost < bestCost)
-                {
-                    bestCost = cost;
-                    bestV = V;
-                    bestW = W;
-                }
+            if (Cost cost; deliveryMayFollow(V, W) && improves(V, W, cost))
+            {
+                bestCost = cost;
+                bestV = V;
+                bestW = W;
+            }
 
             if (n(W)->isDepot())
                 break;

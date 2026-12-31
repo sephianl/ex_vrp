@@ -57,6 +57,11 @@ Requires C++20 compiler (gcc 11+ or clang 14+).
 > instructions at a fixed iteration count (`mix bench.speed`), not wall-clock on a busy machine. Keep the
 > break-free path free of break work: break-only code goes in `[[gnu::noinline]]` helpers, and the
 > small hot accessors are `[[gnu::always_inline]]`, so no compiler's size heuristics evict them.
+> The release NIF is also built with profile-guided optimisation (`task nif:pgo`, trained by
+> `mix pgo.train`), about 7% faster than a plain build; `mix bench.speed` and the CI A/B measure
+> plain builds, so a change's measured gain is before PGO's. `mix bench.speed --cycles` adds an
+> estimated cycle count from Callgrind's cache and branch simulation, for changes that move
+> memory access or branching more than instructions.
 
 > **Where the NIF comes from:** in a git checkout — this repo, or Zelo with ex_vrp as a path
 > dependency — `mix compile` builds the NIF from `c_src/` (`build_nif_from_source?/0` in
