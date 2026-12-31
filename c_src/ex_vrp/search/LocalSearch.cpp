@@ -2210,6 +2210,8 @@ void LocalSearch::improveWithMultiTrip(
 
 size_t LocalSearch::stampOf(Route const *route)
 {
+    assert(!route->isDirty());
+
     auto &stamp = routeStamp_[route->idx()];
     if (stamp.sameSince != route->numUpdates())
         stamp = {route->numUpdates(), route->numUpdates()};

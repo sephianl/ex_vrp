@@ -1683,6 +1683,15 @@ public:
      */
     [[nodiscard]] inline size_t numUpdates() const;
 
+#ifndef NDEBUG
+    /**
+     * @return Whether nodes were inserted or removed since the last
+     *         ``update()``, so the statistics, ``numUpdates()`` among them,
+     *         are stale. Debug builds only: use it inside ``assert``.
+     */
+    [[nodiscard]] bool isDirty() const { return dirty; }
+#endif
+
     /**
      * @return The routing profile of the vehicle servicing this route.
      */
