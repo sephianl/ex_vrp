@@ -156,6 +156,7 @@ defmodule ExVrp.Solver do
     opts =
       @default_opts
       |> Keyword.merge(opts)
+      |> drop_malformed_initial_routes()
       |> shed_shared_exclusive_routes(model.exclusive_vehicle_groups)
 
     base_seed = opts[:seed] || :rand.uniform(1_000_000)
@@ -526,10 +527,12 @@ defmodule ExVrp.Solver do
   end
 
   defp start_from_routes_or_fallback({:error, message}, problem_data, local_search, penalty_manager, opts, solve_start) do
-    Logger.warning("ExVrp.Solver: :initial_routes is invalid, falling back to empty start: #{message}")
-
+    warn_invalid_initial_routes(message)
     build_initial_via_local_search(problem_data, local_search, penalty_manager, opts, solve_start)
   end
+
+  defp warn_invalid_initial_routes(message),
+    do: Logger.warning("ExVrp.Solver: :initial_routes is invalid, falling back to empty start: #{message}")
 
   defp repair_if_infeasible(true, solution, _problem_data, _local_search, _penalty_manager, _opts, _solve_start),
     do: {:warm_start, solution}
@@ -852,6 +855,33 @@ defmodule ExVrp.Solver do
 
   defp budget_left(max_runtime_ms, solve_start) do
     max(round(max_runtime_ms) - (System.monotonic_time(:millisecond) - solve_start), 1)
+  end
+
+  # `:initial_routes` must be a list with, per vehicle type, a list of visits or a
+  # `{:trips, trips}`. Any other shape falls back to a cold start with the same warning as a
+  # warm start the NIF rejects, as documented, instead of failing a function clause further on.
+  defp drop_malformed_initial_routes(opts) do
+    opts[:initial_routes]
+    |> initial_routes_shaped?()
+    |> keep_or_drop_initial_routes(opts)
+  end
+
+  defp initial_routes_shaped?(nil), do: true
+  defp initial_routes_shaped?(routes) when is_list(routes), do: Enum.all?(routes, &vehicle_type_start?/1)
+  defp initial_routes_shaped?(_not_a_list), do: false
+
+  defp vehicle_type_start?({:trips, _trips}), do: true
+  defp vehicle_type_start?(visits), do: is_list(visits)
+
+  defp keep_or_drop_initial_routes(true, opts), do: opts
+
+  defp keep_or_drop_initial_routes(false, opts) do
+    warn_invalid_initial_routes(
+      "expected a list with, per vehicle type, a list of visits or {:trips, trips}, got: " <>
+        inspect(opts[:initial_routes])
+    )
+
+    Keyword.delete(opts, :initial_routes)
   end
 
   # A warm start that uses more than one vehicle type of an exclusive vehicle group can never be

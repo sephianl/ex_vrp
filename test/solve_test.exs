@@ -530,6 +530,32 @@ defmodule ExVrp.SolveTest do
     end
   end
 
+  describe "a malformed warm start" do
+    for {label, routes} <- [
+          {"top-level atom", :oops},
+          {"top-level map", %{0 => [1]}},
+          {"entry that is an atom", [:oops]},
+          {"entry that is an integer", [1]},
+          {"entry that is a bare tuple", [{1, 2}]}
+        ] do
+      test "(#{label}) falls back to a cold start with a warning" do
+        log =
+          capture_log(fn ->
+            assert {:ok, result} =
+                     Solver.solve(build_ok_small_model(),
+                       max_iterations: 10,
+                       seed: 1,
+                       initial_routes: unquote(Macro.escape(routes))
+                     )
+
+            assert result.best.is_feasible
+          end)
+
+        assert log =~ ":initial_routes is invalid, falling back to empty start"
+      end
+    end
+  end
+
   describe "multi-trip warm start" do
     # Prizes large enough that the repair descent keeps the overload rather than give a client up,
     # so feasibility here is the trim's work.
