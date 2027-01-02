@@ -531,24 +531,30 @@ Route::Route(ProblemData const &data, Trips trips, size_t vehType)
 
     // When forbidden windows exist, the schedule includes waits that the
     // DurationSegment calculation does not know about. Recompute the route
-    // metrics from the actual schedule so they reflect reality.
+    // metrics from the actual schedule so they reflect reality. The
+    // schedule's span is net of the time warp it travels back, while
+    // duration_ is gross everywhere else (endTime() and waitDuration()
+    // subtract the time warp), so the timeline's time warp is added back.
     if (!vehData.forbiddenWindows.empty())
     {
-        duration_
+        Duration timelineTimeWarp = 0;
+        for (auto const &visit : schedule_)
+            timelineTimeWarp += visit.timeWarp;
+
+        auto const netDuration
             = schedule_.back().endService - schedule_.front().startService;
+        startTime_ = schedule_.front().startService;
+        duration_ = netDuration + timelineTimeWarp;
         overtime_ = vehData.overtime(schedule_.back().endService, duration_);
         durationCost_
             = vehData.unitDurationCost * static_cast<Cost>(duration_)
               + vehData.unitOvertimeCost * static_cast<Cost>(overtime_)
               + extendedDriveCost;
 
-        timeWarp_ = 0;
-        for (auto const &visit : schedule_)
-            timeWarp_ += visit.timeWarp;
-        durationExcess_ = duration_ > vehData.maxDuration
-                              ? duration_ - vehData.maxDuration
+        durationExcess_ = netDuration > vehData.maxDuration
+                              ? netDuration - vehData.maxDuration
                               : 0;
-        timeWarp_ += durationExcess_;
+        timeWarp_ = timelineTimeWarp + durationExcess_;
         timeWarp_
             += driveExcess_ + clockExcess_ + workClockExcess_ + dutyExcess_;
     }

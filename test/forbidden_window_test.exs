@@ -13,6 +13,7 @@ defmodule ExVrp.ForbiddenWindowTest do
   use ExUnit.Case, async: true
 
   alias ExVrp.Model
+  alias ExVrp.Native
   alias ExVrp.Route
   alias ExVrp.Solution
   alias ExVrp.Solver
@@ -25,6 +26,29 @@ defmodule ExVrp.ForbiddenWindowTest do
                "Visit at #{visit.start_service} falls in forbidden window [#{fw_start}, #{fw_end})"
       end
     end
+  end
+
+  # Client 1 closes at 5 but is 10 away, so the route time-warps 5 and ends at 15.
+  defp time_warped_route_timing(time_windows) do
+    {:ok, data} =
+      Model.new()
+      |> Model.add_depot([])
+      |> Model.add_client(delivery: [1], tw_early: 0, tw_late: 5)
+      |> Model.add_vehicle_type(num_available: 1, capacity: [10], time_windows: time_windows, unit_duration_cost: 1)
+      |> Model.set_distance_matrices([[[0, 10], [10, 0]]])
+      |> Model.set_duration_matrices([[[0, 10], [10, 0]]])
+      |> Model.to_problem_data()
+
+    {:ok, ref} = Native.create_solution_from_routes_with_types(data, [{0, [1]}])
+
+    %{
+      duration: Native.solution_route_duration(ref, 0),
+      time_warp: Native.solution_route_time_warp(ref, 0),
+      start_time: Native.solution_route_start_time(ref, 0),
+      end_time: Native.solution_route_end_time(ref, 0),
+      wait: Native.solution_route_wait_duration(ref, 0),
+      duration_cost: Native.solution_route_duration_cost(ref, 0)
+    }
   end
 
   describe "basic forbidden window feasibility" do
@@ -692,6 +716,13 @@ defmodule ExVrp.ForbiddenWindowTest do
   end
 
   describe "schedule correctness" do
+    test "an unreached forbidden window leaves a time-warped route's timing as it is without one" do
+      plain = time_warped_route_timing([{0, 1000}])
+
+      assert plain.end_time == 15
+      assert time_warped_route_timing([{0, 500}, {700, 1000}]) == plain
+    end
+
     test "depot wait accounts for forbidden window in schedule output" do
       duration_matrix = [
         [0, 5, 5],
