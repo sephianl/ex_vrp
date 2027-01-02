@@ -212,6 +212,29 @@ defmodule ExVrp.StoppingCriteriaTest do
       # count = 4 >= 3
       assert stop_fn.(1) == true
     end
+
+    test "a runtime inside all/1 starts its clock, so it runs out" do
+      stop_fn =
+        StoppingCriteria.to_stop_fn(
+          StoppingCriteria.all([StoppingCriteria.max_runtime(0.02), StoppingCriteria.max_iterations(1)])
+        )
+
+      Process.sleep(30)
+      assert stop_fn.(1) == true
+    end
+
+    test "a runtime nested in any/1 inside all/1 starts its clock too" do
+      stop_fn =
+        StoppingCriteria.to_stop_fn(
+          StoppingCriteria.all([
+            StoppingCriteria.any([StoppingCriteria.max_runtime(0.02), StoppingCriteria.max_iterations(1_000)]),
+            StoppingCriteria.max_iterations(1)
+          ])
+        )
+
+      Process.sleep(30)
+      assert stop_fn.(1) == true
+    end
   end
 
   describe "FirstFeasible" do

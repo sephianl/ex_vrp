@@ -233,14 +233,14 @@ defmodule ExVrp.StoppingCriteria do
     {should_stop, {new_crit, best_cost, false}}
   end
 
-  # Initialize start_time on first call for max_runtime criteria
+  # Initialize start_time on first call for max_runtime criteria, however deep a combination
+  # (any, all, first_feasible_or) nests them
   defp maybe_init_start_time(%__MODULE__{type: :max_runtime, state: %{start_time: nil} = state} = criteria) do
     %{criteria | state: %{state | start_time: System.monotonic_time(:millisecond)}}
   end
 
-  defp maybe_init_start_time(%__MODULE__{type: :multiple_criteria, state: state} = criteria) do
-    updated_criteria = Enum.map(state.criteria, &maybe_init_start_time/1)
-    %{criteria | state: %{state | criteria: updated_criteria}}
+  defp maybe_init_start_time(%__MODULE__{state: %{criteria: children} = state} = criteria) do
+    %{criteria | state: %{state | criteria: Enum.map(children, &maybe_init_start_time/1)}}
   end
 
   defp maybe_init_start_time(criteria), do: criteria
