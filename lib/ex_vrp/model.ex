@@ -1052,11 +1052,10 @@ defmodule ExVrp.Model do
   defp invalid_forbidden_window?({start, stop}, vt), do: start >= stop or start < vt.tw_early or stop > vt.tw_late
   defp invalid_forbidden_window?(_not_a_window, _vt), do: true
 
-  defp spaced_in_order?(windows) do
-    windows
-    |> Enum.chunk_every(2, 1, :discard)
-    |> Enum.all?(fn [{_start, stop}, {next_start, _next_stop}] -> stop < next_start end)
-  end
+  defp spaced_in_order?([{_start, stop}, {next_start, _next_stop} = next | rest]),
+    do: stop < next_start and spaced_in_order?([next | rest])
+
+  defp spaced_in_order?(_at_most_one_window), do: true
 
   defp validate_penalties(errors, %{penalties: []}), do: errors
 
