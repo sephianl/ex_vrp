@@ -235,6 +235,24 @@ defmodule ExVrp.StoppingCriteriaTest do
       Process.sleep(30)
       assert stop_fn.(1) == true
     end
+
+    test "a stop function starts no process, so none outlives its caller" do
+      {:links, links_before} = Process.info(self(), :links)
+
+      stop_fn = StoppingCriteria.to_stop_fn(StoppingCriteria.max_iterations(2))
+      assert stop_fn.(1) == false
+      assert stop_fn.(1) == true
+
+      assert Process.info(self(), :links) == {:links, links_before}
+    end
+
+    test "a second process calling the same stop function counts on its own" do
+      stop_fn = StoppingCriteria.to_stop_fn(StoppingCriteria.max_iterations(2))
+      assert stop_fn.(1) == false
+
+      assert Task.await(Task.async(fn -> stop_fn.(1) end)) == false
+      assert stop_fn.(1) == true
+    end
   end
 
   describe "FirstFeasible" do

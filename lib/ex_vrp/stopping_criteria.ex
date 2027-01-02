@@ -203,8 +203,11 @@ defmodule ExVrp.StoppingCriteria do
   @doc """
   Converts a StoppingCriteria struct to a stop function matching PyVRP's interface.
 
-  The returned function takes `best_cost` and returns `true` to stop.
-  Uses an Agent to maintain state across calls.
+  The returned function takes `best_cost` and returns `true` to stop. It keeps its count in
+  the process that calls it, under a key of its own, so it starts no process and leaves
+  nothing behind once that process exits: a solver start calls it from its own process. A
+  second process calling the same function counts on its own from the start. Any
+  `max_runtime` clock starts here, not at the first call, so it covers setup too.
 
   ## Example
 
@@ -217,11 +220,14 @@ defmodule ExVrp.StoppingCriteria do
   """
   @spec to_stop_fn(t()) :: stop_fn()
   def to_stop_fn(%__MODULE__{} = criteria) do
-    # Eagerly initialize start_time so max_runtime covers total solve time
-    # (including setup), not just ILS iteration time.
-    criteria = maybe_init_start_time(criteria)
-    {:ok, agent} = Agent.start_link(fn -> {criteria, nil, true} end)
-    fn best_cost -> Agent.get_and_update(agent, &check_stop(&1, best_cost)) end
+    initial = {maybe_init_start_time(criteria), nil, true}
+    key = {__MODULE__, make_ref()}
+
+    fn best_cost ->
+      {should_stop, next} = check_stop(Process.get(key, initial), best_cost)
+      Process.put(key, next)
+      should_stop
+    end
   end
 
   defp check_stop({crit, prev_cost, is_first_call}, best_cost) do
