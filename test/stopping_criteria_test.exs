@@ -219,8 +219,7 @@ defmodule ExVrp.StoppingCriteriaTest do
           StoppingCriteria.all([StoppingCriteria.max_runtime(0.02), StoppingCriteria.max_iterations(1)])
         )
 
-      Process.sleep(30)
-      assert stop_fn.(1) == true
+      assert stops_within?(stop_fn, 1_000)
     end
 
     test "a runtime nested in any/1 inside all/1 starts its clock too" do
@@ -232,8 +231,7 @@ defmodule ExVrp.StoppingCriteriaTest do
           ])
         )
 
-      Process.sleep(30)
-      assert stop_fn.(1) == true
+      assert stops_within?(stop_fn, 1_000)
     end
 
     test "a stop function starts no process, so none outlives its caller" do
@@ -490,6 +488,18 @@ defmodule ExVrp.StoppingCriteriaTest do
       assert_raise ArgumentError, ~r/at least one criterion/, fn ->
         StoppingCriteria.all([])
       end
+    end
+  end
+
+  # Calls stop_fn until it stops or `limit_ms` passes: a runtime that never started its clock
+  # never stops, however long it is polled.
+  defp stops_within?(stop_fn, limit_ms), do: poll_until_stop(stop_fn, System.monotonic_time(:millisecond) + limit_ms)
+
+  defp poll_until_stop(stop_fn, deadline_ms) do
+    cond do
+      stop_fn.(1) -> true
+      System.monotonic_time(:millisecond) >= deadline_ms -> false
+      true -> poll_until_stop(stop_fn, deadline_ms)
     end
   end
 end

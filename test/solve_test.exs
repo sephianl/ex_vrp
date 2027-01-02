@@ -9,6 +9,11 @@ defmodule ExVrp.SolveTest do
   alias ExVrp.Solver
   alias ExVrp.StoppingCriteria
 
+  defmodule StartFailed do
+    @moduledoc "Raised from a progress callback to make a solver start fail."
+    defexception message: "start failed on purpose"
+  end
+
   describe "solve with same seed" do
     test "produces same results with same seed" do
       model = build_ok_small_model()
@@ -469,7 +474,10 @@ defmodule ExVrp.SolveTest do
 
     test "a start that raises is logged and left out, and the others' best returned" do
       model = build_ok_small_model()
-      fail_first_start = fn info -> if info[:stage] == :initial_solution and info.seed_idx == 0, do: raise("boom") end
+
+      fail_first_start = fn info ->
+        if info[:stage] == :initial_solution and info.seed_idx == 0, do: raise(StartFailed)
+      end
 
       log =
         capture_log(fn ->
@@ -480,15 +488,15 @@ defmodule ExVrp.SolveTest do
         end)
 
       assert log =~ "start 0] Start failed"
-      assert log =~ "boom"
+      assert log =~ "start failed on purpose"
     end
 
     test "when every start raises, the first failure reaches the caller, as from a single start" do
       model = build_ok_small_model()
-      fail_every_start = fn info -> if info[:stage] == :initial_solution, do: raise("boom") end
+      fail_every_start = fn info -> if info[:stage] == :initial_solution, do: raise(StartFailed) end
 
       capture_log(fn ->
-        assert_raise RuntimeError, "boom", fn ->
+        assert_raise StartFailed, fn ->
           Solver.solve(model, max_iterations: 20, seed: 42, num_starts: 2, on_progress: fail_every_start)
         end
       end)

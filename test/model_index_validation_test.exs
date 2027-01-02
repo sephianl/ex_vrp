@@ -191,7 +191,8 @@ defmodule ExVrp.ModelIndexValidationTest do
     end
 
     test "forbidden windows in order with a gap between them pass, as new/1 builds them", %{model: model} do
-      spaced = ExVrp.VehicleType.new(num_available: 1, capacity: [10], time_windows: [{0, 100}, {200, 300}, {400, 1000}])
+      spaced =
+        ExVrp.VehicleType.new(num_available: 1, capacity: [10], time_windows: [{0, 100}, {200, 300}, {400, 1000}])
 
       assert spaced.forbidden_windows == [{100, 200}, {300, 400}]
       assert Model.validate(%{model | vehicle_types: [spaced]}) == :ok

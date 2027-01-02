@@ -329,9 +329,7 @@ defmodule ExVrp.Solver do
           |> Keyword.put(:start_index, idx)
           |> Keyword.put(:elite_table, elite_table)
 
-        Task.async(fn ->
-          capture_failure(fn -> solve_single(problem_data, seed, task_opts, solve_start) end)
-        end)
+        start_capturing_failure(problem_data, seed, task_opts, solve_start)
       end
 
     timeout = task_timeout(opts)
@@ -339,6 +337,10 @@ defmodule ExVrp.Solver do
     drop_elite_table(elite_table)
 
     pick_best_result(outcomes, num_starts, solve_start, opts)
+  end
+
+  defp start_capturing_failure(problem_data, seed, opts, solve_start) do
+    Task.async(fn -> capture_failure(fn -> solve_single(problem_data, seed, opts, solve_start) end) end)
   end
 
   defp elite_table(nil), do: nil
