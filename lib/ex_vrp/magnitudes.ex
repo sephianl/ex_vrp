@@ -16,9 +16,12 @@ defmodule ExVrp.Magnitudes do
       extended drive cost times the largest time. A route's distance or duration is at most
       that many legs, services and waits, so its cost stays below 2^62.
 
-  Every number it reads must be a non-negative integer: the C++ refuses a negative one with an
-  `ArgumentError` from `to_problem_data/1`, and the NIF reads a float or another term as
-  something it was not. Only a limit (`@limits`: a latest time, a horizon, a maximum, a
+  Every number it reads must be a non-negative integer: the NIF reads a float or another term as
+  something it was not, and the C++ refuses a negative scalar with an `ArgumentError` from
+  `to_problem_data/1` but checks a matrix only for its zero diagonal. A negative matrix cell
+  would break the search's assumption that merging route segments only adds time and
+  distance, so every matrix and override row is read here for its smallest cell as well as
+  its largest (`ExVrp.Matrix.cell_range/1`). Only a limit (`@limits`: a latest time, a horizon, a maximum, a
   capacity) may be left without bound, as `:infinity` or `INT64_MAX`, which the NIF turns
   `:infinity` into and the C++ handles as its own case, or as `nil` where the field has no
   default; neither is bounded. Anything else at `INT64_MAX`, such as a cost or a matrix cell,
@@ -191,7 +194,7 @@ defmodule ExVrp.Magnitudes do
   defp distances(model) do
     Enum.concat([
       fields(model.vehicle_types, @vehicle_type_distances),
-      Enum.flat_map(model.distance_matrices, &named(:distance_matrices, Matrix.max_cell(&1))),
+      Enum.flat_map(model.distance_matrices, &named(:distance_matrices, Matrix.cell_range(&1))),
       Enum.flat_map(model.profiles, &override_row_cells(&1, :distances))
     ])
   end
@@ -203,7 +206,7 @@ defmodule ExVrp.Magnitudes do
       fields(model.vehicle_types, @vehicle_type_times),
       model.vehicle_types |> nested(:duty_rule) |> fields(@duty_rule_times),
       model.vehicle_types |> nested(:extended_drive) |> fields([:start]),
-      Enum.flat_map(model.duration_matrices, &named(:duration_matrices, Matrix.max_cell(&1))),
+      Enum.flat_map(model.duration_matrices, &named(:duration_matrices, Matrix.cell_range(&1))),
       Enum.flat_map(model.profiles, &override_row_cells(&1, :durations))
     ])
   end
@@ -232,10 +235,10 @@ defmodule ExVrp.Magnitudes do
   end
 
   defp override_row_cells(%{override_row: {_row, distances, _durations}}, :distances),
-    do: named(:override_row, Matrix.max_cell([distances]))
+    do: named(:override_row, Matrix.cell_range([distances]))
 
   defp override_row_cells(%{override_row: {_row, _distances, durations}}, :durations),
-    do: named(:override_row, Matrix.max_cell([durations]))
+    do: named(:override_row, Matrix.cell_range([durations]))
 
   defp override_row_cells(_profile, _kind), do: []
 

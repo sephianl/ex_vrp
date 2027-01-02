@@ -5,7 +5,7 @@ defmodule ExVrp.Matrix do
   order.
 
   The solver copies a binary in without walking it, so it is the form for large matrices, and
-  nothing here reads more than one row's worth of it into Elixir terms: `max_cell/1` scans it in
+  nothing here reads more than one row's worth of it into Elixir terms: `cell_range/1` scans it in
   the NIF.
   """
 
@@ -58,12 +58,19 @@ defmodule ExVrp.Matrix do
     |> Enum.all?(fn {row, index} -> row_at(row, index) == 0 end)
   end
 
-  @doc "The largest integer cell, or 0 for a matrix without one."
-  @spec max_cell(t()) :: integer()
-  def max_cell(matrix) when is_binary(matrix), do: ExVrp.Native.matrix_binary_max_nif(matrix)
+  @doc """
+  The smallest and largest integer cell, each taken with 0: `{0, 0}` for a matrix without one,
+  and a negative first element exactly when some cell is negative.
+  """
+  @spec cell_range(t()) :: {integer(), integer()}
+  def cell_range(matrix) when is_binary(matrix), do: ExVrp.Native.matrix_binary_range_nif(matrix)
 
-  def max_cell(matrix) when is_list(matrix) do
-    for row <- matrix, cell <- row_to_list(row), is_integer(cell), reduce: 0, do: (largest -> max(largest, cell))
+  def cell_range(matrix) when is_list(matrix) do
+    for row <- matrix,
+        cell <- row_to_list(row),
+        is_integer(cell),
+        reduce: {0, 0},
+        do: ({smallest, largest} -> {min(smallest, cell), max(largest, cell)})
   end
 
   @doc "The row's cell at `index`, 0-based."

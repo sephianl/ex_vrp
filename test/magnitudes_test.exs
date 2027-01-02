@@ -54,6 +54,16 @@ defmodule ExVrp.MagnitudesTest do
     assert_error(%{model | distance_matrices: [matrix]}, ":distance_matrices")
   end
 
+  test "a negative matrix cell is refused, in either form and in an override row", %{model: model} do
+    rows = [[0, -1, 1], [1, 0, 1], [1, 1, 0]]
+
+    assert_error(%{model | distance_matrices: [rows]}, ":distance_matrices")
+    assert_error(%{model | duration_matrices: [Matrix.from_lists(rows)]}, ":duration_matrices")
+
+    override = Model.set_profiles(model, [%{matrix: 0, override_row: {0, [0, -5, 1], [0, 1, 1]}}])
+    assert_error(override, ":override_row")
+  end
+
   test "a unit cost that could overflow a route's cost is refused", %{model: model, vehicle_type: vt} do
     assert_error(%{model | vehicle_types: [%{vt | unit_distance_cost: Magnitudes.max_value()}]}, "exceeds 2^60")
     assert_error(%{model | vehicle_types: [%{vt | unit_duration_cost: Magnitudes.max_value()}]}, "exceeds 2^60")

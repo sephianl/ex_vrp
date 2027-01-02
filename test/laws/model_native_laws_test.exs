@@ -76,7 +76,7 @@ defmodule ExVrp.ModelNativeLawsTest do
     cutoff(&Enum.EmptyError.exception/1)
     cutoff(&ArgumentError.exception/1)
     cutoff(&IO.warn/1)
-    cutoff(&ExVrp.Native.matrix_binary_max_nif/1)
+    cutoff(&ExVrp.Native.matrix_binary_range_nif/1)
     termination_suffix(&:lists.seq_loop/4, ~LEAN"partial_fixpoint")
     termination_suffix(&Enum.take_every_list/3, ~LEAN"partial_fixpoint")
     termination_suffix(&Range.size/1, ~LEAN"partial_fixpoint")

@@ -58,7 +58,7 @@ defmodule ExVrp.Native do
     problem_data_has_time_windows_nif: 1,
     problem_data_num_profiles_nif: 1,
     problem_data_hard_to_place_nif: 1,
-    matrix_binary_max_nif: 1,
+    matrix_binary_range_nif: 1,
     # ProblemData extraction
     problem_data_clients_nif: 1,
     problem_data_distance_matrix_nif: 2,
@@ -302,10 +302,11 @@ defmodule ExVrp.Native do
   def create_problem_data(_model), do: :erlang.nif_error(:nif_not_loaded)
 
   @doc """
-  The largest cell of a binary matrix of little-endian int64s, or 0 for an empty one.
+  The smallest and largest cell of a binary matrix of little-endian int64s, each taken with 0,
+  so `{0, 0}` for an empty one.
   """
-  @spec matrix_binary_max_nif(binary()) :: integer()
-  def matrix_binary_max_nif(_matrix), do: :erlang.nif_error(:nif_not_loaded)
+  @spec matrix_binary_range_nif(binary()) :: {integer(), integer()}
+  def matrix_binary_range_nif(_matrix), do: :erlang.nif_error(:nif_not_loaded)
 
   # ---------------------------------------------------------------------------
   # Solution
