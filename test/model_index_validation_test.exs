@@ -183,6 +183,19 @@ defmodule ExVrp.ModelIndexValidationTest do
         assert_error(%{model | vehicle_types: [%{vt | forbidden_windows: windows}]}, "forbidden windows invalid")
       end
     end
+
+    test "forbidden windows that overlap, touch or are out of order", %{model: model, vehicle_type: vt} do
+      for windows <- [[{100, 200}, {150, 300}], [{300, 400}, {100, 200}], [{100, 200}, {200, 300}]] do
+        assert_error(%{model | vehicle_types: [%{vt | forbidden_windows: windows}]}, "forbidden windows invalid")
+      end
+    end
+
+    test "forbidden windows in order with a gap between them pass, as new/1 builds them", %{model: model} do
+      spaced = ExVrp.VehicleType.new(num_available: 1, capacity: [10], time_windows: [{0, 100}, {200, 300}, {400, 1000}])
+
+      assert spaced.forbidden_windows == [{100, 200}, {300, 400}]
+      assert Model.validate(%{model | vehicle_types: [spaced]}) == :ok
+    end
   end
 
   describe "the NIF on an index validate/1 would reject" do

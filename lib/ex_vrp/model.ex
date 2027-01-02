@@ -1037,19 +1037,26 @@ defmodule ExVrp.Model do
 
       _indices ->
         [
-          "Vehicle forbidden windows invalid (must have start < end and be within [tw_early, tw_late]) at indices #{inspect(invalid)}"
+          "Vehicle forbidden windows invalid (must have start < end, be within [tw_early, tw_late], " <>
+            "and be sorted with a gap between each and the next) at indices #{inspect(invalid)}"
           | errors
         ]
     end
   end
 
   defp invalid_forbidden_windows?(windows, vt) when is_list(windows),
-    do: Enum.any?(windows, &invalid_forbidden_window?(&1, vt))
+    do: Enum.any?(windows, &invalid_forbidden_window?(&1, vt)) or not spaced_in_order?(windows)
 
   defp invalid_forbidden_windows?(_not_a_list, _vt), do: true
 
   defp invalid_forbidden_window?({start, stop}, vt), do: start >= stop or start < vt.tw_early or stop > vt.tw_late
   defp invalid_forbidden_window?(_not_a_window, _vt), do: true
+
+  defp spaced_in_order?(windows) do
+    windows
+    |> Enum.chunk_every(2, 1, :discard)
+    |> Enum.all?(fn [{_start, stop}, {next_start, _next_stop}] -> stop < next_start end)
+  end
 
   defp validate_penalties(errors, %{penalties: []}), do: errors
 
