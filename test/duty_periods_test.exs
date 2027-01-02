@@ -461,6 +461,57 @@ defmodule ExVrp.DutyPeriodsTest do
     end
   end
 
+  describe "a multi-trip route's start and end" do
+    # Client 1 (window [0, 100]) on the first trip, client 2 on the second, each 100 from the
+    # depot. Client 2's release time or window holds the second trip back. Walking the pauses
+    # forward, the second trip's hold once leaked into the route's start time (VRP-42).
+    defp two_trip_timing(client_two_opts, rule_opts) do
+      {:ok, data} =
+        Model.new()
+        |> Model.add_depot([])
+        |> Model.add_client(delivery: [1], tw_early: 0, tw_late: 100)
+        |> Model.add_client([delivery: [1]] ++ client_two_opts)
+        |> Model.add_vehicle_type([num_available: 1, capacity: [1], reload_depots: [0], max_reloads: 1] ++ rule_opts)
+        |> Model.set_euclidean_matrices([{0, 0}, {100, 0}, {100, 0}])
+        |> Model.to_problem_data()
+
+      trips = [%{reload_depot: nil, clients: [1]}, %{reload_depot: 0, clients: [2]}]
+      {:ok, ref} = Native.create_solution_from_routes_with_types(data, [{0, {:trips, trips}}])
+      schedule = Native.solution_route_schedule(ref, 0)
+      {_, first_start, _, _, _, _} = hd(schedule)
+      {_, _, last_end, _, _, _} = List.last(schedule)
+
+      %{
+        start_time: Native.solution_route_start_time(ref, 0),
+        end_time: Native.solution_route_end_time(ref, 0),
+        time_warp: Native.solution_route_time_warp(ref, 0),
+        schedule_start: first_start,
+        schedule_end: last_end,
+        schedule_time_warp: schedule |> Enum.map(&elem(&1, 5)) |> Enum.sum()
+      }
+    end
+
+    @rest_rule [
+      max_drive_between_breaks: 10_000,
+      break_duration: 45,
+      duty_rule: DutyRule.new(rest_duration: 660, max_duty: 780, max_drive: 540)
+    ]
+
+    for {label, client_two_opts, rule_opts} <- [
+          {"a release time, no rule", [release_time: 600], []},
+          {"a release time, a rest rule", [release_time: 600], @rest_rule},
+          {"a window, a rest rule", [tw_early: 700], @rest_rule}
+        ] do
+      test "agree with the schedule under #{label}" do
+        timing = two_trip_timing(unquote(client_two_opts), unquote(Macro.escape(rule_opts)))
+
+        assert timing.start_time == 0
+        assert timing.end_time == timing.schedule_end
+        assert timing.time_warp == timing.schedule_time_warp
+      end
+    end
+  end
+
   describe "solving" do
     @day 1440
 

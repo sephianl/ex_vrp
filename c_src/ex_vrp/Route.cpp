@@ -649,7 +649,10 @@ void Route::walkPauses(ProblemData const &data)
     auto const &ds = fold.duration();
     auto const &excess = fold.walk().excess();
     duration_ = ds.duration();
-    startTime_ = ds.startEarly();
+    // The fold runs forward, so ds.startEarly() is its last trip's start, a
+    // later trip's release time included. The route starts its net duration
+    // before it ends, and finalising gives its earliest end.
+    startTime_ = ds.finaliseBack().startEarly() - (duration_ - ds.timeWarp());
     slack_ = ds.slack();
     clockExcess_ = excess.drive;
     workClockExcess_ = excess.work;
