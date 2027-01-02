@@ -466,6 +466,33 @@ defmodule ExVrp.SolveTest do
       assert 42 in seeds
       assert 43 in seeds
     end
+
+    test "a start that raises is logged and left out, and the others' best returned" do
+      model = build_ok_small_model()
+      fail_first_start = fn info -> if info[:stage] == :initial_solution and info.seed_idx == 0, do: raise("boom") end
+
+      log =
+        capture_log(fn ->
+          assert {:ok, result} =
+                   Solver.solve(model, max_iterations: 20, seed: 42, num_starts: 3, on_progress: fail_first_start)
+
+          assert result.best.is_feasible
+        end)
+
+      assert log =~ "start 0] Start failed"
+      assert log =~ "boom"
+    end
+
+    test "when every start raises, the first failure reaches the caller, as from a single start" do
+      model = build_ok_small_model()
+      fail_every_start = fn info -> if info[:stage] == :initial_solution, do: raise("boom") end
+
+      capture_log(fn ->
+        assert_raise RuntimeError, "boom", fn ->
+          Solver.solve(model, max_iterations: 20, seed: 42, num_starts: 2, on_progress: fail_every_start)
+        end
+      end)
+    end
   end
 
   describe "single-start solving" do

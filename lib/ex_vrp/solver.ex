@@ -329,15 +329,15 @@ defmodule ExVrp.Solver do
           |> Keyword.put(:elite_table, elite_table)
 
         Task.async(fn ->
-          solve_single(problem_data, seed, task_opts, solve_start)
+          capture_failure(fn -> solve_single(problem_data, seed, task_opts, solve_start) end)
         end)
       end
 
     timeout = task_timeout(opts)
-    results = Task.await_many(tasks, timeout)
+    outcomes = Task.await_many(tasks, timeout)
     drop_elite_table(elite_table)
 
-    pick_best_result(results, num_starts, solve_start, opts)
+    pick_best_result(outcomes, num_starts, solve_start, opts)
   end
 
   defp elite_table(nil), do: nil
@@ -362,29 +362,32 @@ defmodule ExVrp.Solver do
     )
   end
 
-  defp pick_best_result(results, num_starts, solve_start, opts) do
-    successes =
-      results
-      |> Enum.with_index()
-      |> Enum.flat_map(fn
-        {{:ok, result}, start_index} -> [{result, start_index}]
-        {{:error, _reason}, _start_index} -> []
-      end)
+  # A start that raised is logged and left out, so one failing start costs its share of the
+  # search, not the whole solve. Only when every start failed does the first failure reach the
+  # caller, as it does from a single start.
+  defp pick_best_result(outcomes, num_starts, solve_start, opts) do
+    indexed_outcomes = Enum.with_index(outcomes)
+    Enum.each(indexed_outcomes, &log_failed_start(&1, opts[:log_label]))
 
-    case successes do
-      [] ->
-        error =
-          Enum.find_value(results, fn
-            {:error, reason} -> reason
-            {:ok, _result} -> nil
-          end)
-
-        {:error, error || :all_starts_failed}
-
-      ok_results ->
-        finalize_best(ok_results, num_starts, solve_start, opts)
-    end
+    indexed_outcomes
+    |> Enum.flat_map(&returned_result/1)
+    |> finalize_or_fail(indexed_outcomes, num_starts, solve_start, opts)
   end
+
+  defp returned_result({{:returned, {:ok, result}}, start_index}), do: [{result, start_index}]
+  defp returned_result({{:failed, _kind, _reason, _stacktrace}, _start_index}), do: []
+
+  defp finalize_or_fail([], [{first_failure, _start_index} | _rest], _num_starts, _solve_start, _opts),
+    do: return_or_fail_in_caller(first_failure)
+
+  defp finalize_or_fail(indexed_results, _indexed_outcomes, num_starts, solve_start, opts),
+    do: finalize_best(indexed_results, num_starts, solve_start, opts)
+
+  defp log_failed_start({{:failed, kind, reason, stacktrace}, start_index}, log_label) do
+    Logger.error("#{format_label(log_label, start_index)}Start failed: #{Exception.format(kind, reason, stacktrace)}")
+  end
+
+  defp log_failed_start({{:returned, _result}, _start_index}, _log_label), do: :ok
 
   defp finalize_best(indexed_results, num_starts, solve_start, opts) do
     {best, best_index} = Enum.min_by(indexed_results, fn {result, _index} -> selection_key(result) end)
