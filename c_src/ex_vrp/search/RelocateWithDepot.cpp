@@ -15,7 +15,7 @@ void RelocateWithDepot::setFloor(Cost fixedCost,
     auto const *uRoute = U->route();
     auto const *vRoute = V->route();
 
-    floor_.known = uRoute->numBreaks() == 0 && vRoute->floorsProposals();
+    floor_.known = uRoute->numBreaks() == 0 && vRoute->floorsByLocation();
     if (!floor_.known)
         return;
 
@@ -34,7 +34,7 @@ void RelocateWithDepot::setFloor(Cost fixedCost,
         = vRoute->hasDurationBound() ? vRoute->unitDurationCost() : 0;
 
     // The route without the edge from V on, which the legs replace.
-    auto kept = vRoute->kept(V->idx(), V->idx() + 1);
+    auto kept = vRoute->kept<false>(V->idx(), V->idx() + 1);
     auto extra = fixedCost;
     auto penalty = vRoute->penaltyCost();
 

@@ -682,6 +682,23 @@ Route::restedFloor(size_t from, size_t to, Duration work, Duration drive) const
                walkAt_[from], drive + tailTravel, pauseRules_);
 }
 
+ex_vrp::Duration Route::pausedFloor(Duration travel, Duration service) const
+{
+    assert(!dirty && hasBreakRule_ && !hasRestRule_);
+
+    auto const &vehType = vehicleType_;
+    auto const drive = vehType.driveCarryIn + travel;
+    auto const work
+        = vehType.workCarryIn + travel + service + vehType.workAfterEnd;
+    auto const needed
+        = std::max(DriveClock::needOf(drive, vehType.maxDriveBetweenBreaks),
+                   DriveClock::needOf(work, vehType.maxWorkBetweenBreaks));
+    auto const missing = needed > numBreaks_ ? needed - numBreaks_ : 0;
+
+    return travel + service
+           + static_cast<Duration>(missing) * vehType.breakDuration;
+}
+
 ex_vrp::DurationSegment Route::updatePauses(size_t from)
 {
     auto const size = nodes.size();

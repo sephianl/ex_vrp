@@ -26,6 +26,14 @@ size_t clientsAfter(ex_vrp::search::Route::Node *node)
            - route->between(node->idx() + 1, last).numBreaks();
 }
 
+// Whether route's tail after `node` holds a break: the floor reads a tail it
+// gives away as locations (Route::stretch()).
+bool breaksAfter(ex_vrp::search::Route::Node *node)
+{
+    auto const *route = node->route();
+    return clientsAfter(node) != route->size() - 2 - node->idx();
+}
+
 // Change in fixed cost when route's tail after `node` becomes `incoming`
 // clients: a route that gains its first client pays it, one that loses its
 // last is spared it.
@@ -60,14 +68,14 @@ ex_vrp::Cost SwapTails::tailFloor([[maybe_unused]] Features features,
     if (keep->idx() == 0 && first > last)
         return costEvaluator.deltaFloor(route, 0, 0, 0);
 
-    auto floor = route->kept(keep->idx(), end);
+    auto floor = route->kept<!Features::breakFree>(keep->idx(), end);
 
     // The proposals fold the end depot as a lone node, whose least duration
     // is no more than the travel to it: only the kept head's own counts.
     auto const head = route->before(keep->idx()).floorDuration(route);
     floor.duration = head;
     auto penalty = route->penaltyCost();
-    auto prev = keep->client();
+    auto prev = floor.headEnd;
     Duration service = 0;
 
     if (first <= last)
@@ -93,12 +101,17 @@ ex_vrp::Cost SwapTails::tailFloor([[maybe_unused]] Features features,
     floor.duration += dur(prev, endLoc);
 
     if constexpr (!Features::breakFree)
+    {
+        auto const work = floor.duration - head;
         if (route->hasRestRule())
-        {
-            auto const work = floor.duration - head;
             floor.duration
                 = route->restedFloor(keep->idx(), end, work, work - service);
-        }
+        else if (route->hasBreakRule())
+            floor.duration
+                = std::max(floor.duration,
+                           route->pausedFloor(floor.travel + work - service,
+                                              floor.service + service));
+    }
 
     return costEvaluator.deltaFloor(
         route, floor.distance, floor.duration, penalty);
@@ -157,7 +170,10 @@ ex_vrp::Cost SwapTails::evaluate(Route::Node *U,
     withFeatures(data,
                  [&](auto features)
                  {
-                     if (floors)
+                     using Features = decltype(features);
+                     if (floors
+                         && (Features::breakFree
+                             || (!breaksAfter(U) && !breaksAfter(V))))
                          if (auto const floor
                              = deltaCost
                                + tailFloor(features, U, V, costEvaluator)
