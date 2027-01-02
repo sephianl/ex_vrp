@@ -1,8 +1,27 @@
 # Changelog
 
-## Unreleased
+## 0.30.1
 
 ### Fixed
+
+- **`Model.validate/1` refuses a negative matrix cell**, in list or binary form or in a
+  profile's override row. The C++ checked a matrix only for its zero diagonal, and the search
+  assumes every leg adds time and distance, so a negative cell made its prunes and durations
+  silently wrong. `ExVrp.Matrix.max_cell/1` is now `cell_range/1`, returning `{min, max}`.
+- **`Model.validate/1` refuses forbidden windows that overlap, touch or are out of order.**
+  The search steps a vehicle past the first window it is in and no further, so such windows
+  could leave it inside the next one. `VehicleType.new/1` always builds them correctly; a
+  struct built or updated without it was not checked.
+- **A `max_runtime` inside `StoppingCriteria.all/1` now runs out.** Its clock was started only
+  at the top level or inside `any/1`.
+- **One start that raises no longer takes a parallel solve down.** It is logged and left out,
+  and the best of the other starts is returned. Only when every start fails does the first
+  failure reach the caller, as from a single start.
+- **A solve no longer leaks a process per start.** `StoppingCriteria.to_stop_fn/1` kept its
+  count in a linked Agent that outlived the start; it now keeps it in the calling process.
+- **A malformed `:initial_routes` falls back to a cold start with a warning**, as documented,
+  instead of failing a function clause: a non-list, or an entry that is neither a list of
+  visits nor `{:trips, trips}`.
 
 Six search bugs, each found by the new solver fuzz tests (`ExVrp.SolverInvariantsPropertyTest`)
 and each pinned by its own regression test.
