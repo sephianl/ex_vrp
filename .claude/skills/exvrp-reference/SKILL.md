@@ -42,7 +42,15 @@ Model → Model.validate/1 → to_problem_data → C++ ProblemData (immutable, s
 ### ILS loop (`iterated_local_search.ex`)
 
 Per iteration: maybe_restart → `local_search_run` (perturb + search) → LAHC accept → register
-with PenaltyManager (adjusts every 500 solutions toward 65% feasible) → progress callback (~1s).
+with PenaltyManager (adjusts every 100 solutions, `solutions_between_updates`, toward 65%
+feasible) → progress callback (~1s).
+
+- **PenaltyManager** registers the candidate's *overall* feasibility for every dimension, so an
+  infeasibility that no penalty prices (a missing required client, a group violation) still
+  raises the load, time-warp and distance penalties together. The load penalty starts at
+  `max_penalty`, unlike PyVRP's calibrated start.
+- **`max_runtime:` alone still stops at `max_iterations`** (default 10_000): `build_stop_fn`
+  combines both with `any`. Pass `:stop` when the iteration cap must not bind.
 
 - **Best** compares `cost()` (`:infinity` if infeasible). **Acceptance** compares
   `penalised_cost()` against both the late (history) and current cost.
@@ -63,7 +71,7 @@ reproduce that cancel.
 | -------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------ |
 | Capacity, multi-dim        | `capacity`, `delivery`/`pickup`                                          | penalty (load)                                         |
 | Time windows, shifts       | client/vehicle/depot `tw_*`, `shift_duration`, overtime fields           | penalty (time warp)                                    |
-| Time worked cap            | `max_working_duration` — travel + service, not waiting                   | penalty                                                |
+| Route length cap           | `max_duration` — net elapsed time, waiting included                      | penalty (time warp)                                    |
 | Priced driving below a cap | `extended_drive` (`ExVrp.ExtendedDrive`) under `max_drive`               | objective, inside the duration cost like overtime      |
 | Distance caps              | `max_distance`, `max_distance_per_trip` (resets at each reload)          | penalty                                                |
 | Driver breaks              | `forbidden_windows` on VehicleType (vehicle idle in window)              | local patch, see its tests                             |
@@ -71,7 +79,8 @@ reproduce that cancel.
 | Multi-trip                 | `reload_depots`, `max_reloads`, depot `reload_cost`                      | structure + cost                                       |
 | Optional clients           | `prize > 0`, `required: false`                                           | objective                                              |
 | At most / exactly one of   | ClientGroup (`required`; always mutually exclusive)                      | structure                                              |
-| Same vehicle               | SameVehicleGroup                                                         | feasibility (`isGroupFeas_`)                           |
+| Same vehicle               | SameVehicleGroup; types sharing a non-empty `name` count as one vehicle  | feasibility (`isGroupFeas_`) + flat 500,000 penalty    |
+| One of several fleets      | `exclusive_vehicle_groups`: types of a group may not be used together    | `mayOpen` + re-type/augment moves + 500,000 penalty    |
 | Soft zone cost             | `Model.set_penalties/2` per (profile, location)                          | objective (penalty channel)                            |
 | Hard zone ban              | `Model.set_forbidden/2` per profile                                      | pruned in search                                       |
 | Keep client on its vehicle | `Model.set_vehicle_locks/2` per location → vehicle type                  | objective (penalty channel)                            |
@@ -186,7 +195,9 @@ swaps, `improveWithMultiTrip`, `insertConstrainedFirst`, route operators (`mayEx
 and node operators — subtly, `Exchange<2,*>` carries `n(U)` and `SwapTails` whole tails, so the
 gate reads `spanU()`/`spanV()`/`affectsEntireTail()`. **Any new move operator must be gated.**
 `Solution.num_forbidden_visits/1` is the backstop; it is deliberately not part of `feasible?/1`
-(no penalty gradient, so the search could not repair it).
+(no penalty gradient, so the search could not repair it). `Solution::insert` has several
+candidate loops (regular, empty route, new trip); each must ask `isReachable` and
+`isCompatibleRoute` — the new-trip loop once did not (VRP-36).
 
 ### Shipments (`add_shipment/4`)
 
@@ -218,7 +229,9 @@ same route and trip**. A pickup alone is valid; its goods ride back to the depot
   client, except a delivery away from its pickup's trip or a pickup with its delivery on board.
   `prodship_seed_410081_hang` is the instance that shows it (8 → 10–13 of 57 deliveries).
 - **Any new move operator must keep pairs together**, like the forbidden-location gate above.
-  Debug builds assert `LocalSearch::shipmentsIntact` after every applied move.
+  `SANITIZE=1` builds assert `LocalSearch::shipmentsIntact` after every node-operator move
+  (`applyImproving`) only: route operators, insert paths, perturbation and the post-search
+  passes go unchecked.
 - **Crossing a reload is the follow-up** (ZELO-4290): drop-and-reload at a depot, priced as a
   depot delivery on the delivery's trip.
 
@@ -227,6 +240,50 @@ same route and trip**. A pickup alone is valid; its goods ride back to the depot
 `Model.validate/1` must return `{:error, messages}` for any malformed input — never raise, never
 reach the NIF with something it would crash on. Out-of-range indices are errors at both layers,
 never silent drops. Messages that interpolate user input use `inspect/1`.
+
+Some checks still live only in C++ (non-first vehicle types' capacity length, `initial_load >
+capacity`, shipment/group conflicts): those throw out of `to_problem_data` instead of returning
+`{:error, _}`. Move a check into `validate/1` whenever one of them bites.
+
+## Implicit Invariants
+
+What the code relies on without checking it in release builds. The full catalog, with evidence,
+is Slipstream doc VRP-D2; these are the ones a change is most likely to break.
+
+- **Asserts exist only under `SANITIZE=1`.** Release is `-O3 -DNDEBUG`: `Measure` overflow
+  checks, ProblemData index bounds, the load-penalty vector length and
+  `costAfter == costBefore + deltaCost` are all compiled out. Integer safety is `ExVrp.Magnitudes`
+  (values ≤ 2^44, unit-cost products ≤ 2^60); only infeasibility penalties saturate in C++
+  (2^50 per term, where the search loses its gradient).
+- **Every segment-merge input is ≥ 0.** `durationFloor`, `deltaFloor` and the `deltaCost` prunes
+  depend on it.
+- **Duration is gross or net.** `DurationSegment::duration()` includes time warp; `max_duration`
+  and duty bound `duration - timeWarp`. Pick deliberately.
+- **`deltaCost(..., exact=false)` returning `false` holds a lower bound, not the delta.** Only
+  read it as "reject". `deltaCost` leaves out fixed vehicle cost, reload cost and group
+  penalties: each operator adds its own.
+- **`penalisedCost` does not price** missing required clients, client-group violations or
+  forbidden visits; `isFeasible` does require completeness. The search sums penalised cost per
+  route, the solution applies penalties to summed excess: they differ by truncation and
+  saturation, and only the search figure matches the deltas.
+- **Operators:** `evaluate()` needs both routes `update()`d; `apply()` may touch only U's and
+  V's routes; `RelocateWithDepot`/`RelocateShipment` apply their last evaluation, so apply
+  straight after it. A cached operator clears `RemovalDelta` in `init()` (it keys on the cost
+  evaluator's address, which a new evaluator can reuse).
+- **Route caches** (segments, pause walk, `numUpdates_`-keyed caches) are fresh only after
+  `update()`. Client node pointers are stable; depot node pointers are not (a depot insert can
+  reallocate the route's `depots_`).
+- **One search route per available vehicle**, grouped by type in type order. "Empty" means no
+  clients: reload depots and breaks may remain.
+- **Termination is by caps** (15 passes, 15 intensify steps, 15 outer rounds, 5 s), not
+  convergence. An unrouted client gets one insert attempt per call. `LocalSearch::search()` with
+  `timeout_ms = 0` has **no** deadline; `operator()` turns 0 into 5 s.
+- **Same-vehicle gate** reads U, V, n(U), n(V) only: enough while the largest Exchange span is 2.
+  An `Exchange<3,*>` needs it widened, like the forbidden gate's `spanU()`/`spanV()`.
+- **Determinism** needs explicit `num_starts`, no runtime limit or deadline hit, and no
+  EliteBoard. Seeds are truncated to `uint32`.
+- **`ProblemData` never moves** (`MatrixView` holds raw row pointers); one ProblemData per solve,
+  as `local_search_run` never checks a solution belongs to its resource's.
 
 ## Fork Point & Upstream Divergence
 
