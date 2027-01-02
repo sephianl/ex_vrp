@@ -488,6 +488,10 @@ defmodule ExVrp.IteratedLocalSearch do
 
   # Registers the candidate's feasibility, which changes the manager on every
   # iteration, and builds a new cost evaluator only when its penalties change.
+  # The cached penalised costs of the current and best solutions are re-priced
+  # with it, so acceptance never weighs a candidate at today's penalties against
+  # a current solution at yesterday's. PyVRP re-prices current on every
+  # iteration; between penalty changes that gives the same numbers.
   defp update_penalty_manager(state) do
     new_pm = PenaltyManager.register(state.penalty_manager, state.candidate)
 
@@ -502,7 +506,13 @@ defmodule ExVrp.IteratedLocalSearch do
 
   defp refresh_cost_evaluator(_new_penalties, _old_penalties, state) do
     {:ok, cost_eval} = PenaltyManager.cost_evaluator(state.penalty_manager)
-    %{state | cost_eval: cost_eval}
+
+    %{
+      state
+      | cost_eval: cost_eval,
+        current_cost: Native.solution_penalised_cost(state.current, cost_eval),
+        best_penalised_cost: Native.solution_penalised_cost(state.best, cost_eval)
+    }
   end
 
   defp maybe_report_progress(%{on_progress: nil} = state), do: state

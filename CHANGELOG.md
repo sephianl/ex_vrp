@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Late acceptance compares prices from one set of penalties.** When the penalty manager
+  changed its penalties, the ILS kept the current solution's penalised cost from the old ones,
+  so for up to 100 iterations it weighed each candidate at the new penalties against a current
+  solution at the old (VRP-35). The current and best costs are now re-priced with the new
+  evaluator, which gives the numbers PyVRP's per-iteration re-pricing gives.
+
 ## 0.30.0
 
 ### Removed
